@@ -1,0 +1,116 @@
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/GpuSkinCommon.ush"
+#include "/Plugin/Chiffon/Private/ChiffonCommon.ush"
+
+uint BaseVertex;
+uint NumVertices;
+uint NumBoneInfluences;
+uint InputWeightStride;
+uint InputWeightIndexSize;
+uint HasMorph;
+uint HasPreviousMorph;
+uint ResetHistory;
+
+FCompressedBoneTransformBuffer BoneMatrices;
+FCompressedBoneTransformBuffer PreviousBoneMatrices;
+Buffer<uint> InputWeightStream;
+Buffer<uint> InputWeightLookupStream;
+Buffer<float> PositionInput;
+Buffer<float4> TangentInput;
+Buffer<float> MorphInput;
+Buffer<float> PreviousMorphInput;
+RWBuffer<float> OutputPositions;
+RWBuffer<SNORM float4> OutputTangents;
+RWStructuredBuffer<float4> ParticlePositions;
+RWStructuredBuffer<float4> PreviousParticlePositions;
+
+// Bone indices are section-local, matching the section bone transform SRV.
+// Limited influences use uint32 words; unlimited influences use byte elements.
+void ReadInfluence(uint Vertex, uint Influence, out uint Bone, out float Weight)
+{
+#if GPUSKIN_UNLIMITED_BONE_INFLUENCE
+	uint Packed = InputWeightLookupStream[Vertex];
+	uint Count = Packed & 255;
+	uint Start = Packed >> 8;
+	uint IndexBytes = InputWeightIndexSize & 255;
+	uint WeightBytes = InputWeightIndexSize >> 8;
+	uint IndexOffset = Start + Influence * IndexBytes;
+	uint WeightOffset = Start + Count * IndexBytes + Influence * WeightBytes;
+	Bone = InputWeightStream[IndexOffset];
+	if (IndexBytes == 2) Bone |= InputWeightStream[IndexOffset + 1] << 8;
+	uint PackedWeight = InputWeightStream[WeightOffset];
+	if (WeightBytes == 2) PackedWeight |= InputWeightStream[WeightOffset + 1] << 8;
+	Weight = float(PackedWeight) / (WeightBytes == 2 ? 65535.0 : 255.0);
+#else
+	uint Start = Vertex * (InputWeightStride / 4);
+	Bone = GetBlendIndices(InputWeightStream, Start, Influence / 4)[Influence & 3];
+	Weight = GetBlendWeights(InputWeightStream, Start, Influence / 4, NumBoneInfluences)[Influence & 3];
+#endif
+}
+
+uint NumGatherBones;
+uint NumRefBones;
+StructuredBuffer<uint> GatherBoneMap;
+RWStructuredBuffer<float4> GatheredBoneRows;
+
+// Copies a section's render bone transforms into rows indexed by reference-skeleton bone,
+// so body skinning uses exactly the matrices the cloth was skinned with this frame.
+[numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
+void GatherBonesCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+{
+	uint Local = DispatchThreadId.x;
+	if (Local >= NumGatherBones) return;
+	uint Bone = GatherBoneMap[Local];
+	if (Bone >= NumRefBones) return;
+	float3x4 Matrix = LoadCompressedBoneTransformTransposed(BoneMatrices, 0, Local);
+	GatheredBoneRows[Bone * 3] = Matrix[0];
+	GatheredBoneRows[Bone * 3 + 1] = Matrix[1];
+	GatheredBoneRows[Bone * 3 + 2] = Matrix[2];
+}
+
+[numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
+void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+{
+	if (DispatchThreadId.x >= NumVertices) return;
+	uint Vertex = BaseVertex + DispatchThreadId.x;
+	uint Count = NumBoneInfluences;
+#if GPUSKIN_UNLIMITED_BONE_INFLUENCE
+	Count = InputWeightLookupStream[Vertex] & 255;
+#endif
+	float3x4 Blend = (float3x4)0;
+	float3x4 PreviousBlend = (float3x4)0;
+	for (uint Influence = 0; Influence < Count; ++Influence)
+	{
+		uint Bone;
+		float Weight;
+		ReadInfluence(Vertex, Influence, Bone, Weight);
+		if (Weight > 0)
+		{
+			Blend += Weight * LoadCompressedBoneTransformTransposed(BoneMatrices, 0, Bone);
+			PreviousBlend += Weight * LoadCompressedBoneTransformTransposed(PreviousBoneMatrices, 0, Bone);
+		}
+	}
+	float3 Position = float3(PositionInput[Vertex * 3], PositionInput[Vertex * 3 + 1], PositionInput[Vertex * 3 + 2]);
+	float3 PreviousPosition = Position;
+	float4 TangentX = TangentInput[Vertex * 2];
+	float4 TangentZ = TangentInput[Vertex * 2 + 1];
+	if (HasMorph != 0)
+	{
+		Position += float3(MorphInput[Vertex * 6], MorphInput[Vertex * 6 + 1], MorphInput[Vertex * 6 + 2]);
+		TangentZ.xyz = normalize(TangentZ.xyz + float3(MorphInput[Vertex * 6 + 3], MorphInput[Vertex * 6 + 4], MorphInput[Vertex * 6 + 5]));
+		TangentX.xyz = normalize(TangentX.xyz - dot(TangentX.xyz, TangentZ.xyz) * TangentZ.xyz);
+	}
+	if (HasPreviousMorph != 0)
+	{
+		PreviousPosition += float3(PreviousMorphInput[Vertex * 6], PreviousMorphInput[Vertex * 6 + 1], PreviousMorphInput[Vertex * 6 + 2]);
+	}
+	float3 SkinnedPosition = mul(Blend, float4(Position, 1));
+	float3 PreviousSkinnedPosition = ResetHistory != 0 ? SkinnedPosition : mul(PreviousBlend, float4(PreviousPosition, 1));
+	OutputPositions[Vertex * 3] = SkinnedPosition.x;
+	OutputPositions[Vertex * 3 + 1] = SkinnedPosition.y;
+	OutputPositions[Vertex * 3 + 2] = SkinnedPosition.z;
+	OutputTangents[Vertex * 2] = float4(normalize(mul((float3x3)Blend, TangentX.xyz)), TangentX.w);
+	OutputTangents[Vertex * 2 + 1] = float4(normalize(mul((float3x3)Blend, TangentZ.xyz)), TangentZ.w);
+	ParticlePositions[Vertex] = float4(SkinnedPosition, 1);
+	PreviousParticlePositions[Vertex] = float4(PreviousSkinnedPosition, 1);
+}

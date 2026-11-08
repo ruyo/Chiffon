@@ -1,0 +1,10 @@
+# Publish only the plugin itself: descriptor, code, shaders, config, translations.
+/*
+!/.gitignore
+!/Chiffon.uplugin
+!/Config/
+!/Source/
+!/Shaders/
+!/Content/
+/Content/*
+!/Content/Localization/

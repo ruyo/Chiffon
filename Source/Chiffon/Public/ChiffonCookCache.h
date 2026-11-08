@@ -1,0 +1,103 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "ChiffonCookCache.generated.h"
+
+class USkeletalMesh;
+class UChiffonSetting;
+
+USTRUCT(BlueprintType)
+struct CHIFFON_API FChiffonParticle
+{
+	GENERATED_BODY()
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") FVector3f Position = FVector3f::ZeroVector;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 Group = INDEX_NONE;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 RenderVertex = INDEX_NONE;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") float Mask = 1;
+	UPROPERTY() float PresetMask = 1;
+	/** Tether (long range attachment) anchor particle, or INDEX_NONE when this particle has no tether. */
+	UPROPERTY() int32 TetherAnchor = INDEX_NONE;
+	/** Reference-pose distance along the surface to the tether anchor (cm). */
+	UPROPERTY() float TetherLength = 0;
+};
+
+USTRUCT(BlueprintType)
+struct CHIFFON_API FChiffonDistanceConstraint
+{
+	GENERATED_BODY()
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 A = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 B = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") float RestLength = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 Color = 0;
+};
+
+/** Oriented hinge (edge A,B and opposite vertices C,D), angle in radians. */
+USTRUCT(BlueprintType)
+struct CHIFFON_API FChiffonBendConstraint
+{
+	GENERATED_BODY()
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 A = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 B = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 C = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 D = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") float RestAngle = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 Color = 0;
+};
+
+USTRUCT(BlueprintType)
+struct CHIFFON_API FChiffonCookedData
+{
+	GENERATED_BODY()
+	/** INDEX_NONE marks render vertices outside the selected simulation domain. */
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> RenderToParticle;
+	UPROPERTY() TArray<FIntVector> RenderTriangles;
+	UPROPERTY() TArray<FVector2f> RenderUV;
+	UPROPERTY() TArray<FVector3f> BodyPositions;
+	UPROPERTY() TArray<FIntPoint> BodyWeightRanges;
+	UPROPERTY() TArray<int32> BodyBones;
+	UPROPERTY() TArray<float> BodyWeights;
+	UPROPERTY() TArray<FIntVector> BodyTriangles;
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<FChiffonParticle> Particles;
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<FIntVector> Triangles;
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<FChiffonDistanceConstraint> Distances;
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<FChiffonBendConstraint> Bends;
+	/** Prefix offsets, including a final sentinel. Each color is a conflict-free range. */
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> DistanceColorOffsets;
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> BendColorOffsets;
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> GroupVertexCounts;
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> GroupParticleCounts;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 DegenerateTriangles = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 NonManifoldEdges = 0;
+};
+
+/** Mesh-specific build input and serialized, runtime-readable output. Rebuild explicitly after edits. */
+UCLASS(BlueprintType)
+class CHIFFON_API UChiffonCookCache : public UDataAsset
+{
+	GENERATED_BODY()
+public:
+	/** Caches built with any other version are rejected and must be rebuilt. */
+	static constexpr int32 CurrentFormatVersion = 6;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Cloth Mesh", ToolTip="Skeletal mesh this cache is built for."))
+	TObjectPtr<USkeletalMesh> Mesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Cloth LOD", ClampMin="0", ToolTip="LOD of the cloth mesh this cache is used for."))
+	int32 LOD = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Body Mesh", ToolTip="Optional separate body mesh used as a collision surface and by Distance From Body layers."))
+	TObjectPtr<USkeletalMesh> BodyMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Body LOD", ClampMin="0", ToolTip="LOD of the body mesh."))
+	int32 BodyLOD = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Body Material Slots", ToolTip="Body material slots used for collision. Empty = all slots."))
+	TArray<FName> BodyMaterialSlots;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Body To Cloth", ToolTip="Transform from the body reference pose to the cloth reference pose."))
+	FTransform BodyToCloth = FTransform::Identity;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Weld Tolerance (cm)", ClampMin="0", ToolTip="0 = weld only vertices at exactly the same position. Larger values also weld nearby vertices."))
+	float WeldTolerance = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Cook") FChiffonCookedData Data;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook", AdvancedDisplay, meta=(DisplayName="Fingerprint"))
+	FString Fingerprint;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook", AdvancedDisplay, meta=(DisplayName="Format Version"))
+	int32 FormatVersion = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<TObjectPtr<UChiffonSetting>> BuiltSettings;
+};

@@ -1,0 +1,10 @@
+#ifndef CHIFFON_COMMON
+#define CHIFFON_COMMON
+#ifndef CHIFFON_THREAD_GROUP_SIZE
+#define CHIFFON_THREAD_GROUP_SIZE 64
+#endif
+// Welded vertices whose skinned normals differ by more than ~11 degrees are treated as a hard edge.
+#ifndef CHIFFON_NORMAL_MERGE_COSINE
+#define CHIFFON_NORMAL_MERGE_COSINE 0.98
+#endif
+#endif

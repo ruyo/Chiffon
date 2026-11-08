@@ -1,0 +1,35 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PrimitiveComponentId.h"
+#include "RenderGraphResources.h"
+#include "RHIGPUReadback.h"
+#include "ChiffonSimulation.h"
+
+class FSceneInterface;
+
+// Owned by one deformer instance. Render commands retain it until their work completes.
+// All fields below are accessed only on the render thread.
+struct FChiffonRenderState
+{
+	TSharedPtr<const FChiffonInstanceData, ESPMode::ThreadSafe> Input;
+	FChiffonSimulationState Simulation;
+	TRefCountPtr<FRDGPooledBuffer> ParticlePositions;
+	TRefCountPtr<FRDGPooledBuffer> PreviousParticlePositions;
+	uint32 VertexCount = 0;
+	int32 LODIndex = INDEX_NONE;
+	const void* MeshIdentity = nullptr;
+	uint64 LastFrame = MAX_uint64;
+	bool bReleased = false;
+#if !UE_BUILD_SHIPPING
+	TUniquePtr<FRHIGPUBufferReadback> PositionReadback;
+	TUniquePtr<FRHIGPUBufferReadback> PreviousReadback;
+	uint32 ReadbackVertexCount = 0;
+	int32 ValidationRequest = 0;
+#endif
+};
+
+void RegisterChiffonComputeSystem();
+void UnregisterChiffonComputeSystem();
+void EnqueueChiffonSkinning(FSceneInterface* Scene, FPrimitiveComponentId ComponentId,
+	TSharedPtr<FChiffonRenderState, ESPMode::ThreadSafe> State, float DeltaSeconds, FChiffonFrame Frame, FSimpleDelegate Fallback);

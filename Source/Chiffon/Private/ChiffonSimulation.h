@@ -1,0 +1,122 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "RenderGraphResources.h"
+#include "RHIGPUReadback.h"
+
+class UChiffonDeformer;
+class USkinnedMeshComponent;
+class FRDGBuilder;
+
+struct FChiffonUInt4 { uint32 X = 0, Y = 0, Z = 0, W = 0; };
+struct FChiffonGPUConstraint
+{
+	FChiffonUInt4 Indices;
+	FVector4f Rest = FVector4f(0, 0, 0, 0);
+};
+
+struct FChiffonStaticBuffers
+{
+	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
+	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, UV, Corners, CornerRanges;
+	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers;
+};
+
+/** Immutable CPU snapshot: no UObject access by the render thread. */
+struct FChiffonSimulationData
+{
+	TArray<FChiffonUInt4> Particles;
+	TArray<int32> RenderToParticle;
+	TArray<FVector3f> RestPositions;
+	TMap<FString, TArray<int32>> TransferFrom;
+	TArray<FChiffonGPUConstraint> Constraints;
+	TArray<FChiffonUInt4> AdjacencyRanges;
+	TArray<uint32> Adjacency;
+	TArray<FVector4f> Groups;
+	TArray<FIntPoint> ColorRanges;
+	TArray<FChiffonUInt4> Faces;
+	TArray<FVector2f> UV;
+	TArray<FVector4f> BodyRest;
+	TArray<FIntPoint> BodyRanges;
+	TArray<FIntPoint> BodyWeights;
+	TArray<FIntPoint> Corners, CornerRanges;
+	/** Render vertices welded to each particle, used to gather normals across UV seams. */
+	TArray<uint32> Members;
+	TArray<FIntPoint> MemberRanges;
+	/** Per particle: tether anchor particle (-1 = none) and float bits of the rest surface distance. */
+	TArray<FIntPoint> Tethers;
+	int32 MaxSubsteps = 1;
+	int32 Iterations = 8;
+	bool bColored = false;
+	FString Name;
+	// Render-thread only, shared by instances using this cooked topology.
+	mutable TWeakPtr<FChiffonStaticBuffers, ESPMode::ThreadSafe> GPU;
+};
+
+struct FChiffonFrame
+{
+	TWeakObjectPtr<UWorld> World;
+	FTransform Transform = FTransform::Identity;
+	float TeleportDistance = 0;
+	int32 Iterations = 1;
+	bool bColored = false;
+	TArray<FVector4f> Capsules;
+	TArray<FVector4f> MotionGroups;
+	TArray<FVector4f> SolverGroups;
+	TArray<float> Thickness;
+	/** Per group allowed stretch of the tethers; negative = tethers off. */
+	TArray<float> TetherSlack;
+	/** Per group pull toward the skinned shape (fraction per 1/60 s). */
+	TArray<float> ShapeStiffness;
+	/** Render ref-to-local rows per reference bone (3 per bone). GPU section bone buffers overwrite skinned bones. */
+	TArray<FVector4f> BoneRows;
+	TArray<uint32> CollisionRules;
+	bool bTriangleCollision = false;
+};
+
+struct FChiffonInstanceData
+{
+	TMap<int32, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe>> LODs;
+};
+
+struct FChiffonSimulationState
+{
+	TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data;
+	TRefCountPtr<FRDGPooledBuffer> Positions, PreviousPositions, LastTargets;
+	/** Particle offset from its skin target one fixed tick before the latest one, for render interpolation. */
+	TRefCountPtr<FRDGPooledBuffer> PreviousOffsets;
+	/** Skin targets of the previous render frame; fixed ticks interpolate the pose between it and this frame. */
+	TRefCountPtr<FRDGPooledBuffer> FrameTargets;
+	/** Collision surface vertices (unsimulated cloth skin, then body) of the previous frame, for per-tick interpolation. */
+	TRefCountPtr<FRDGPooledBuffer> FrameSkin;
+	/** Capsules of the previous frame, for per-tick interpolation. */
+	TArray<FVector4f> PreviousCapsules;
+	TSharedPtr<FChiffonStaticBuffers, ESPMode::ThreadSafe> Static;
+	FVector LastLocation = FVector::ZeroVector;
+	double Accumulator = 0;
+	uint64 LastFrame = MAX_uint64;
+	uint64 TickCount = 0;
+#if !UE_BUILD_SHIPPING
+	TUniquePtr<FRHIGPUBufferReadback> PositionReadback, TargetReadback, RenderReadback, ContactReadback, TangentReadback;
+	/** chiffon.LogTiming 2: rendered positions of a few vertices per frame (ring of readbacks). */
+	static constexpr int32 NumTrackSlots = 8;
+	TUniquePtr<FRHIGPUBufferReadback> TrackReadback[NumTrackSlots];
+	uint64 TrackFrame[NumTrackSlots] = {};
+	double TrackTime[NumTrackSlots] = {};
+	FVector TrackLocation[NumTrackSlots];
+	int32 TrackVertexCount[NumTrackSlots] = {};
+	TArray<int32> TrackVertices;
+	const void* TrackData = nullptr;
+	int32 Request = 0;
+	FChiffonFrame ValidationFrame;
+	TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> ReadbackData;
+#endif
+};
+
+TSharedPtr<const FChiffonInstanceData, ESPMode::ThreadSafe> BuildChiffonInstanceData(
+	const UChiffonDeformer* Deformer, const USkinnedMeshComponent* Component);
+
+bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel,
+	FChiffonSimulationState& State, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
+	FRDGBufferRef SkinPositions, FRDGBufferRef OutputPositions, FRDGBufferRef OutputTangents, FRDGBufferRef BoneRows,
+	float DeltaSeconds, bool bReset, const FChiffonFrame& Frame);

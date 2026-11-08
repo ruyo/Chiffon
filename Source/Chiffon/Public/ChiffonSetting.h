@@ -1,0 +1,249 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "ChiffonSetting.generated.h"
+
+class USkeletalMesh;
+
+UENUM(BlueprintType)
+enum class EChiffonSelection : uint8
+{
+	MaterialSections UMETA(DisplayName="Material Sections", ToolTip="Simulate every vertex of the listed material slots (all slots when the list is empty)."),
+	MaskConnectedComponent UMETA(DisplayName="Painted Region", ToolTip="Simulate vertices whose vertex color channel is above the threshold, optionally one connected island only."),
+	ManualVertices UMETA(DisplayName="Manual Vertex List", ToolTip="Simulate an explicit list of render vertex indices of the target mesh and LOD.")
+};
+
+UENUM(BlueprintType)
+enum class EChiffonMaskSource : uint8
+{
+	Height UMETA(DisplayName="Height", ToolTip="Reference-pose height (Z) in centimeters."),
+	BoundaryDistance UMETA(DisplayName="Distance From Edge", ToolTip="Distance along the surface from the open edge of the simulated region, in centimeters."),
+	BoneDistance UMETA(DisplayName="Distance From Bones", ToolTip="Straight-line distance to the nearest listed bone in the reference pose, in centimeters."),
+	SkinWeight UMETA(DisplayName="Skin Weight", ToolTip="Sum of the skin weights of the listed bones (0 to 1)."),
+	BodyDistance UMETA(DisplayName="Distance From Body", ToolTip="Distance to the body mesh surface of the cook cache, in centimeters."),
+	Section UMETA(DisplayName="Material Slot", ToolTip="1 inside the listed material slots, 0 elsewhere."),
+	VertexColor UMETA(DisplayName="Painted Value", ToolTip="Hand-painted value stored in a vertex color channel of the target mesh.")
+};
+
+UENUM(BlueprintType)
+enum class EChiffonMaskBlend : uint8
+{
+	Multiply UMETA(DisplayName="Multiply", ToolTip="Result = current x layer."),
+	Minimum UMETA(DisplayName="Minimum", ToolTip="Result = the smaller of current and layer (can only pin more)."),
+	Maximum UMETA(DisplayName="Maximum", ToolTip="Result = the larger of current and layer (can only free more)."),
+	Override UMETA(DisplayName="Replace", ToolTip="Result = layer.")
+};
+
+UENUM(BlueprintType)
+enum class EChiffonColorChannel : uint8 { Red, Green, Blue, Alpha };
+
+UENUM(BlueprintType)
+enum class EChiffonWeldMask : uint8
+{
+	Minimum UMETA(DisplayName="Most Pinned", ToolTip="Welded vertices (UV seams) use the smallest value."),
+	Maximum UMETA(DisplayName="Most Free", ToolTip="Welded vertices (UV seams) use the largest value."),
+	Average UMETA(DisplayName="Average", ToolTip="Welded vertices (UV seams) use the average value.")
+};
+
+/** One layer of the pin mask. Values are 0 = pinned to the skin, 1 = free to swing. */
+USTRUCT(BlueprintType)
+struct CHIFFON_API FChiffonMaskLayer
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Source", ToolTip="What this layer measures for every vertex."))
+	EChiffonMaskSource Source = EChiffonMaskSource::Height;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Combine", ToolTip="How this layer combines with the result of the layers above it."))
+	EChiffonMaskBlend Blend = EChiffonMaskBlend::Multiply;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Strength", ClampMin="0", ClampMax="1", ToolTip="0 = this layer has no effect, 1 = full effect."))
+	float Strength = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Pinned At (cm)", ToolTip="Measured value that maps to 0 (pinned). Values in between blend linearly.",
+		EditCondition="Source == EChiffonMaskSource::Height || Source == EChiffonMaskSource::BoundaryDistance || Source == EChiffonMaskSource::BoneDistance || Source == EChiffonMaskSource::BodyDistance", EditConditionHides))
+	float RangeMin = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Free At (cm)", ToolTip="Measured value that maps to 1 (free). Values in between blend linearly.",
+		EditCondition="Source == EChiffonMaskSource::Height || Source == EChiffonMaskSource::BoundaryDistance || Source == EChiffonMaskSource::BoneDistance || Source == EChiffonMaskSource::BodyDistance", EditConditionHides))
+	float RangeMax = 100;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Pinned At Weight", ClampMin="0", ClampMax="1", ToolTip="Skin weight sum that maps to 0 (pinned).",
+		EditCondition="Source == EChiffonMaskSource::SkinWeight", EditConditionHides))
+	float WeightMin = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Free At Weight", ClampMin="0", ClampMax="1", ToolTip="Skin weight sum that maps to 1 (free).",
+		EditCondition="Source == EChiffonMaskSource::SkinWeight", EditConditionHides))
+	float WeightMax = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Invert", ToolTip="Swap pinned and free for this layer before combining."))
+	bool bInvert = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Bones", ToolTip="Bones measured by this layer.",
+		EditCondition="Source == EChiffonMaskSource::SkinWeight || Source == EChiffonMaskSource::BoneDistance", EditConditionHides))
+	TArray<FName> BoneNames;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Material Slots", ToolTip="Material slots that get the value 1.",
+		EditCondition="Source == EChiffonMaskSource::Section", EditConditionHides))
+	TArray<FName> MaterialSlots;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Color Channel", ToolTip="Vertex color channel that stores the painted value (black = pinned, white = free).",
+		EditCondition="Source == EChiffonMaskSource::VertexColor", EditConditionHides))
+	EChiffonColorChannel Channel = EChiffonColorChannel::Red;
+};
+
+/** A named set of the Quick Tuning motion values. */
+USTRUCT(BlueprintType)
+struct FChiffonTuningPreset
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Name"))
+	FString Name;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Max Swing Distance (cm)", ToolTip="Negative = keep the current value when the preset is applied."))
+	float MaxDistance = -1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1"))
+	float Stiffness = 0.9f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1"))
+	float BendStiffness = 0.35f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1"))
+	float ShapeStiffness = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Damping", ClampMin="0", ClampMax="1"))
+	float Damping = 0.02f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="32"))
+	int32 Substeps = 4;
+};
+
+/**
+ * One swinging group. Open the asset to preview the target mesh, inspect the mask and repaint it.
+ * Pin mask values: 0 = pinned to the skin, 1 = free (up to Max Swing Distance).
+ */
+UCLASS(BlueprintType)
+class CHIFFON_API UChiffonSetting : public UDataAsset
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Saved Presets", TitleProperty="Name",
+		ToolTip="Tuning presets saved with this setting. Use Save Current As in Quick Tuning to add one; pick one from the Preset menu to apply it."))
+	TArray<FChiffonTuningPreset> TuningPresets;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Target", meta=(DisplayName="Target Mesh", ToolTip="Mesh this setting is authored for. Used by the preview, by painting and by the manual vertex list."))
+	TObjectPtr<USkeletalMesh> TargetMesh;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Target", meta=(DisplayName="Target LOD", ClampMin="0", ToolTip="LOD of the target mesh that is previewed and painted."))
+	int32 TargetLOD = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Select By", ToolTip="How the simulated vertices are chosen."))
+	EChiffonSelection Selection = EChiffonSelection::MaterialSections;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Material Slots", ToolTip="Only vertices of these material slots are simulated. Empty = all slots."))
+	TArray<FName> MaterialSlots;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Only Vertices Weighted To", ToolTip="If set, only vertices skinned to these bones are simulated (for example the skirt bones)."))
+	TArray<FName> SelectionBones;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Minimum Bone Weight", ClampMin="0", ClampMax="1",
+		ToolTip="A vertex is selected when the summed weight of the bones above is at least this value."))
+	float MinSelectionWeight = 0.001f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Region Color Channel", ToolTip="Vertex color channel that marks the painted region.",
+		EditCondition="Selection == EChiffonSelection::MaskConnectedComponent", EditConditionHides))
+	EChiffonColorChannel SelectionChannel = EChiffonColorChannel::Red;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Region Threshold", ClampMin="0", ClampMax="1", ToolTip="Vertices whose channel value is above this are part of the region.",
+		EditCondition="Selection == EChiffonSelection::MaskConnectedComponent", EditConditionHides))
+	float SelectionThreshold = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Region Island", ClampMin="-1",
+		ToolTip="-1 = all islands. Otherwise the index of one connected island, ordered by lowest vertex index.",
+		EditCondition="Selection == EChiffonSelection::MaskConnectedComponent", EditConditionHides))
+	int32 ConnectedComponent = INDEX_NONE;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Stitch Pieces Within (cm)", ClampMin="0",
+		ToolTip="Separate pieces of this group (for example frills sewn onto a skirt) are tied together where their vertices are closer than this. 0 = pieces move independently."))
+	float StitchDistance = 0.5f;
+
+	/** Render vertex indices of the target mesh/LOD, used by the manual vertex list. */
+	UPROPERTY(BlueprintReadWrite, Category="Selection")
+	TArray<int32> SelectedVertices;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Start Value", ClampMin="0", ClampMax="1", ToolTip="Value before the first layer. 1 = everything free."))
+	float InitialMask = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Layers", TitleProperty="{Source} ({Blend}, {Strength})",
+		ToolTip="Evaluated top to bottom. Painted Value layers are evaluated after all other layers."))
+	TArray<FChiffonMaskLayer> MaskLayers;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Tether Anchors At Or Below", ClampMin="0", ClampMax="1",
+		ToolTip="Vertices whose final mask is at or below this value anchor the stretch limit. The most pinned vertices of each connected piece are always anchors."))
+	float TetherAnchorMask = 0.05f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="UV Seam Merge", ToolTip="How vertices that share a position (UV seams) agree on one value."))
+	EChiffonWeldMask WeldMask = EChiffonWeldMask::Minimum;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to stretching. 1 = inextensible."))
+	float Stiffness = 0.9f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Limit Stretch",
+		ToolTip="Keeps every vertex within its rest surface distance of the nearest anchor (tether). Stops long cloth from stretching regardless of iterations."))
+	bool bUseTethers = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Allowed Stretch", ClampMin="0", ClampMax="1",
+		ToolTip="How much farther than its rest surface distance a vertex may get from its anchor. 0.05 = 5%.", EditCondition="bUseTethers"))
+	float MaxStretch = 0.05f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to folding. 0 = folds freely."))
+	float BendStiffness = 0.35f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1",
+		ToolTip="Pulls the cloth back toward its skinned (modeled) shape like a spring. Fraction of the gap closed per 1/60 s. 0 = off, 0.01 = soft, 0.1 = firm, 1 = follows the skin."))
+	float ShapeStiffness = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Damping", ClampMin="0", ClampMax="1", ToolTip="Velocity lost per 1/60 s. Higher = settles faster."))
+	float Damping = 0.02f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Gravity (cm/s^2)", ToolTip="Acceleration in component space."))
+	FVector Gravity = FVector(0, 0, -980);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Movement Inertia", ClampMin="0",
+		ToolTip="How much the cloth lags behind when the character moves. 0 = moves with the character, 1 = full world inertia."))
+	float Inertia = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Speed (cm/s)", ClampMin="0", ToolTip="Speed limit relative to the character. 0 = unlimited."))
+	float MaxSpeed = 1200;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="32", ToolTip="Solver steps per 1/60 s. More = stiffer and more stable, but slower."))
+	int32 Substeps = 4;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Swing Distance (cm)", ClampMin="0",
+		ToolTip="How far a fully free vertex (mask 1) may move away from its skinned position. Mask 0.5 allows half of it."))
+	float MaxDistance = 10;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Physics Asset", ToolTip="Push the cloth out of the spheres and capsules of the component's physics asset."))
+	bool bPhysicsAssetCollision = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Physics Bodies", ToolTip="Bones whose physics bodies are used. Empty = all bodies."))
+	TArray<FName> CollisionBones;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Body Component Tag", ToolTip="Only collide with the cook cache body mesh when a component with this tag shows that mesh. None = always."))
+	FName BodyComponentTag;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Groups", ToolTip="Indices (in the deformer's setting list) of other groups to collide with."))
+	TArray<int32> CollisionGroups;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Thickness (cm)", ClampMin="0", ToolTip="Gap kept between the cloth and collision surfaces."))
+	float CollisionThickness = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Unsimulated Parts", ToolTip="Use the triangles of this mesh that are not simulated (for example the legs) as collision surfaces."))
+	bool bCollideWithBodySections = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Self Collision", ToolTip="Collide this group with its own triangles. Costs extra GPU time."))
+	bool bSelfCollision = false;
+};
