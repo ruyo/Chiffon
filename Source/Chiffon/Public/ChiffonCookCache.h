@@ -69,6 +69,10 @@ struct CHIFFON_API FChiffonCookedData
 	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> GroupParticleCounts;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 DegenerateTriangles = 0;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 NonManifoldEdges = 0;
+	/** Connected pieces (stitched pieces count as one), and those without a pinned particle (mask 0). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 Pieces = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 UnpinnedPieces = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 UnpinnedParticles = 0;
 };
 
 /** Mesh-specific build input and serialized, runtime-readable output. Rebuild explicitly after edits. */
@@ -78,21 +82,21 @@ class CHIFFON_API UChiffonCookCache : public UDataAsset
 	GENERATED_BODY()
 public:
 	/** Caches built with any other version are rejected and must be rebuilt. */
-	static constexpr int32 CurrentFormatVersion = 6;
+	static constexpr int32 CurrentFormatVersion = 7;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Cloth Mesh", ToolTip="Skeletal mesh this cache is built for."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Cloth Mesh", ToolTip="Skeletal mesh this cache is built for."))
 	TObjectPtr<USkeletalMesh> Mesh;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Cloth LOD", ClampMin="0", ToolTip="LOD of the cloth mesh this cache is used for."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Cloth LOD", ClampMin="0", ToolTip="LOD of the cloth mesh this cache is used for."))
 	int32 LOD = 0;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Body Mesh", ToolTip="Optional separate body mesh used as a collision surface and by Distance From Body layers."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", meta=(DisplayName="Body Mesh", ToolTip="Optional separate body mesh used as a collision surface and by Distance From Body layers."))
 	TObjectPtr<USkeletalMesh> BodyMesh;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Body LOD", ClampMin="0", ToolTip="LOD of the body mesh."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", meta=(DisplayName="Body LOD", ClampMin="0", ToolTip="LOD of the body mesh."))
 	int32 BodyLOD = 0;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Body Material Slots", ToolTip="Body material slots used for collision. Empty = all slots."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", meta=(DisplayName="Body Material Slots", ToolTip="Body material slots used for collision. Empty = all slots."))
 	TArray<FName> BodyMaterialSlots;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Body To Cloth", ToolTip="Transform from the body reference pose to the cloth reference pose."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", meta=(DisplayName="Body To Cloth", ToolTip="Transform from the body reference pose to the cloth reference pose."))
 	FTransform BodyToCloth = FTransform::Identity;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(DisplayName="Weld Tolerance (cm)", ClampMin="0", ToolTip="0 = weld only vertices at exactly the same position. Larger values also weld nearby vertices."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Weld Tolerance (cm)", ClampMin="0", ToolTip="0 = weld only vertices at exactly the same position. Larger values also weld nearby vertices."))
 	float WeldTolerance = 0;
 	UPROPERTY(BlueprintReadOnly, Category="Cook") FChiffonCookedData Data;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook", AdvancedDisplay, meta=(DisplayName="Fingerprint"))

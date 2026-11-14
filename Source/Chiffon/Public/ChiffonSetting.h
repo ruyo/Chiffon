@@ -23,7 +23,17 @@ enum class EChiffonMaskSource : uint8
 	SkinWeight UMETA(DisplayName="Skin Weight", ToolTip="Sum of the skin weights of the listed bones (0 to 1)."),
 	BodyDistance UMETA(DisplayName="Distance From Body", ToolTip="Distance to the body mesh surface of the cook cache, in centimeters."),
 	Section UMETA(DisplayName="Material Slot", ToolTip="1 inside the listed material slots, 0 elsewhere."),
+	PieceRoot UMETA(DisplayName="Distance From Piece Root", ToolTip="Distance from the root of each connected piece (stitched pieces count as one), in centimeters. Pins every piece where it is attached."),
 	VertexColor UMETA(DisplayName="Painted Value", ToolTip="Hand-painted value stored in a vertex color channel of the target mesh.")
+};
+
+/** How Distance From Piece Root layers find the root of each piece. */
+UENUM(BlueprintType)
+enum class EChiffonPieceRoot : uint8
+{
+	RootBone UMETA(DisplayName="Root Bone", ToolTip="The open edge of the piece where its bone closest to the skeleton root weighs most (the waist edge of a skirt, the edges at the knot of a ribbon). Works in any direction."),
+	Top UMETA(DisplayName="Top", ToolTip="The highest point of the piece. Measured as height below it."),
+	MostPinned UMETA(DisplayName="Most Pinned", ToolTip="Where the other layers already give the piece its smallest value.")
 };
 
 UENUM(BlueprintType)
@@ -62,11 +72,11 @@ struct CHIFFON_API FChiffonMaskLayer
 	float Strength = 1;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Pinned At (cm)", ToolTip="Measured value that maps to 0 (pinned). Values in between blend linearly.",
-		EditCondition="Source == EChiffonMaskSource::Height || Source == EChiffonMaskSource::BoundaryDistance || Source == EChiffonMaskSource::BoneDistance || Source == EChiffonMaskSource::BodyDistance", EditConditionHides))
+		EditCondition="Source == EChiffonMaskSource::Height || Source == EChiffonMaskSource::BoundaryDistance || Source == EChiffonMaskSource::BoneDistance || Source == EChiffonMaskSource::BodyDistance || Source == EChiffonMaskSource::PieceRoot", EditConditionHides))
 	float RangeMin = 0;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Free At (cm)", ToolTip="Measured value that maps to 1 (free). Values in between blend linearly.",
-		EditCondition="Source == EChiffonMaskSource::Height || Source == EChiffonMaskSource::BoundaryDistance || Source == EChiffonMaskSource::BoneDistance || Source == EChiffonMaskSource::BodyDistance", EditConditionHides))
+		EditCondition="Source == EChiffonMaskSource::Height || Source == EChiffonMaskSource::BoundaryDistance || Source == EChiffonMaskSource::BoneDistance || Source == EChiffonMaskSource::BodyDistance || Source == EChiffonMaskSource::PieceRoot", EditConditionHides))
 	float RangeMax = 100;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Pinned At Weight", ClampMin="0", ClampMax="1", ToolTip="Skin weight sum that maps to 0 (pinned).",
@@ -91,9 +101,13 @@ struct CHIFFON_API FChiffonMaskLayer
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Color Channel", ToolTip="Vertex color channel that stores the painted value (black = pinned, white = free).",
 		EditCondition="Source == EChiffonMaskSource::VertexColor", EditConditionHides))
 	EChiffonColorChannel Channel = EChiffonColorChannel::Red;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Root", ToolTip="How the root of each piece is found.",
+		EditCondition="Source == EChiffonMaskSource::PieceRoot", EditConditionHides))
+	EChiffonPieceRoot PieceRoot = EChiffonPieceRoot::RootBone;
 };
 
-/** A named set of the Quick Tuning motion values. */
+/** A named set of the main motion values. */
 USTRUCT(BlueprintType)
 struct FChiffonTuningPreset
 {
@@ -130,8 +144,8 @@ class CHIFFON_API UChiffonSetting : public UDataAsset
 {
 	GENERATED_BODY()
 public:
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Saved Presets", TitleProperty="Name",
-		ToolTip="Tuning presets saved with this setting. Use Save Current As in Quick Tuning to add one; pick one from the Preset menu to apply it."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Saved Presets", TitleProperty="Name",
+		ToolTip="Tuning presets saved with this setting. Use Save Current As in Motion to add one; pick one from the Preset menu to apply it."))
 	TArray<FChiffonTuningPreset> TuningPresets;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Target", meta=(DisplayName="Target Mesh", ToolTip="Mesh this setting is authored for. Used by the preview, by painting and by the manual vertex list."))
@@ -181,8 +195,8 @@ public:
 		ToolTip="Evaluated top to bottom. Painted Value layers are evaluated after all other layers."))
 	TArray<FChiffonMaskLayer> MaskLayers;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Tether Anchors At Or Below", ClampMin="0", ClampMax="1",
-		ToolTip="Vertices whose final mask is at or below this value anchor the stretch limit. The most pinned vertices of each connected piece are always anchors."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Tether Anchors At Or Below", ClampMin="0", ClampMax="1",
+		ToolTip="Vertices whose final mask is at or below this value anchor the stretch limit. The most pinned vertices of each connected piece are always anchors. Changing it needs a cache rebuild.", EditCondition="bUseTethers", CookInput))
 	float TetherAnchorMask = 0.05f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="UV Seam Merge", ToolTip="How vertices that share a position (UV seams) agree on one value."))
@@ -192,11 +206,11 @@ public:
 	float Stiffness = 0.9f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Limit Stretch",
-		ToolTip="Keeps every vertex within its rest surface distance of the nearest anchor (tether). Stops long cloth from stretching regardless of iterations."))
+		ToolTip="Limits stretching to Allowed Stretch: every vertex stays within its rest surface distance of its anchor (tether), and every edge is shortened back to at most its rest length plus Allowed Stretch. Works even with few iterations."))
 	bool bUseTethers = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Allowed Stretch", ClampMin="0", ClampMax="1",
-		ToolTip="How much farther than its rest surface distance a vertex may get from its anchor. 0.05 = 5%.", EditCondition="bUseTethers"))
+		ToolTip="How much longer than at rest edges and anchor distances may get. 0.05 = 5%.", EditCondition="bUseTethers"))
 	float MaxStretch = 0.05f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to folding. 0 = folds freely."))

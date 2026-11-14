@@ -33,7 +33,9 @@ struct FChiffonSimulationData
 	TArray<FChiffonUInt4> AdjacencyRanges;
 	TArray<uint32> Adjacency;
 	TArray<FVector4f> Groups;
+	/** Conflict-free ranges of Constraints: the distance colors first, then the bend colors. */
 	TArray<FIntPoint> ColorRanges;
+	int32 NumDistanceColors = 0;
 	TArray<FChiffonUInt4> Faces;
 	TArray<FVector2f> UV;
 	TArray<FVector4f> BodyRest;

@@ -16,6 +16,10 @@
 #include "Misc/SecureHash.h"
 #include "UObject/UnrealType.h"
 #include "ScopedTransaction.h"
+#include "ChiffonDeformerInstance.h"
+#include "Components/SkinnedMeshComponent.h"
+#include "Engine/World.h"
+#include "UObject/UObjectIterator.h"
 #include <queue>
 
 DEFINE_LOG_CATEGORY_STATIC(LogChiffonCook, Log, All);
@@ -243,6 +247,7 @@ bool FChiffonCooker::ReadMesh(USkeletalMesh* Mesh, int32 LODIndex, FChiffonCookM
 		if (Parent != INDEX_NONE) ComponentPose[I] *= ComponentPose[Parent];
 		Out.BoneNames.Add(Skeleton.GetBoneName(I));
 		Out.BonePositions.Add(FVector3f(ComponentPose[I].GetTranslation()));
+		Out.BoneParents.Add(Parent);
 	}
 	return true;
 }
@@ -485,7 +490,31 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		}
 		UE_LOG(LogChiffonCook, Display, TEXT("Stitches total=%d pieces=%d->%d"), Stitches, PiecesBefore, CountPieces(Joined));
 	}
-	for (int32 P = 0; P < Out.Particles.Num(); ++P)
+	// Pieces: particles connected by distance constraints, stitches included. Used by Distance From Piece Root
+	// layers, the check for pieces without a pinned particle and the tethers.
+	const int32 NumParticles = Out.Particles.Num();
+	FUnionFind PieceSets(NumParticles);
+	TArray<TArray<TPair<int32, float>>> PieceLinks;
+	PieceLinks.SetNum(NumParticles);
+	for (const FChiffonDistanceConstraint& D : Out.Distances)
+	{
+		PieceSets.Join(D.A, D.B);
+		PieceLinks[D.A].Emplace(D.B, D.RestLength);
+		PieceLinks[D.B].Emplace(D.A, D.RestLength);
+	}
+	TArray<int32> PieceOf;
+	PieceOf.SetNum(NumParticles);
+	TMap<int32, TArray<int32>> PieceParticles;
+	for (int32 P = 0; P < NumParticles; ++P)
+	{
+		PieceOf[P] = PieceSets.Find(P);
+		PieceParticles.FindOrAdd(PieceOf[P]).Add(P);
+	}
+	// Per particle value of Distance From Piece Root layers, by EChiffonPieceRoot.
+	TArray<float> RootValues[3];
+	// Mask of one particle: every layer for each welded render vertex, then the UV seam merge. bSkipPieceRoot leaves out
+	// Distance From Piece Root layers (used to find the most pinned part of each piece).
+	auto EvaluateMask = [&](int32 P, bool bSkipPieceRoot, float& OutMask, float& OutPreset)
 	{
 		const auto* S = Settings[Out.Particles[P].Group]; float Combined = 0, CombinedPreset = 0;
 		for (int32 M = 0; M < Members[P].Num(); ++M)
@@ -495,6 +524,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 			{
 				const bool bPaint = Layer.Source == EChiffonMaskSource::VertexColor;
 				if (bPaint != (PaintPass == 1) || (bPaint && !Mesh.bHasColors) || Layer.Strength == 0) continue;
+				if (bSkipPieceRoot && Layer.Source == EChiffonMaskSource::PieceRoot) continue;
 				float Value = 0; bool bNormalize = true;
 				switch (Layer.Source)
 				{
@@ -507,6 +537,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 					for (const auto& Weight : V.Weights) if (Mesh.BoneNames.IsValidIndex(Weight.Key) && Layer.BoneNames.Contains(Mesh.BoneNames[Weight.Key])) Value += Weight.Value; break;
 				case EChiffonMaskSource::Section: Value = Matches(V.MaterialSlot, Layer.MaterialSlots) ? 1 : 0; bNormalize = false; break;
 				case EChiffonMaskSource::VertexColor: Value = ColorValue(V.Color, Layer.Channel); bNormalize = false; break;
+				case EChiffonMaskSource::PieceRoot: Value = RootValues[int32(Layer.PieceRoot)][P]; break;
 				}
 				if (Layer.Source == EChiffonMaskSource::SkinWeight)
 				{
@@ -537,8 +568,194 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 			else if (S->WeldMask == EChiffonWeldMask::Maximum) Combined = FMath::Max(Combined, Mask);
 			else Combined += Mask;
 		}
-		Out.Particles[P].PresetMask = S->WeldMask == EChiffonWeldMask::Average ? CombinedPreset / Members[P].Num() : CombinedPreset;
-		Out.Particles[P].Mask = S->WeldMask == EChiffonWeldMask::Average ? Combined / Members[P].Num() : Combined;
+		OutPreset = S->WeldMask == EChiffonWeldMask::Average ? CombinedPreset / Members[P].Num() : CombinedPreset;
+		OutMask = S->WeldMask == EChiffonWeldMask::Average ? Combined / Members[P].Num() : Combined;
+	};
+	// Roots of the pieces, only for the root modes in use.
+	{
+		bool bUsed[3] = {};
+		for (const UChiffonSetting* S : Settings)
+			for (const FChiffonMaskLayer& Layer : S->MaskLayers)
+				if (Layer.Source == EChiffonMaskSource::PieceRoot && Layer.Strength > 0) bUsed[int32(Layer.PieceRoot)] = true;
+		auto SurfaceDistance = [&](const TArray<int32>& Seeds, TArray<float>& Distance)
+		{
+			Distance.Init(TNumericLimits<float>::Max(), NumParticles);
+			std::priority_queue<FQueueEntry, std::vector<FQueueEntry>, std::greater<FQueueEntry>> Front;
+			for (int32 P : Seeds) { Distance[P] = 0.0f; Front.emplace(0.0f, P); }
+			while (!Front.empty())
+			{
+				const auto [Current, I] = Front.top();
+				Front.pop();
+				if (Current > Distance[I]) continue;
+				for (const auto& Link : PieceLinks[I])
+				{
+					if (Current + Link.Value < Distance[Link.Key])
+					{
+						Distance[Link.Key] = Current + Link.Value;
+						Front.emplace(Distance[Link.Key], Link.Key);
+					}
+				}
+			}
+		};
+		auto AddTopSeeds = [&](const TArray<int32>& Piece, TArray<int32>& Seeds)
+		{
+			float Top = -TNumericLimits<float>::Max();
+			for (int32 P : Piece) Top = FMath::Max(Top, Out.Particles[P].Position.Z);
+			for (int32 P : Piece) if (Out.Particles[P].Position.Z >= Top - 0.5f) Seeds.Add(P);
+		};
+		if (bUsed[int32(EChiffonPieceRoot::Top)])
+		{
+			TArray<float>& Values = RootValues[int32(EChiffonPieceRoot::Top)];
+			Values.SetNum(NumParticles);
+			for (const auto& Pair : PieceParticles)
+			{
+				float Top = -TNumericLimits<float>::Max();
+				for (int32 P : Pair.Value) Top = FMath::Max(Top, Out.Particles[P].Position.Z);
+				for (int32 P : Pair.Value) Values[P] = Top - Out.Particles[P].Position.Z;
+			}
+		}
+		if (bUsed[int32(EChiffonPieceRoot::RootBone)])
+		{
+			TArray<int32> BoneDepth;
+			BoneDepth.Init(0, Mesh.BoneNames.Num());
+			if (Mesh.BoneParents.Num() == Mesh.BoneNames.Num())
+			{
+				// Parents come before their children in a reference skeleton.
+				for (int32 Bone = 0; Bone < BoneDepth.Num(); ++Bone)
+				{
+					const int32 Parent = Mesh.BoneParents[Bone];
+					BoneDepth[Bone] = Parent >= 0 && Parent < Bone ? BoneDepth[Parent] + 1 : 0;
+				}
+			}
+			TArray<int32> Seeds;
+			for (const auto& Pair : PieceParticles)
+			{
+				const TArray<int32>& Piece = Pair.Value;
+				// The root is the bone closest to the skeleton root that carries a real weight (ties: more total weight).
+				TMap<int32, FVector2f> Bones; // X = largest weight, Y = summed weight
+				for (int32 P : Piece)
+				{
+					for (const auto& Weight : Mesh.Vertices[Out.Particles[P].RenderVertex].Weights)
+					{
+						if (!Mesh.BoneNames.IsValidIndex(Weight.Key)) continue;
+						FVector2f& Entry = Bones.FindOrAdd(Weight.Key, FVector2f::ZeroVector);
+						Entry.X = FMath::Max(Entry.X, Weight.Value);
+						Entry.Y += Weight.Value;
+					}
+				}
+				int32 Root = INDEX_NONE;
+				for (const auto& Bone : Bones)
+				{
+					if (Bone.Value.X < 0.2f) continue;
+					if (Root == INDEX_NONE) { Root = Bone.Key; continue; }
+					const FVector2f Best = Bones[Root];
+					if (BoneDepth[Bone.Key] < BoneDepth[Root] || (BoneDepth[Bone.Key] == BoneDepth[Root]
+						&& (Bone.Value.Y > Best.Y || (Bone.Value.Y == Best.Y && Bone.Key < Root))))
+					{
+						Root = Bone.Key;
+					}
+				}
+				if (Root == INDEX_NONE)
+				{
+					AddTopSeeds(Piece, Seeds);
+					continue;
+				}
+				auto RootWeight = [&Mesh, &Out, Root](int32 P)
+				{
+					float Sum = 0.0f;
+					for (const auto& Weight : Mesh.Vertices[Out.Particles[P].RenderVertex].Weights) if (Weight.Key == Root) Sum += Weight.Value;
+					return Sum;
+				};
+				const int32 First = Seeds.Num();
+				// The root is a line: the open edge of the piece where the root bone weighs most (the waist edge of a
+				// skirt, the edges at a ribbon's knot). Measuring against the edge's own largest weight keeps the hem out.
+				float EdgeLargest = 0.0f;
+				int32 EdgeCount = 0;
+				for (int32 P : Piece) if (Boundary[P] == 0.0f) { EdgeLargest = FMath::Max(EdgeLargest, RootWeight(P)); ++EdgeCount; }
+				for (int32 P : Piece) if (EdgeLargest > 0.0f && Boundary[P] == 0.0f && RootWeight(P) >= 0.5f * EdgeLargest) Seeds.Add(P);
+				// Nearly the whole edge qualifies when the piece hangs from its root bone alone: handled below.
+				if ((Seeds.Num() - First) * 4 > EdgeCount * 3) Seeds.SetNum(First);
+				if (Seeds.Num() > First)
+				{
+					continue;
+				}
+				// No open edge carries the root bone (a closed piece): the part of the piece where it weighs most.
+				const float Largest = Bones[Root].X;
+				for (int32 P : Piece) if (RootWeight(P) >= 0.5f * Largest) Seeds.Add(P);
+				// A piece skinned mostly to its root bone: use the vertices nearest to that bone instead.
+				if ((Seeds.Num() - First) * 2 > Piece.Num())
+				{
+					Seeds.SetNum(First);
+					const FVector3f BonePosition = Mesh.BonePositions[Root];
+					float Nearest = TNumericLimits<float>::Max();
+					for (int32 P : Piece) Nearest = FMath::Min(Nearest, (Out.Particles[P].Position - BonePosition).Size());
+					for (int32 P : Piece) if ((Out.Particles[P].Position - BonePosition).Size() <= Nearest + 0.5f) Seeds.Add(P);
+				}
+			}
+			SurfaceDistance(Seeds, RootValues[int32(EChiffonPieceRoot::RootBone)]);
+		}
+		if (bUsed[int32(EChiffonPieceRoot::MostPinned)])
+		{
+			TArray<float> Base;
+			Base.SetNum(NumParticles);
+			for (int32 P = 0; P < NumParticles; ++P)
+			{
+				float Preset;
+				EvaluateMask(P, true, Base[P], Preset);
+			}
+			TArray<int32> Seeds;
+			for (const auto& Pair : PieceParticles)
+			{
+				float Min = TNumericLimits<float>::Max();
+				for (int32 P : Pair.Value) Min = FMath::Min(Min, Base[P]);
+				const int32 First = Seeds.Num();
+				for (int32 P : Pair.Value) if (Base[P] <= Min + 0.02f) Seeds.Add(P);
+				// A piece with about one value everywhere has no most pinned part: use its top.
+				if ((Seeds.Num() - First) * 2 > Pair.Value.Num())
+				{
+					Seeds.SetNum(First);
+					AddTopSeeds(Pair.Value, Seeds);
+				}
+			}
+			SurfaceDistance(Seeds, RootValues[int32(EChiffonPieceRoot::MostPinned)]);
+		}
+	}
+	for (int32 P = 0; P < NumParticles; ++P)
+	{
+		EvaluateMask(P, false, Out.Particles[P].Mask, Out.Particles[P].PresetMask);
+	}
+	// Only particles with mask 0 are fixed in the solver. A piece without one hangs from its pin spheres alone, so it
+	// sinks and stretches when Max Swing Distance is large, and its tether anchors move.
+	{
+		TArray<int32> GroupPieces, GroupUnpinned;
+		GroupPieces.Init(0, Settings.Num());
+		GroupUnpinned.Init(0, Settings.Num());
+		for (const auto& Pair : PieceParticles)
+		{
+			float Min = TNumericLimits<float>::Max();
+			for (int32 P : Pair.Value) Min = FMath::Min(Min, Out.Particles[P].Mask);
+			const int32 Group = Out.Particles[Pair.Value[0]].Group;
+			++GroupPieces[Group];
+			++Out.Pieces;
+			if (Min > 0.0f)
+			{
+				++GroupUnpinned[Group];
+				++Out.UnpinnedPieces;
+				Out.UnpinnedParticles += Pair.Value.Num();
+			}
+		}
+		for (int32 G = 0; G < Settings.Num() && !bPreview; ++G)
+		{
+			if (GroupUnpinned[G])
+			{
+				UE_LOG(LogChiffonCook, Warning, TEXT("Group %d (%s): %d of %d pieces have no pinned vertex (mask 0). They hang only from Max Swing Distance; pin them with a Distance From Piece Root layer."),
+					G, *GetNameSafe(Settings[G]), GroupUnpinned[G], GroupPieces[G]);
+			}
+			else
+			{
+				UE_LOG(LogChiffonCook, Display, TEXT("Group %d: all %d pieces have a pinned vertex"), G, GroupPieces[G]);
+			}
+		}
 	}
 	if (bPreview)
 	{
@@ -549,15 +766,10 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	// the reference-pose surface distance. Anchors are the most pinned particles of each connected island
 	// (separate pieces such as frills get their own anchors).
 	{
-		FUnionFind Islands(Out.Particles.Num());
-		for (const FChiffonDistanceConstraint& Edge : Out.Distances)
-		{
-			Islands.Join(Edge.A, Edge.B);
-		}
 		TMap<int32, float> MinMask;
 		for (int32 P = 0; P < Out.Particles.Num(); ++P)
 		{
-			float& Min = MinMask.FindOrAdd(Islands.Find(P), TNumericLimits<float>::Max());
+			float& Min = MinMask.FindOrAdd(PieceOf[P], TNumericLimits<float>::Max());
 			Min = FMath::Min(Min, Out.Particles[P].Mask);
 		}
 		TArray<float> Surface;
@@ -570,7 +782,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		for (int32 P = 0; P < Out.Particles.Num(); ++P)
 		{
 			const FChiffonParticle& Particle = Out.Particles[P];
-			const float IslandMin = MinMask[Islands.Find(P)];
+			const float IslandMin = MinMask[PieceOf[P]];
 			const float Threshold = FMath::Max(Settings[Particle.Group]->TetherAnchorMask, IslandMin + 0.02f);
 			// An island that is free everywhere has nothing to hang from.
 			if (IslandMin < 1.0f && Particle.Mask <= Threshold)
@@ -722,6 +934,23 @@ bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffon
 	Out.Final.Init(1.0f, NumVertices);
 	Out.Preset.Init(1.0f, NumVertices);
 	Out.SkinWeight.Init(-1.0f, NumVertices);
+	Out.Unpinned.Init(false, NumVertices);
+	Out.Pieces = Data.Pieces;
+	Out.UnpinnedPieces = Data.UnpinnedPieces;
+	TArray<bool> UnpinnedParticle;
+	UnpinnedParticle.Init(false, Data.Particles.Num());
+	if (Data.UnpinnedPieces > 0)
+	{
+		FUnionFind Pieces(Data.Particles.Num());
+		for (const FChiffonDistanceConstraint& D : Data.Distances) Pieces.Join(D.A, D.B);
+		TMap<int32, float> MinMask;
+		for (int32 P = 0; P < Data.Particles.Num(); ++P)
+		{
+			float& Min = MinMask.FindOrAdd(Pieces.Find(P), TNumericLimits<float>::Max());
+			Min = FMath::Min(Min, Data.Particles[P].Mask);
+		}
+		for (int32 P = 0; P < Data.Particles.Num(); ++P) UnpinnedParticle[P] = MinMask[Pieces.Find(P)] > 0.0f;
+	}
 	for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
 	{
 		const int32 Particle = Data.RenderToParticle[Vertex];
@@ -730,6 +959,7 @@ bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffon
 			Out.Selected[Vertex] = true;
 			Out.Final[Vertex] = Data.Particles[Particle].Mask;
 			Out.Preset[Vertex] = Data.Particles[Particle].PresetMask;
+			Out.Unpinned[Vertex] = UnpinnedParticle[Particle];
 		}
 	}
 	const TArray<FName>* Bones = nullptr;
@@ -794,6 +1024,7 @@ bool Prepare(UChiffonDeformer* Deformer, UChiffonCookCache* Cache, FChiffonCookM
 		}
 		for (const auto& T : Input->Triangles) HashBytes(&T, sizeof(FIntVector));
 		for (int32 I = 0; I < Input->BoneNames.Num(); ++I) { HashString(Input->BoneNames[I].ToString()); HashBytes(&Input->BonePositions[I], sizeof(FVector3f)); }
+		for (const int32 Parent : Input->BoneParents) HashBytes(&Parent, sizeof(int32));
 	}
 	for (UChiffonSetting* S : Deformer->Settings)
 	{
@@ -801,8 +1032,7 @@ bool Prepare(UChiffonDeformer* Deformer, UChiffonCookCache* Cache, FChiffonCookM
 		Settings.Add(S); HashString(S->GetPathName());
 		for (TFieldIterator<FProperty> It(UChiffonSetting::StaticClass(), EFieldIteratorFlags::ExcludeSuper); It; ++It)
 		{
-			const FString Category = It->GetMetaData(TEXT("Category"));
-			if (Category != TEXT("Target") && Category != TEXT("Selection") && Category != TEXT("Mask")) continue;
+			if (!FChiffonCooker::IsCookInput(*It)) continue;
 			FString Value; It->ExportTextItem_Direct(Value, It->ContainerPtrToValuePtr<void>(S), nullptr, S, PPF_None); HashString(It->GetName()); HashString(Value);
 		}
 	}
@@ -938,11 +1168,19 @@ bool UChiffonCookLibrary::RunSettingEditorMaskAction(UChiffonSetting* Setting, c
 	}
 	FChiffonSettingEditor* Editor = static_cast<FChiffonSettingEditor*>(Instance);
 	if (Action == TEXT("Template")) { Editor->ApplyTemplate(EChiffonMaskTemplate(FMath::Clamp(Arg, 0, int32(EChiffonMaskTemplate::AllPinned)))); }
-	else if (Action == TEXT("PresetOn") || Action == TEXT("PresetOff")) { Editor->SetPresetLayer(EChiffonMaskSource(FMath::Clamp(Arg, 0, int32(EChiffonMaskSource::Section))), Action == TEXT("PresetOn")); }
+	else if (Action == TEXT("PresetOn") || Action == TEXT("PresetOff")) { Editor->SetPresetLayer(EChiffonMaskSource(FMath::Clamp(Arg, 0, int32(EChiffonMaskSource::PieceRoot))), Action == TEXT("PresetOn")); }
+	else if (Action == TEXT("FixUnpinned")) { Editor->FixUnpinnedPieces(); }
 	else if (Action == TEXT("Neutral")) { Editor->ResetPaintToNeutral(); }
 	else if (Action == TEXT("FromPresets")) { Editor->StartPaintFromPresets(); }
 	else { return false; }
 	return true;
+}
+
+bool FChiffonCooker::IsCookInput(const FProperty* Property)
+{
+	if (!Property) return false;
+	const FString& Category = Property->GetMetaData(TEXT("Category"));
+	return Category == TEXT("Target") || Category == TEXT("Selection") || Category == TEXT("Mask") || Property->HasMetaData(TEXT("CookInput"));
 }
 
 bool UChiffonCookLibrary::IsCacheCurrent(UChiffonDeformer* Deformer, UChiffonCookCache* Cache, FString& Error)
@@ -1049,6 +1287,85 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 		if (Matches(Pair.Value)) return Pair.Key;
 	}
 	return FText::GetEmpty();
+}
+
+#undef LOCTEXT_NAMESPACE
+
+// Same namespace and keys as the former Details buttons, so the existing translations still apply.
+#define LOCTEXT_NAMESPACE "ChiffonSettingDetails"
+
+FText UChiffonCookLibrary::RebuildCachesInOpenLevel(UChiffonSetting* Setting)
+{
+	if (!Setting || !GEditor) return FText::GetEmpty();
+	UWorld* World = GEditor->GetEditorWorldContext().World();
+	TSet<UChiffonCookCache*> Updated;
+	TArray<TWeakObjectPtr<USkinnedMeshComponent>> Preview;
+	for (TObjectIterator<USkinnedMeshComponent> It; It; ++It)
+	{
+		if (!It->IsRegistered() || It->GetWorld() != World) continue;
+		for (UMeshDeformerInstance* Active : It->GetMeshDeformerInstances().DeformerInstances)
+		{
+			const auto* Instance = Cast<UChiffonDeformerInstance>(Active);
+			auto* Deformer = Instance ? Instance->GetSourceDeformer() : nullptr;
+			if (!Deformer || !Deformer->Settings.Contains(Setting)) continue;
+			for (UChiffonCookCache* Cache : Deformer->CookCaches)
+			{
+				if (!Cache || Cache->Mesh != It->GetSkinnedAsset() || Updated.Contains(Cache)) continue;
+				FString Error;
+				if (!IsCacheCurrent(Deformer, Cache, Error) && !BuildCache(Deformer, Cache, Error))
+					return FText::FromString(Error);
+				Updated.Add(Cache);
+			}
+			Preview.AddUnique(*It);
+		}
+	}
+	if (Updated.IsEmpty()) return LOCTEXT("NoCharacter", "Open a level that contains a character using this setting.");
+	for (const auto& Component : Preview)
+		if (Component.IsValid()) Component->ReregisterComponent();
+	GEditor->RedrawLevelEditingViewports();
+	return LOCTEXT("Applied", "Applied. Save the setting and the cook caches to keep the change.");
+}
+
+UChiffonDeformer* UChiffonCookLibrary::FindDeformerForCache(const UChiffonCookCache* Cache)
+{
+	if (!Cache) return nullptr;
+	auto Lists = [Cache](const UChiffonDeformer* Deformer)
+	{
+		return Deformer && !Deformer->HasAnyFlags(RF_ClassDefaultObject | RF_Transient) && Deformer->CookCaches.Contains(Cache);
+	};
+	for (TObjectIterator<UChiffonDeformer> It; It; ++It)
+	{
+		if (Lists(*It)) return *It;
+	}
+	// Not loaded yet: look the deformer up through the package references of the cache.
+	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+	TArray<FName> Referencers;
+	Registry.GetReferencers(Cache->GetOutermost()->GetFName(), Referencers);
+	for (const FName Package : Referencers)
+	{
+		TArray<FAssetData> Assets;
+		Registry.GetAssetsByPackageName(Package, Assets);
+		for (const FAssetData& Asset : Assets)
+		{
+			if (Asset.IsInstanceOf(UChiffonDeformer::StaticClass()))
+			{
+				UChiffonDeformer* Deformer = Cast<UChiffonDeformer>(Asset.GetAsset());
+				if (Lists(Deformer)) return Deformer;
+			}
+		}
+	}
+	return nullptr;
+}
+
+FText UChiffonCookLibrary::RebuildCacheWithItsDeformer(UChiffonCookCache* Cache, bool& bOutSuccess)
+{
+	bOutSuccess = false;
+	UChiffonDeformer* Deformer = FindDeformerForCache(Cache);
+	if (!Deformer) return LOCTEXT("NoDeformer", "No Chiffon deformer lists this cook cache. Add it to a deformer's Cook Caches first.");
+	FString Error;
+	if (!BuildCache(Deformer, Cache, Error)) return FText::FromString(Error);
+	bOutSuccess = true;
+	return FText::Format(LOCTEXT("CacheRebuilt", "Rebuilt with {0}. Save the cook cache to keep it."), FText::FromString(Deformer->GetName()));
 }
 
 #undef LOCTEXT_NAMESPACE

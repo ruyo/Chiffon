@@ -58,6 +58,8 @@ namespace
 {
 const FName ViewportTabId(TEXT("ChiffonSettingEditor_Viewport"));
 const FName DetailsTabId(TEXT("ChiffonSettingEditor_Details"));
+const FName MaskTabId(TEXT("ChiffonSettingEditor_Mask"));
+const FName MotionTabId(TEXT("ChiffonSettingEditor_Motion"));
 const FName PaintTabId(TEXT("ChiffonSettingEditor_Paint"));
 
 float GetChannel(const FColor& Color, EChiffonColorChannel Channel)
@@ -383,12 +385,13 @@ void FChiffonSettingEditor::Init(EToolkitMode::Type Mode, const TSharedPtr<ITool
 	PropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(this, &FChiffonSettingEditor::OnObjectPropertyChanged);
 	CheckCacheOnOpen();
 
-	const TSharedRef<FTabManager::FLayout> Layout = FTabManager::NewLayout(TEXT("ChiffonSettingEditor_Layout_v1"))
+	const TSharedRef<FTabManager::FLayout> Layout = FTabManager::NewLayout(TEXT("ChiffonSettingEditor_Layout_v2"))
 		->AddArea(FTabManager::NewPrimaryArea()->SetOrientation(Orient_Horizontal)
 			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.62f)->SetHideTabWell(true)->AddTab(ViewportTabId, ETabState::OpenedTab))
 			->Split(FTabManager::NewSplitter()->SetOrientation(Orient_Vertical)->SetSizeCoefficient(0.38f)
-				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.45f)->AddTab(PaintTabId, ETabState::OpenedTab))
-				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.55f)->AddTab(DetailsTabId, ETabState::OpenedTab))));
+				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.5f)->AddTab(MaskTabId, ETabState::OpenedTab)->AddTab(MotionTabId, ETabState::OpenedTab)
+					->AddTab(PaintTabId, ETabState::OpenedTab)->SetForegroundTab(MaskTabId))
+				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.5f)->AddTab(DetailsTabId, ETabState::OpenedTab))));
 	InitAssetEditor(Mode, InToolkitHost, TEXT("ChiffonSettingEditorApp"), Layout, true, true, Setting);
 }
 
@@ -400,6 +403,7 @@ bool FChiffonSettingEditor::SavePreviewImage(const FString& Path, FString& OutIn
 		bMeshValid, bPreviewValid, int32(View), OverlayColors.Num(), OverlayComponent && OverlayComponent->IsVisible(), PreviewComponent && PreviewComponent->IsVisible(),
 		Client ? *Client->GetViewLocation().ToString() : TEXT("none"), *Status.ToString());
 	OutInfo += TEXT(" cache=") + CacheStatus.ToString();
+	OutInfo += FString::Printf(TEXT(" pieces=%d unpinned=%d"), bPreviewValid ? Preview.Pieces : -1, bPreviewValid ? Preview.UnpinnedPieces : -1);
 	if (!Target || Target->GetSizeXY().X <= 0 || Target->GetSizeXY().Y <= 0)
 	{
 		OutInfo += TEXT(" (viewport has no size)");
@@ -455,8 +459,14 @@ void FChiffonSettingEditor::RegisterTabSpawners(const TSharedRef<FTabManager>& I
 	InTabManager->RegisterTabSpawner(ViewportTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnViewportTab))
 		.SetDisplayName(LOCTEXT("ViewportTab", "Preview"))
 		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
+	InTabManager->RegisterTabSpawner(MaskTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnMaskTab))
+		.SetDisplayName(LOCTEXT("MaskTab", "Mask"))
+		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
+	InTabManager->RegisterTabSpawner(MotionTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnMotionTab))
+		.SetDisplayName(LOCTEXT("MotionTab", "Motion"))
+		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
 	InTabManager->RegisterTabSpawner(PaintTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnPaintTab))
-		.SetDisplayName(LOCTEXT("PaintTab", "Mask"))
+		.SetDisplayName(LOCTEXT("PaintTabLabel", "Paint"))
 		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
 	InTabManager->RegisterTabSpawner(DetailsTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnDetailsTab))
 		.SetDisplayName(LOCTEXT("DetailsTab", "Details"))
@@ -467,6 +477,8 @@ void FChiffonSettingEditor::UnregisterTabSpawners(const TSharedRef<FTabManager>&
 {
 	FAssetEditorToolkit::UnregisterTabSpawners(InTabManager);
 	InTabManager->UnregisterTabSpawner(ViewportTabId);
+	InTabManager->UnregisterTabSpawner(MaskTabId);
+	InTabManager->UnregisterTabSpawner(MotionTabId);
 	InTabManager->UnregisterTabSpawner(PaintTabId);
 	InTabManager->UnregisterTabSpawner(DetailsTabId);
 }
@@ -496,9 +508,19 @@ TSharedRef<SDockTab> FChiffonSettingEditor::SpawnDetailsTab(const FSpawnTabArgs&
 	return SNew(SDockTab).Label(LOCTEXT("DetailsTab", "Details"))[DetailsView.ToSharedRef()];
 }
 
+TSharedRef<SDockTab> FChiffonSettingEditor::SpawnMaskTab(const FSpawnTabArgs& Args)
+{
+	return SNew(SDockTab).Label(LOCTEXT("MaskTab", "Mask"))[BuildMaskPanel()];
+}
+
+TSharedRef<SDockTab> FChiffonSettingEditor::SpawnMotionTab(const FSpawnTabArgs& Args)
+{
+	return SNew(SDockTab).Label(LOCTEXT("MotionTab", "Motion"))[BuildMotionPanel()];
+}
+
 TSharedRef<SDockTab> FChiffonSettingEditor::SpawnPaintTab(const FSpawnTabArgs& Args)
 {
-	return SNew(SDockTab).Label(LOCTEXT("PaintTab", "Mask"))[BuildPaintPanel()];
+	return SNew(SDockTab).Label(LOCTEXT("PaintTabLabel", "Paint"))[BuildPaintPanel()];
 }
 
 void FChiffonSettingEditor::ResolveTarget()
@@ -740,7 +762,7 @@ void FChiffonSettingEditor::RebuildOverlayColors()
 			Color = MaskColor(Paint->Values[Vertex]) * (bSelected ? 1.0f : 0.45f);
 			break;
 		case EChiffonMaskView::Selection:
-			Color = bSelected ? FLinearColor(1.0f, 0.55f, 0.1f) : Unsimulated;
+			Color = !bSelected ? Unsimulated : Preview.Unpinned[Vertex] ? FLinearColor(0.9f, 0.08f, 0.08f) : FLinearColor(1.0f, 0.55f, 0.1f);
 			break;
 		case EChiffonMaskView::SkinWeight:
 			Color = bPreviewValid && Preview.SkinWeight[Vertex] >= 0.0f ? MaskColor(Preview.SkinWeight[Vertex]) : Unsimulated;
@@ -799,6 +821,10 @@ void FChiffonSettingEditor::SetMotionPreview(EChiffonClothPreview NewMode, UAnim
 {
 	AnimationSpeed = FMath::Clamp(NewAnimationSpeed, 0.05f, 3.0f);
 	ClothPreview = NewMode;
+	if (NewMode != EChiffonClothPreview::SideBySide)
+	{
+		bClothInNormalView = NewMode == EChiffonClothPreview::Simulated;
+	}
 	PreviewAnimation = NewAnimation;
 	SwayAmplitude = FMath::Max(0.0f, NewSwayAmplitude);
 	bAnimationPlaying = true;
@@ -1217,10 +1243,9 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 	}
 	if (Object == Setting)
 	{
-		// Only Target, Selection and Mask are baked into the cook cache; motion and collision values are read live.
+		// Only cook inputs are baked into the cook cache; the other motion and collision values are read live.
 		const FProperty* Member = Event.MemberProperty;
-		const FString Category = Member ? Member->GetMetaData(TEXT("Category")) : FString();
-		if (!Member || Category == TEXT("Target") || Category == TEXT("Selection") || Category == TEXT("Mask"))
+		if (!Member || FChiffonCooker::IsCookInput(Member))
 		{
 			ScheduleCacheRebuild();
 		}
@@ -1307,6 +1332,12 @@ FChiffonMaskLayer FChiffonSettingEditor::MakeDefaultLayer(EChiffonMaskSource Sou
 	case EChiffonMaskSource::BoundaryDistance:
 		Layer.RangeMin = 0.0f;
 		Layer.RangeMax = 10.0f;
+		break;
+	case EChiffonMaskSource::PieceRoot:
+		// Only adds pinning: 0 at the root of every piece, the other layers' result from 3 cm on.
+		Layer.Blend = EChiffonMaskBlend::Minimum;
+		Layer.RangeMin = 0.0f;
+		Layer.RangeMax = 3.0f;
 		break;
 	case EChiffonMaskSource::BoneDistance:
 		Layer.RangeMin = 0.0f;
@@ -1578,6 +1609,124 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPresetRow(EChiffonMaskSource Sou
 				NotifySettingEdited();
 			})
 		];
+}
+
+TSharedRef<SWidget> FChiffonSettingEditor::BuildRangeRow(EChiffonMaskSource Source)
+{
+	const bool bWeight = Source == EChiffonMaskSource::SkinWeight;
+	auto Field = [this, Source, bWeight](bool bMax) -> float*
+	{
+		const int32 Index = FindLayer(Source);
+		if (Index == INDEX_NONE) return nullptr;
+		FChiffonMaskLayer& Layer = Setting->MaskLayers[Index];
+		return bWeight ? (bMax ? &Layer.WeightMax : &Layer.WeightMin) : (bMax ? &Layer.RangeMax : &Layer.RangeMin);
+	};
+	auto Spin = [this, Field, bWeight](bool bMax)
+	{
+		return SNew(SSpinBox<float>)
+			.MinValue(bWeight ? 0.0f : TOptional<float>()).MaxValue(bWeight ? 1.0f : TOptional<float>())
+			.MinSliderValue(bWeight ? 0.0f : -200.0f).MaxSliderValue(bWeight ? 1.0f : 200.0f).Delta(bWeight ? 0.01f : 0.1f)
+			.Value_Lambda([Field, bMax]() { const float* Value = Field(bMax); return Value ? *Value : 0.0f; })
+			.OnBeginSliderMovement_Lambda([this]()
+			{
+				bStrengthSliding = true;
+				GEditor->BeginTransaction(LOCTEXT("SetPresetRange", "Change Chiffon Mask Range"));
+				Setting->Modify();
+			})
+			.OnValueChanged_Lambda([this, Field, bMax](float NewValue)
+			{
+				if (float* Value = bStrengthSliding ? Field(bMax) : nullptr) *Value = NewValue;
+			})
+			.OnEndSliderMovement_Lambda([this, Field, bMax](float NewValue)
+			{
+				if (float* Value = Field(bMax)) *Value = NewValue;
+				bStrengthSliding = false;
+				NotifySettingEdited();
+				GEditor->EndTransaction();
+			})
+			.OnValueCommitted_Lambda([this, Field, bMax](float NewValue, ETextCommit::Type)
+			{
+				float* Value = Field(bMax);
+				if (bStrengthSliding || !Value || *Value == NewValue) return;
+				const FScopedTransaction Transaction(LOCTEXT("SetPresetRange", "Change Chiffon Mask Range"));
+				Setting->Modify();
+				*Field(bMax) = NewValue;
+				NotifySettingEdited();
+			});
+	};
+	const FText PinnedLabel = bWeight ? LOCTEXT("RangePinnedWeight", "Pinned at weight") : LOCTEXT("RangePinned", "Pinned at (cm)");
+	const FText FreeLabel = bWeight ? LOCTEXT("RangeFreeWeight", "Free at weight") : LOCTEXT("RangeFree", "Free at (cm)");
+	return SNew(SHorizontalBox)
+		.Visibility_Lambda([this, Source]() { return FindLayer(Source) != INDEX_NONE ? EVisibility::Visible : EVisibility::Collapsed; })
+		.ToolTipText(LOCTEXT("RangeTip", "The measured value at Pinned At maps to 0 (pinned) and at Free At to 1 (free); values in between blend linearly."))
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(20, 0, 4, 0)[SNew(STextBlock).Text(PinnedLabel).ColorAndOpacity(FSlateColor::UseSubduedForeground())]
+		+ SHorizontalBox::Slot().FillWidth(0.5f)[Spin(false)]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0, 4, 0)[SNew(STextBlock).Text(FreeLabel).ColorAndOpacity(FSlateColor::UseSubduedForeground())]
+		+ SHorizontalBox::Slot().FillWidth(0.5f)[Spin(true)];
+}
+
+TSharedRef<SWidget> FChiffonSettingEditor::BuildPieceRootRow()
+{
+	return SNew(SHorizontalBox)
+		.Visibility_Lambda([this]() { return FindLayer(EChiffonMaskSource::PieceRoot) != INDEX_NONE ? EVisibility::Visible : EVisibility::Collapsed; })
+		.ToolTipText(LOCTEXT("PieceRootModeTip", "How the root of each piece is found. Root Bone works for pieces that rise from their root, such as the loops of a ribbon."))
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(20, 0, 4, 0)
+		[
+			SNew(STextBlock).Text(LOCTEXT("PieceRootMode", "Root")).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+		]
+		+ SHorizontalBox::Slot().FillWidth(1.0f)
+		[
+			SNew(SEnumComboBox, StaticEnum<EChiffonPieceRoot>())
+			.CurrentValue_Lambda([this]()
+			{
+				const int32 Index = FindLayer(EChiffonMaskSource::PieceRoot);
+				return Index != INDEX_NONE ? int32(Setting->MaskLayers[Index].PieceRoot) : int32(EChiffonPieceRoot::RootBone);
+			})
+			.OnEnumSelectionChanged_Lambda([this](int32 Value, ESelectInfo::Type)
+			{
+				const int32 Index = FindLayer(EChiffonMaskSource::PieceRoot);
+				if (Index == INDEX_NONE || int32(Setting->MaskLayers[Index].PieceRoot) == Value)
+				{
+					return;
+				}
+				const FScopedTransaction Transaction(LOCTEXT("SetPieceRoot", "Change Chiffon Piece Root"));
+				Setting->Modify();
+				Setting->MaskLayers[Index].PieceRoot = EChiffonPieceRoot(Value);
+				NotifySettingEdited();
+			})
+		];
+}
+
+FReply FChiffonSettingEditor::FixUnpinnedPieces()
+{
+	if (!Setting)
+	{
+		return FReply::Handled();
+	}
+	const FScopedTransaction Transaction(LOCTEXT("FixUnpinnedTransaction", "Pin Chiffon Pieces At Their Roots"));
+	Setting->Modify();
+	const int32 Index = FindLayer(EChiffonMaskSource::PieceRoot);
+	if (Index == INDEX_NONE)
+	{
+		// Painted layers are evaluated last anyway; keep them at the bottom of the list too.
+		const int32 PaintIndex = FindPaintLayer();
+		Setting->MaskLayers.Insert(MakeDefaultLayer(EChiffonMaskSource::PieceRoot), PaintIndex == INDEX_NONE ? Setting->MaskLayers.Num() : PaintIndex);
+	}
+	else
+	{
+		FChiffonMaskLayer& Layer = Setting->MaskLayers[Index];
+		Layer.Blend = EChiffonMaskBlend::Minimum;
+		Layer.Strength = 1.0f;
+		Layer.bInvert = false;
+		// The root (distance 0) must map to 0.
+		if (Layer.RangeMax <= Layer.RangeMin || Layer.RangeMin < 0.0f)
+		{
+			Layer.RangeMin = 0.0f;
+			Layer.RangeMax = 3.0f;
+		}
+	}
+	NotifySettingEdited();
+	return FReply::Handled();
 }
 
 TSharedRef<SWidget> FChiffonSettingEditor::BuildTemplateMenu()
@@ -1928,7 +2077,7 @@ FText FChiffonSettingEditor::GetLegendText() const
 	case EChiffonMaskView::Model:
 		return LOCTEXT("LegendModel", "The mesh with its own materials.");
 	case EChiffonMaskView::Selection:
-		return LOCTEXT("LegendSelection", "Orange: simulated. Gray: not simulated.");
+		return LOCTEXT("LegendSelection", "Orange: simulated. Red: simulated piece without a pinned vertex. Gray: not simulated.");
 	case EChiffonMaskView::SkinWeight:
 		return bPreviewValid && !Preview.SkinWeightBones.IsEmpty()
 			? FText::Format(LOCTEXT("LegendWeight", "Summed skin weight of {0}. Blue = 0, red = 1."), FText::FromString(Preview.SkinWeightBones))
@@ -1940,29 +2089,38 @@ FText FChiffonSettingEditor::GetLegendText() const
 	}
 }
 
-TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
+namespace
 {
-	auto Heading = [](const FText& Text)
-	{
-		return SNew(STextBlock).Text(Text).Font(FAppStyle::GetFontStyle(TEXT("DetailsView.CategoryFontStyle")));
-	};
-	auto SpinRow = [this](const FText& Label, const FText& ToolTip, float Min, float Max, float* Value)
-	{
-		return SNew(SHorizontalBox).ToolTipText(ToolTip)
-			+ SHorizontalBox::Slot().FillWidth(0.45f).VAlign(VAlign_Center)[SNew(STextBlock).Text(Label)]
-			+ SHorizontalBox::Slot().FillWidth(0.55f)
-			[
-				SNew(SSpinBox<float>).MinValue(Min).MaxValue(Max).Delta(0.01f)
-				.Value_Lambda([Value]() { return *Value; })
-				.OnValueChanged_Lambda([Value](float NewValue) { *Value = NewValue; })
-			];
-	};
-	return SNew(SScrollBox)
-	+ SScrollBox::Slot().Padding(8.0f)
-	[
+TSharedRef<SWidget> MakeHeading(const FText& Text)
+{
+	return SNew(STextBlock).Text(Text).Font(FAppStyle::GetFontStyle(TEXT("DetailsView.CategoryFontStyle")));
+}
+
+/** Label and spin box editing an editor-only value (not part of the asset). */
+TSharedRef<SWidget> MakeSpinRow(const FText& Label, const FText& ToolTip, float Min, float Max, float* Value)
+{
+	return SNew(SHorizontalBox).ToolTipText(ToolTip)
+		+ SHorizontalBox::Slot().FillWidth(0.45f).VAlign(VAlign_Center)[SNew(STextBlock).Text(Label)]
+		+ SHorizontalBox::Slot().FillWidth(0.55f)
+		[
+			SNew(SSpinBox<float>).MinValue(Min).MaxValue(Max).Delta(0.01f)
+			.Value_Lambda([Value]() { return *Value; })
+			.OnValueChanged_Lambda([Value](float NewValue) { *Value = NewValue; })
+		];
+}
+
+TSharedRef<SWidget> MakePanel(const TSharedRef<SWidget>& Content)
+{
+	return SNew(SScrollBox) + SScrollBox::Slot().Padding(8.0f)[Content];
+}
+}
+
+TSharedRef<SWidget> FChiffonSettingEditor::BuildMaskPanel()
+{
+	return MakePanel(
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).AutoWrapText(true).Text_Raw(this, &FChiffonSettingEditor::GetTargetText)]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 4)[Heading(LOCTEXT("ShowHeading", "Show"))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 4)[MakeHeading(LOCTEXT("ShowHeading", "Show"))]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
 			SNew(SSegmentedControl<EChiffonMaskView>)
@@ -1983,7 +2141,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
 				.ToolTip(LOCTEXT("ViewModelTip", "The mesh with its own materials."))
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[SNew(STextBlock).AutoWrapText(true).Text_Raw(this, &FChiffonSettingEditor::GetLegendText)]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 4)[Heading(LOCTEXT("PresetsHeading", "Mask Presets"))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 4)[MakeHeading(LOCTEXT("PresetsHeading", "Mask Presets"))]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
 		[
 			SNew(SComboButton)
@@ -2001,20 +2159,29 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 1)[BuildPresetRow(EChiffonMaskSource::Height, LOCTEXT("PresetHeight", "Height"),
 			LOCTEXT("PresetHeightTip", "Pinned high, free low. Added with the height range of the simulated part."))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)[BuildRangeRow(EChiffonMaskSource::Height)]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 1)[BuildPresetRow(EChiffonMaskSource::PieceRoot, LOCTEXT("PresetPieceRoot", "Distance From Piece Root"),
+			LOCTEXT("PresetPieceRootTip", "Pins every connected piece where it is attached (stitched pieces count as one). Added with Minimum, so it only pins more."))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 1)[BuildRangeRow(EChiffonMaskSource::PieceRoot)]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)[BuildPieceRootRow()]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 1)[BuildPresetRow(EChiffonMaskSource::BoundaryDistance, LOCTEXT("PresetEdge", "Distance From Edge"),
 			LOCTEXT("PresetEdgeTip", "Surface distance from the open edges of the simulated part."))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)[BuildRangeRow(EChiffonMaskSource::BoundaryDistance)]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 1)[BuildPresetRow(EChiffonMaskSource::BoneDistance, LOCTEXT("PresetBone", "Distance From Bones"),
 			LOCTEXT("PresetBoneTip", "Distance to bones. Added with the bones of Only Vertices Weighted To; change them in Details."))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)[BuildRangeRow(EChiffonMaskSource::BoneDistance)]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 1)[BuildPresetRow(EChiffonMaskSource::SkinWeight, LOCTEXT("PresetWeight", "Skin Weight"),
 			LOCTEXT("PresetWeightTip", "Summed skin weight of bones. Added with the bones of Only Vertices Weighted To; change them in Details."))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)[BuildRangeRow(EChiffonMaskSource::SkinWeight)]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 1)[BuildPresetRow(EChiffonMaskSource::BodyDistance, LOCTEXT("PresetBody", "Distance From Body"),
 			LOCTEXT("PresetBodyTip", "Distance to the body mesh of the cook cache."))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)[BuildRangeRow(EChiffonMaskSource::BodyDistance)]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 1)[BuildPresetRow(EChiffonMaskSource::Section, LOCTEXT("PresetSlot", "Material Slot"),
 			LOCTEXT("PresetSlotTip", "1 inside the listed material slots, 0 elsewhere. Choose the slots in Details."))]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)
 		[
 			SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
-			.Text(LOCTEXT("PresetHint", "Ranges, bones and slots of each layer are in Details > Mask > Layers."))
+			.Text(LOCTEXT("PresetBonesHint", "Bones and material slots of each layer are in Details > Pin Mask > Layers."))
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)
 		[
@@ -2027,19 +2194,72 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
 			})
 			.Text(LOCTEXT("PresetHiddenHint", "The painted layer is set to Replace, so preset changes do not show. Use Reset To Neutral (Paint) to see them again."))
 		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 4)[Heading(LOCTEXT("MotionHeading", "Motion Preview"))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 2)
+		[
+			SNew(SVerticalBox)
+			.Visibility_Lambda([this]()
+			{
+				return bPreviewValid && Preview.UnpinnedPieces > 0 && Setting && Setting->MaxDistance > 0.0f ? EVisibility::Visible : EVisibility::Collapsed;
+			})
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FLinearColor(1.0f, 0.75f, 0.3f))
+				.Text_Lambda([this]()
+				{
+					return FText::Format(LOCTEXT("UnpinnedWarning", "{0} of {1} pieces have no pinned vertex (mask 0). They hang only from Max Swing Distance, so they sink and stretch when it is large. They are red in the Simulated view."),
+						FText::AsNumber(Preview.UnpinnedPieces), FText::AsNumber(Preview.Pieces));
+				})
+			]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(0, 4, 0, 0)
+			[
+				SNew(SButton)
+				.Text(LOCTEXT("FixUnpinned", "Pin Each Piece At Its Root"))
+				.ToolTipText(LOCTEXT("FixUnpinnedTip", "Adds a Distance From Piece Root layer (Minimum, pinned at 0 cm, free at 3 cm), or turns the existing one fully on. Choose how the root is found under the layer. Ctrl+Z undoes it."))
+				.OnClicked_Raw(this, &FChiffonSettingEditor::FixUnpinnedPieces)
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)[SNew(STextBlock).AutoWrapText(true).Text_Raw(this, &FChiffonSettingEditor::GetStatusText)]);
+}
+
+TSharedRef<SWidget> FChiffonSettingEditor::BuildMotionPanel()
+{
+	const TSharedRef<STextBlock> LevelStatus = SNew(STextBlock).AutoWrapText(true);
+	return MakePanel(
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)[MakeHeading(LOCTEXT("MotionHeading", "Motion Preview"))]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
-			SNew(SSegmentedControl<EChiffonClothPreview>)
+			SNew(SSegmentedControl<bool>)
 			.IsEnabled_Lambda([this]() { return Mesh != nullptr; })
-			.Value_Lambda([this]() { return ClothPreview; })
-			.OnValueChanged_Lambda([this](EChiffonClothPreview Mode) { ClothPreview = Mode; UpdateMotionPreview(); RestartSimulation(); })
-			+ SSegmentedControl<EChiffonClothPreview>::Slot(EChiffonClothPreview::Off).Text(LOCTEXT("ClothOff", "Normal"))
-				.ToolTip(LOCTEXT("ClothOffTip", "Plain skinning, as without the deformer."))
-			+ SSegmentedControl<EChiffonClothPreview>::Slot(EChiffonClothPreview::Simulated).Text(LOCTEXT("ClothOn", "With Cloth"))
-				.ToolTip(LOCTEXT("ClothOnTip", "Runs the cloth simulation with the settings of the cook cache."))
-			+ SSegmentedControl<EChiffonClothPreview>::Slot(EChiffonClothPreview::SideBySide).Text(LOCTEXT("ClothCompare", "Side By Side"))
+			.Value_Lambda([this]() { return ClothPreview == EChiffonClothPreview::SideBySide; })
+			.OnValueChanged_Lambda([this](bool bSideBySide)
+			{
+				ClothPreview = bSideBySide ? EChiffonClothPreview::SideBySide : (bClothInNormalView ? EChiffonClothPreview::Simulated : EChiffonClothPreview::Off);
+				UpdateMotionPreview();
+				RestartSimulation();
+			})
+			+ SSegmentedControl<bool>::Slot(false).Text(LOCTEXT("ViewNormal", "Normal"))
+				.ToolTip(LOCTEXT("ViewNormalTip", "One model. Turn on With Cloth to simulate it."))
+			+ SSegmentedControl<bool>::Slot(true).Text(LOCTEXT("ClothCompare", "Side By Side"))
 				.ToolTip(LOCTEXT("ClothCompareTip", "Normal skinning on the left, simulated on the right, in the same pose."))
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+		[
+			SNew(SCheckBox)
+			.ToolTipText(LOCTEXT("WithClothTip", "Runs the cloth simulation with the settings of the cook cache. Off: plain skinning, as without the deformer. Side By Side always simulates the right model."))
+			.IsEnabled_Lambda([this]() { return Mesh != nullptr && ClothPreview != EChiffonClothPreview::SideBySide; })
+			.IsChecked_Lambda([this]()
+			{
+				return ClothPreview == EChiffonClothPreview::SideBySide || ClothPreview == EChiffonClothPreview::Simulated ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+			})
+			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+			{
+				bClothInNormalView = State == ECheckBoxState::Checked;
+				ClothPreview = bClothInNormalView ? EChiffonClothPreview::Simulated : EChiffonClothPreview::Off;
+				UpdateMotionPreview();
+				RestartSimulation();
+			})
+			[SNew(STextBlock).Text(LOCTEXT("ClothOn", "With Cloth"))]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 2)
 		[
@@ -2067,12 +2287,12 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
 				})
 			]
 		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[SpinRow(LOCTEXT("AnimationSpeed", "Playback Speed"),
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[MakeSpinRow(LOCTEXT("AnimationSpeed", "Playback Speed"),
 			LOCTEXT("AnimationSpeedTip", "Play rate of the preview animation. 1 = normal, 0.5 = half speed. The cloth still simulates in real time, so slower playback means gentler motion."),
 			0.05f, 3.0f, &AnimationSpeed)]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[SpinRow(LOCTEXT("SwayAmplitude", "Sway (cm)"),
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[MakeSpinRow(LOCTEXT("SwayAmplitude", "Sway (cm)"),
 			LOCTEXT("SwayAmplitudeTip", "Moves the preview from side to side so the cloth swings without an animation. 0 = off."), 0.0f, 100.0f, &SwayAmplitude)]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[SpinRow(LOCTEXT("SwayPeriod", "Sway Period (s)"),
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[MakeSpinRow(LOCTEXT("SwayPeriod", "Sway Period (s)"),
 			LOCTEXT("SwayPeriodTip", "Time of one sway back and forth."), 0.2f, 5.0f, &SwayPeriod)]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 2)
 		[
@@ -2100,6 +2320,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)[SNew(STextBlock).AutoWrapText(true).Text_Raw(this, &FChiffonSettingEditor::GetMotionText)]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 4)[MakeHeading(LOCTEXT("CacheHeading", "Cook Cache"))]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)
 		[
 			SNew(SHorizontalBox)
@@ -2113,14 +2334,31 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
 			]
 			+ SHorizontalBox::Slot().AutoWidth()
 			[
-				SNew(SButton).Text(LOCTEXT("RebuildNow", "Rebuild Now"))
+				SNew(SButton).Text(LOCTEXT("RebuildPreviewCache", "Rebuild Preview Cache"))
 				.ToolTipText(LOCTEXT("RebuildNowTip", "Rebuilds the cook cache used by the preview now."))
 				.IsEnabled_Lambda([this]() { return Cache != nullptr; })
 				.OnClicked_Raw(this, &FChiffonSettingEditor::RebuildCacheNow)
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]() { return CacheStatus; })]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 4)[Heading(LOCTEXT("PaintHeading", "Paint"))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 2)
+		[
+			SNew(SButton).Text(LOCTEXT("RebuildLevelCaches", "Rebuild Caches In The Open Level"))
+			.ToolTipText(LOCTEXT("RebuildLevelCachesTip", "Rebuilds the out-of-date cook caches of characters in the open level that use this setting, so the level shows the new mask."))
+			.IsEnabled_Lambda([this]() { return Setting != nullptr; })
+			.OnClicked_Lambda([this, LevelStatus]()
+			{
+				LevelStatus->SetText(UChiffonCookLibrary::RebuildCachesInOpenLevel(Setting));
+				return FReply::Handled();
+			})
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[LevelStatus]);
+}
+
+TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
+{
+	return MakePanel(
+		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()
 		[
 			SNew(SButton)
@@ -2155,11 +2393,11 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
 			+ SSegmentedControl<EChiffonBrushMode>::Slot(EChiffonBrushMode::Smooth).Text(LOCTEXT("BrushSmooth", "Smooth"))
 				.ToolTip(LOCTEXT("BrushSmoothTip", "Averages values with neighboring vertices."))
 		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[SpinRow(LOCTEXT("BrushValue", "Brush Value"),
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[MakeSpinRow(LOCTEXT("BrushValue", "Brush Value"),
 			LOCTEXT("BrushValueTip", "0 = pinned, 1 = free. Hold Shift to paint the opposite value."), 0.0f, 1.0f, &BrushValue)]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[SpinRow(LOCTEXT("BrushRadius", "Brush Radius (cm)"),
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[MakeSpinRow(LOCTEXT("BrushRadius", "Brush Radius (cm)"),
 			LOCTEXT("BrushRadiusTip", "Radius in reference-pose centimeters. [ and ] change it in the preview."), 0.2f, 200.0f, &BrushRadius)]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[SpinRow(LOCTEXT("BrushStrength", "Brush Strength"),
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)[MakeSpinRow(LOCTEXT("BrushStrength", "Brush Strength"),
 			LOCTEXT("BrushStrengthTip", "How much one dab moves the value."), 0.0f, 1.0f, &BrushStrength)]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 2)
 		[
@@ -2203,8 +2441,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPaintPanel()
 			.IsEnabled_Lambda([this]() { return bMeshValid && bPaintDirty && FindPaintLayer() != INDEX_NONE; })
 			.OnClicked_Raw(this, &FChiffonSettingEditor::ApplyPaintToMesh)
 		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)[SNew(STextBlock).AutoWrapText(true).Text_Raw(this, &FChiffonSettingEditor::GetStatusText)]
-	];
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)[SNew(STextBlock).AutoWrapText(true).Text_Raw(this, &FChiffonSettingEditor::GetStatusText)]);
 }
 
 #undef LOCTEXT_NAMESPACE

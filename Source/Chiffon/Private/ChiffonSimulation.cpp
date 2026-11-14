@@ -15,7 +15,7 @@
 #define CHIFFON_PASS_STATS(X) \
 	X(0, Targets) X(1, Verlet) X(2, Jacobi) X(3, Gather) X(4, Colored) X(5, PinAndCapsule) \
 	X(6, Output) X(7, StoreTargets) X(8, ResetLambda) X(9, Tangents) X(10, Hash) \
-	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift)
+	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit)
 #define DECLARE_CJ_STAT(Index, Name) DECLARE_GPU_STAT_NAMED(Chiffon##Name, TEXT("Chiffon." #Name));
 CHIFFON_PASS_STATS(DECLARE_CJ_STAT)
 #undef DECLARE_CJ_STAT
@@ -35,6 +35,7 @@ constexpr int32 MaxCatchupTicks = 8;
 TAutoConsoleVariable<int32> CVarSolverMode(TEXT("chiffon.SolverMode"), -1, TEXT("-1 asset, 0 Jacobi, 1 colored Gauss-Seidel"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarTethers(TEXT("chiffon.Tethers"), -1, TEXT("-1 use each setting's Limit Stretch, 0 force tethers off, 1 force on"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCollision(TEXT("chiffon.Collision"), -1, TEXT("Debug: -1 use the settings, 0 disable capsule and triangle collision"), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarStrainLimit(TEXT("chiffon.StrainLimit"), 1, TEXT("Debug: 1 shorten over-stretched edges after the pins each iteration (settings with Limit Stretch), 0 off"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarIterations(TEXT("chiffon.Iterations"), 0, TEXT("Debug: 0 use the deformer's iterations, otherwise override (1-32)"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarSimulate(TEXT("chiffon.Simulate"), 1, TEXT("0 resets particles to skin targets; 1 runs the M3 solver"), ECVF_RenderThreadSafe);
 #if !UE_BUILD_SHIPPING
@@ -161,7 +162,9 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 		}
 		return true;
 	};
-	if (!AddColors(Cook.DistanceColorOffsets, 0, Cook.Distances.Num()) || !AddColors(Cook.BendColorOffsets, Cook.Distances.Num(), Cook.Bends.Num())) return nullptr;
+	if (!AddColors(Cook.DistanceColorOffsets, 0, Cook.Distances.Num())) return nullptr;
+	Out->NumDistanceColors = Out->ColorRanges.Num();
+	if (!AddColors(Cook.BendColorOffsets, Cook.Distances.Num(), Cook.Bends.Num())) return nullptr;
 	return Out;
 }
 }
@@ -235,7 +238,7 @@ class FChiffonSimulationCS : public FGlobalShader
 	DECLARE_GLOBAL_SHADER(FChiffonSimulationCS);
 	SHADER_USE_PARAMETER_STRUCT(FChiffonSimulationCS, FGlobalShader);
 public:
-	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 18);
+	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 19);
 	using FPermutationDomain = TShaderPermutationDomain<FPass>;
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER(uint32, NumParticles)
@@ -460,6 +463,25 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				const float Rest = BitsFloat(uint32(Tether.Y));
 				if (Tether.X < 0 || Rest < 2.0f) continue;
 				TetherStrains.Add(FVector3f(X[P] - X[Tether.X]).Size() / Rest - 1.0f);
+			}
+			{
+				// The most stretched edges, with the masks and skin offsets of their ends, to tell what holds them apart.
+				TArray<TPair<float, int32>> Worst;
+				for (int32 I = 0; I < ReadData.Constraints.Num(); ++I)
+				{
+					const FChiffonGPUConstraint& C = ReadData.Constraints[I];
+					if (C.Rest.Y > 0 || C.Rest.X < 0.3f) continue;
+					Worst.Emplace(FVector3f(X[C.Indices.X] - X[C.Indices.Y]).Size() / C.Rest.X - 1.0f, I);
+				}
+				Worst.Sort([](const TPair<float, int32>& A, const TPair<float, int32>& B) { return A.Key > B.Key; });
+				for (int32 K = 0; K < FMath::Min(5, Worst.Num()); ++K)
+				{
+					const FChiffonGPUConstraint& C = ReadData.Constraints[Worst[K].Value];
+					const uint32 A = C.Indices.X, B = C.Indices.Y;
+					UE_LOG(LogChiffonSolver, Display, TEXT("Worst edge %s #%d strain=%.3f rest=%.3f maskA=%.3f maskB=%.3f offsetA=%.2f offsetB=%.2f"),
+						*ReadData.Name, K, Worst[K].Key, C.Rest.X, BitsFloat(ReadData.Particles[A].Z), BitsFloat(ReadData.Particles[B].Z),
+						FVector3f(X[A] - T[A]).Size(), FVector3f(X[B] - T[B]).Size());
+				}
 			}
 			auto Percentile = [](TArray<float>& Values, float Fraction) { return Values.IsEmpty() ? 0.0f : Values[FMath::Min(Values.Num() - 1, int32(Fraction * Values.Num()))]; };
 			Strains.Sort();
@@ -727,6 +749,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				if (bColored) { for (const FIntPoint& Range : Data->ColorRanges) Pass(4, Range.Y, Range.X); }
 				else if (ConstraintCount) { Pass(2, ConstraintCount); Pass(3, ParticleCount); }
 				Pass(5, ParticleCount);
+				// Strain limit by distance colors (no shared particles within a color), for either solver.
+				if (CVarStrainLimit.GetValueOnRenderThread() != 0)
+					for (int32 Color = 0; Color < Data->NumDistanceColors; ++Color) Pass(18, Data->ColorRanges[Color].Y, Data->ColorRanges[Color].X);
 				// Contacts inside the iteration loop: the next constraint solve spreads each push to the
 				// neighbors instead of leaving single vertices pulled away from their edges.
 				if (bTriangles)

@@ -97,6 +97,39 @@ int32 UChiffonValidateCommandlet::Main(const FString& Params)
 	Layer.Source = EChiffonMaskSource::BodyDistance; Setting->MaskLayers = {Layer};
 	Test(FChiffonCooker::Cook(Mesh, &Body, {Setting}, 0, Data, Error) && FMath::IsNearlyEqual(Data.Particles.Last().Mask, 0.5f), TEXT("body triangle interior distance, not nearest vertex"));
 	Test(!Cook(), TEXT("missing body mesh rejected"));
+	{
+		// Two separate unit quads. Piece A: bottom skinned to the root bone, top to its child (a piece rising from its root).
+		// Piece B: only the child bone, which sits at B's upper left corner.
+		const auto SavedMesh = Mesh; Mesh.Vertices.Reset(); Mesh.Triangles.Reset();
+		for (int32 Piece = 0; Piece < 2; ++Piece) for (int32 Z = 0; Z < 2; ++Z) for (int32 X = 0; X < 2; ++X)
+		{
+			FChiffonCookVertex V; V.Position = FVector3f(X + Piece * 10, 0, Z + Piece * 5); V.MaterialSlot = TEXT("Cloth");
+			V.Weights.Emplace(Piece == 0 && Z == 0 ? 0 : 1, 1.0f); Mesh.Vertices.Add(V);
+		}
+		Mesh.Triangles = { FIntVector(0,1,2), FIntVector(2,1,3), FIntVector(4,5,6), FIntVector(6,5,7) };
+		Mesh.BoneNames = { TEXT("root"), TEXT("child") }; Mesh.BonePositions = { FVector3f::ZeroVector, FVector3f(10,0,6) }; Mesh.BoneParents = { INDEX_NONE, 0 };
+		auto MaskOf = [&](int32 Vertex) { return Data.Particles[Data.RenderToParticle[Vertex]].Mask; };
+		Setting->MaskLayers.Reset();
+		Test(Cook() && Data.Pieces == 2 && Data.UnpinnedPieces == 2 && Data.UnpinnedParticles == 8, TEXT("pieces without mask 0 are counted"));
+		FChiffonMaskLayer Root; Root.Source = EChiffonMaskSource::PieceRoot; Root.RangeMin = 0; Root.RangeMax = 1;
+		Root.PieceRoot = EChiffonPieceRoot::Top; Setting->MaskLayers = {Root};
+		Test(Cook() && MaskOf(2) == 0 && MaskOf(0) == 1 && MaskOf(6) == 0 && MaskOf(4) == 1 && Data.UnpinnedPieces == 0, TEXT("piece root top pins the top of each piece"));
+		Root.PieceRoot = EChiffonPieceRoot::RootBone; Setting->MaskLayers = {Root};
+		Test(Cook() && MaskOf(0) == 0 && MaskOf(1) == 0 && MaskOf(2) == 1 && MaskOf(6) == 0 && MaskOf(4) == 1 && MaskOf(7) == 1,
+			TEXT("piece root bone pins where the root bone weight is, and nearest to the bone for single-bone pieces"));
+		FChiffonMaskLayer Base; Base.Source = EChiffonMaskSource::Height; Base.RangeMin = 0; Base.RangeMax = 10; Base.Blend = EChiffonMaskBlend::Override;
+		Root.PieceRoot = EChiffonPieceRoot::MostPinned; Root.Blend = EChiffonMaskBlend::Minimum; Setting->MaskLayers = {Base, Root};
+		Test(Cook() && MaskOf(4) == 0 && FMath::IsNearlyEqual(MaskOf(6), 0.6f) && MaskOf(0) == 0, TEXT("piece root most pinned starts where the other layers pin most"));
+		// 3x3 grid whose two lower rows are skinned to the root bone: only the open edge is the root, not the interior.
+		Mesh.Vertices.Reset(); Mesh.Triangles.Reset();
+		for (int32 Z = 0; Z < 3; ++Z) for (int32 X = 0; X < 3; ++X)
+		{ FChiffonCookVertex V; V.Position = FVector3f(X, 0, Z); V.MaterialSlot = TEXT("Cloth"); V.Weights.Emplace(Z < 2 ? 0 : 1, 1.0f); Mesh.Vertices.Add(V); }
+		for (int32 Z = 0; Z < 2; ++Z) for (int32 X = 0; X < 2; ++X)
+		{ const int32 A = Z * 3 + X; Mesh.Triangles.Emplace(A,A+1,A+3); Mesh.Triangles.Emplace(A+3,A+1,A+4); }
+		Root.PieceRoot = EChiffonPieceRoot::RootBone; Root.Blend = EChiffonMaskBlend::Multiply; Setting->MaskLayers = {Root};
+		Test(Cook() && MaskOf(1) == 0 && MaskOf(3) == 0 && MaskOf(4) == 1, TEXT("piece root bone uses the open edge, not the weighted interior"));
+		Mesh = SavedMesh; Setting->MaskLayers.Reset();
+	}
 	Mesh = SeamMesh;
 	Setting->MaskLayers.Reset();
 	UChiffonSetting* Second = NewObject<UChiffonSetting>();

@@ -26,6 +26,8 @@ struct FChiffonCookMesh
 	TArray<FIntVector> Triangles;
 	TArray<FName> BoneNames;
 	TArray<FVector3f> BonePositions;
+	/** Parent bone of each bone (INDEX_NONE for the root). May be empty, then every bone counts as a root. */
+	TArray<int32> BoneParents;
 	bool bHasColors = false;
 	USkeletalMesh* Identity = nullptr;
 	int32 LOD = 0;
@@ -42,6 +44,10 @@ struct FChiffonMaskPreview
 	/** Summed weight of the bones of the first Skin Weight layer, or of Only Vertices Weighted To. Negative = no bones. */
 	TArray<float> SkinWeight;
 	FString SkinWeightBones;
+	/** Simulated vertices of pieces without a pinned vertex (mask 0). */
+	TArray<bool> Unpinned;
+	int32 Pieces = 0;
+	int32 UnpinnedPieces = 0;
 };
 
 class CHIFFONEDITOR_API FChiffonCooker
@@ -56,6 +62,8 @@ public:
 	/** Reads the body inputs of a cache the same way BuildCache does. Returns false only on read errors. */
 	static bool ReadBody(const UChiffonCookCache& Cache, FChiffonCookMesh& Body, bool& bHasBody, FString& Error);
 	static bool Validate(const FChiffonCookedData& Data, FString& Error);
+	/** True for setting properties that are baked into the cook cache: the Target, Selection and Mask categories, and properties marked CookInput. */
+	static bool IsCookInput(const FProperty* Property);
 };
 
 UCLASS()
@@ -78,14 +86,14 @@ public:
 	/** Sets the motion preview of the open setting editor of Setting (Mode: 0 normal, 1 with cloth, 2 side by side). Animation may be null. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Editor")
 	static bool SetSettingEditorMotionPreview(UChiffonSetting* Setting, int32 Mode, class UAnimationAsset* Animation, float SwayAmplitude, float AnimationSpeed = 1.0f);
-	/** Runs a mask action of the open setting editor of Setting: Template (Arg = template index), PresetOn / PresetOff (Arg = mask source), Neutral, FromPresets. */
+	/** Runs a mask action of the open setting editor of Setting: Template (Arg = template index), PresetOn / PresetOff (Arg = mask source), Neutral, FromPresets, FixUnpinned. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Editor")
 	static bool RunSettingEditorMaskAction(UChiffonSetting* Setting, const FString& Action, int32 Arg);
 	/** Applies a built-in preset (by its English name) or a saved preset (by name) with undo. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Tuning")
 	static bool ApplyTuningPreset(UChiffonSetting* Setting, const FString& Name);
 
-	/** Saves the current Quick Tuning values into the setting's saved presets, replacing one with the same name. */
+	/** Saves the current main motion values into the setting's saved presets, replacing one with the same name. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Tuning")
 	static bool SaveTuningPreset(UChiffonSetting* Setting, const FString& Name);
 
@@ -94,6 +102,13 @@ public:
 	static void ApplyTuningPreset(UChiffonSetting& Setting, const FChiffonTuningPreset& Preset);
 	/** Name of the built-in or saved preset whose values equal the setting's, or empty. */
 	static FText FindMatchingTuningPreset(const UChiffonSetting& Setting);
+
+	/** Rebuilds the out-of-date cook caches of characters in the editor level that use Setting, and refreshes them. Returns a status message. */
+	static FText RebuildCachesInOpenLevel(UChiffonSetting* Setting);
+	/** Rebuilds Cache with the first deformer asset that lists it. Returns a status message; bOutSuccess tells whether it was built. */
+	static FText RebuildCacheWithItsDeformer(UChiffonCookCache* Cache, bool& bOutSuccess);
+	/** First loaded deformer asset that lists Cache, or null. */
+	static UChiffonDeformer* FindDeformerForCache(const UChiffonCookCache* Cache);
 
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Cook")
 	static bool IsCacheCurrent(UChiffonDeformer* Deformer, UChiffonCookCache* Cache, FString& Error);

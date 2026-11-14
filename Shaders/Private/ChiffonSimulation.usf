@@ -91,16 +91,17 @@ float3 ProjectPin(uint P, float3 X, float3 Center)
 	return Center + Delta * min(1.0, Radius / max(Length, 1.e-8));
 }
 
-// Long range attachment: stay within the rest surface distance (plus slack) of the tether anchor's
-// skin target, widened by how far the anchor itself may swing.
+// Long range attachment: stay within the rest surface distance (plus slack) of the tether anchor's current
+// position. Measuring from the anchor's skin target instead would have to add the anchor's own swing range,
+// which grows with Max Swing Distance and made the limit ineffective for anchors that are not fully pinned.
 float3 ApplyTether(uint P, float3 X)
 {
 	float Slack = TetherSlack[Meta[P].y];
 	int2 Tether = Tethers[P];
 	if (Slack < 0 || Tether.x < 0) return X;
 	uint A = uint(Tether.x);
-	float MaxLength = asfloat(Tether.y) * (1 + Slack) + Mask(A) * GroupParams(A).z;
-	float3 Center = Anchor(A);
+	float MaxLength = asfloat(Tether.y) * (1 + Slack);
+	float3 Center = Positions[A].xyz;
 	float3 Delta = X - Center;
 	float Length = length(Delta);
 	return Length > MaxLength ? Center + Delta * (MaxLength / Length) : X;
@@ -399,6 +400,23 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	Positions[I] -= float4(Shift, 0);
 	PreviousPositions[I] -= float4(Shift, 0);
 	PreviousOffsets[I] -= float4(Shift, 0);
+#elif CJ_PASS == 18 // Strain limit, one color of distance constraints: shorten edges longer than rest x (1 + Allowed Stretch).
+	// Runs after the pins and capsules of each iteration, so a few iterations still end with no edge far beyond the limit.
+	if (I >= RangeCount) return;
+	FConstraint C = Constraints[RangeStart + I];
+	uint A = C.Indices.x, B = C.Indices.y;
+	if (!Active(A)) return;
+	float Slack = TetherSlack[Meta[A].y];
+	float WA = InvMass(A), WB = InvMass(B);
+	if (Slack < 0 || WA + WB <= 0) return;
+	float3 XA = Positions[A].xyz, XB = Positions[B].xyz;
+	float3 Edge = XA - XB; float Length = length(Edge);
+	float MaxLength = C.Rest.x * (1 + Slack);
+	if (Length <= MaxLength || Length < 1.e-8) return;
+	float3 Delta = Edge * ((Length - MaxLength) / (Length * (WA + WB)));
+	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(A).w);
+	if (WA > 0) { float3 Center = Anchor(A); Positions[A] = float4(ProjectPin(A, PushCapsules(A, XA - WA * Delta, Center, Time), Center), 1); }
+	if (WB > 0) { float3 Center = Anchor(B); Positions[B] = float4(ProjectPin(B, PushCapsules(B, XB + WB * Delta, Center, Time), Center), 1); }
 #elif CJ_PASS == 16 // This frame's collision surface vertices become the next frame's interpolation start.
 	if (I >= RangeCount) return;
 	FrameSkin[I] = I < NumVertices ? SkinPositions[I] : BodySkinned[I - NumVertices];

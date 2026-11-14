@@ -96,6 +96,8 @@ public:
 	void SetPresetLayer(EChiffonMaskSource Source, bool bEnabled);
 	FReply ResetPaintToNeutral();
 	FReply StartPaintFromPresets();
+	/** Adds (or fully enables) a Distance From Piece Root layer so that every piece has a pinned vertex. */
+	FReply FixUnpinnedPieces();
 	/** Diagnostics: sets the cloth preview mode, animation (may be null) and sway amplitude. */
 	void SetMotionPreview(EChiffonClothPreview NewMode, UAnimationAsset* NewAnimation, float NewSwayAmplitude, float NewAnimationSpeed = 1.0f);
 	/** Called by the viewport before the preview world ticks. */
@@ -148,8 +150,17 @@ private:
 
 	TSharedRef<SDockTab> SpawnViewportTab(const FSpawnTabArgs& Args);
 	TSharedRef<SDockTab> SpawnDetailsTab(const FSpawnTabArgs& Args);
+	TSharedRef<SDockTab> SpawnMaskTab(const FSpawnTabArgs& Args);
+	TSharedRef<SDockTab> SpawnMotionTab(const FSpawnTabArgs& Args);
 	TSharedRef<SDockTab> SpawnPaintTab(const FSpawnTabArgs& Args);
+	/** Right-hand tabs: mask views and presets, motion preview and caches, painting. */
+	TSharedRef<SWidget> BuildMaskPanel();
+	TSharedRef<SWidget> BuildMotionPanel();
 	TSharedRef<SWidget> BuildPaintPanel();
+	/** Pinned At / Free At (or the weight range) of the preset layer of Source, shown under its preset row. */
+	TSharedRef<SWidget> BuildRangeRow(EChiffonMaskSource Source);
+	/** Root mode of the Distance From Piece Root layer. */
+	TSharedRef<SWidget> BuildPieceRootRow();
 	FText GetTargetText() const;
 	FText GetStatusText() const { return Status; }
 	FText GetLegendText() const;
@@ -216,6 +227,8 @@ private:
 	FVector LastDab = FVector::ZeroVector;
 
 	EChiffonClothPreview ClothPreview = EChiffonClothPreview::Off;
+	/** The With Cloth checkbox of the Normal view, kept while Side By Side is shown. */
+	bool bClothInNormalView = false;
 	bool bAnimationPlaying = true;
 	float SwayAmplitude = 0.0f;
 	float SwayPeriod = 1.2f;
@@ -230,6 +243,7 @@ private:
 	TObjectPtr<USkeletalMesh> DeformerMesh = nullptr;
 	bool bWasMotionPreview = false;
 
+	/** A slider of a preset row (strength or range) is being dragged inside an open transaction. */
 	bool bStrengthSliding = false;
 	/** Rebuild the preview cache after mask edits; RebuildDueTime is the platform time of the pending rebuild (0 = none). */
 	bool bAutoRebuild = true;

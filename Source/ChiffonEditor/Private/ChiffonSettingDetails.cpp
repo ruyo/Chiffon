@@ -1,19 +1,10 @@
 #include "ChiffonSettingDetails.h"
 #include "ChiffonSetting.h"
-#include "ChiffonDeformer.h"
-#include "ChiffonDeformerInstance.h"
-#include "ChiffonCookCache.h"
 #include "ChiffonCooker.h"
-#include "Components/SkinnedMeshComponent.h"
 #include "DetailCategoryBuilder.h"
 #include "DetailLayoutBuilder.h"
 #include "DetailWidgetRow.h"
-#include "Editor.h"
-#include "Engine/SkeletalMesh.h"
-#include "Engine/World.h"
 #include "IPropertyUtilities.h"
-#include "PropertyHandle.h"
-#include "UObject/UObjectIterator.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SComboButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -22,49 +13,6 @@
 #include "Widgets/Text/STextBlock.h"
 
 #define LOCTEXT_NAMESPACE "ChiffonSettingDetails"
-
-namespace
-{
-FText ApplyMask(UChiffonSetting* Setting)
-{
-	if (!Setting || !GEditor) return FText::GetEmpty();
-	UWorld* World = GEditor->GetEditorWorldContext().World();
-	TSet<UChiffonCookCache*> Updated;
-	TArray<TWeakObjectPtr<USkinnedMeshComponent>> Preview;
-	for (TObjectIterator<USkinnedMeshComponent> It; It; ++It)
-	{
-		if (!It->IsRegistered() || It->GetWorld() != World) continue;
-		for (UMeshDeformerInstance* Active : It->GetMeshDeformerInstances().DeformerInstances)
-		{
-			const auto* Instance = Cast<UChiffonDeformerInstance>(Active);
-			auto* Deformer = Instance ? Instance->GetSourceDeformer() : nullptr;
-			if (!Deformer || !Deformer->Settings.Contains(Setting)) continue;
-			for (UChiffonCookCache* Cache : Deformer->CookCaches)
-			{
-				if (!Cache || Cache->Mesh != It->GetSkinnedAsset() || Updated.Contains(Cache)) continue;
-				FString Error;
-				if (!UChiffonCookLibrary::IsCacheCurrent(Deformer, Cache, Error)
-					&& !UChiffonCookLibrary::BuildCache(Deformer, Cache, Error))
-					return FText::FromString(Error);
-				Updated.Add(Cache);
-			}
-			Preview.AddUnique(*It);
-		}
-	}
-	if (Updated.IsEmpty()) return LOCTEXT("NoCharacter", "Open a level that contains a character using this setting.");
-	for (const auto& Component : Preview)
-		if (Component.IsValid()) Component->ReregisterComponent();
-	GEditor->RedrawLevelEditingViewports();
-	return LOCTEXT("Applied", "Applied. Save the setting and the cook caches to keep the change.");
-}
-
-FText LayerLabel(const FChiffonMaskLayer& Layer, int32 Index, bool bMax)
-{
-	const FText Source = StaticEnum<EChiffonMaskSource>()->GetDisplayNameTextByValue(int64(Layer.Source));
-	const FText Format = bMax ? LOCTEXT("LayerFree", "Layer {0} ({1}): free at") : LOCTEXT("LayerPinned", "Layer {0} ({1}): pinned at");
-	return FText::Format(Format, Index + 1, Source);
-}
-}
 
 TSharedRef<IDetailCustomization> FChiffonSettingDetails::MakeInstance()
 {
@@ -79,15 +27,8 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	TWeakObjectPtr<UChiffonSetting> Setting = Cast<UChiffonSetting>(Objects[0].Get());
 	if (!Setting.IsValid()) return;
 
-	auto& Basic = Layout.EditCategory("Tuning", LOCTEXT("TuningCategory", "Quick Tuning"), ECategoryPriority::Important);
-	auto AddValue = [&Basic](const FText& Label, TSharedPtr<IPropertyHandle> Value)
-	{
-		if (!Value.IsValid() || !Value->IsValidHandle()) return;
-		Basic.AddCustomRow(Label)
-		.NameContent()[SNew(STextBlock).Text(Label).ToolTipText(Value->GetToolTipText()).Font(IDetailLayoutBuilder::GetDetailFont())]
-		.ValueContent().MinDesiredWidth(180)[Value->CreatePropertyValueWidget()];
-	};
-	auto Property = [&Layout](FName Name) { return Layout.GetProperty(Name); };
+	// Motion first: it is what is tuned most. The main values sit at the top, the rest under the category's advanced section.
+	auto& Basic = Layout.EditCategory("Motion", LOCTEXT("MotionCategory", "Motion"), ECategoryPriority::Important);
 	const TSharedRef<IPropertyUtilities> Utilities = Layout.GetPropertyUtilities();
 	Basic.AddCustomRow(LOCTEXT("PresetRow", "Preset"))
 	.NameContent()[SNew(STextBlock).Text(LOCTEXT("PresetRow", "Preset")).Font(IDetailLayoutBuilder::GetDetailFont())
@@ -154,54 +95,25 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			})
 		]
 	];
-	AddValue(LOCTEXT("MaxSwing", "Max Swing Distance (cm)"), Property(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance)));
-	AddValue(LOCTEXT("Stretch", "Stretch Stiffness"), Property(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness)));
-	AddValue(LOCTEXT("Bend", "Bend Stiffness"), Property(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness)));
-	AddValue(LOCTEXT("Shape", "Shape Stiffness"), Property(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness)));
-	AddValue(LOCTEXT("Damping", "Damping"), Property(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping)));
-	AddValue(LOCTEXT("Substeps", "Substeps"), Property(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps)));
+	auto Add = [&Basic](FName Name, EPropertyLocation::Type Location = EPropertyLocation::Default) { Basic.AddProperty(Name, UChiffonSetting::StaticClass(), NAME_None, Location); };
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Inertia), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxSpeed), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TuningPresets), EPropertyLocation::Advanced);
 
-	const auto Layers = Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaskLayers))->AsArray();
-	const auto Refresh = FSimpleDelegate::CreateSP(Layout.GetPropertyUtilities(), &IPropertyUtilities::RequestForceRefresh);
-	if (Layers.IsValid()) Layers->SetOnNumElementsChanged(Refresh);
-	for (int32 I = 0; Layers.IsValid() && I < Setting->MaskLayers.Num(); ++I)
-	{
-		const auto Layer = Layers->GetElement(I);
-		const auto& Rule = Setting->MaskLayers[I];
-		Layer->GetChildHandle("Source")->SetOnPropertyValueChanged(Refresh);
-		switch (Rule.Source)
-		{
-		case EChiffonMaskSource::SkinWeight:
-			AddValue(LayerLabel(Rule, I, false), Layer->GetChildHandle("WeightMin"));
-			AddValue(LayerLabel(Rule, I, true), Layer->GetChildHandle("WeightMax"));
-			break;
-		case EChiffonMaskSource::Section:
-			break;
-		case EChiffonMaskSource::VertexColor:
-			AddValue(FText::Format(LOCTEXT("PaintStrength", "Layer {0} (Painted Value): strength"), I + 1), Layer->GetChildHandle("Strength"));
-			break;
-		default:
-			AddValue(LayerLabel(Rule, I, false), Layer->GetChildHandle("RangeMin"));
-			AddValue(LayerLabel(Rule, I, true), Layer->GetChildHandle("RangeMax"));
-			break;
-		}
-	}
-	auto Status = SNew(STextBlock).AutoWrapText(true);
-	Basic.AddCustomRow(LOCTEXT("ApplyRow", "Apply Mask")).WholeRowContent()
-	[
-		SNew(SButton).Text(LOCTEXT("ApplyButton", "Rebuild Caches For The Open Level"))
-		.ToolTipText(LOCTEXT("ApplyTooltip", "Rebuilds the cook caches of characters in the open level that use this setting, so the level shows the new mask."))
-		.OnClicked_Lambda([Setting, Status]()
-		{
-			Status->SetText(ApplyMask(Setting.Get()));
-			return FReply::Handled();
-		})
-	];
-	Basic.AddCustomRow(FText::GetEmpty()).WholeRowContent()[Status];
+	// Then in working order: what to simulate, how it is pinned, what it hits.
 	Layout.EditCategory("Target", LOCTEXT("TargetCategory", "Target"));
 	Layout.EditCategory("Selection", LOCTEXT("SelectionCategory", "Simulated Vertices"));
 	Layout.EditCategory("Mask", LOCTEXT("MaskCategory", "Pin Mask"));
-	Layout.EditCategory("Motion", LOCTEXT("MotionCategory", "Motion")).InitiallyCollapsed(true);
 	Layout.EditCategory("Collision", LOCTEXT("CollisionCategory", "Collision")).InitiallyCollapsed(true);
 }
 
