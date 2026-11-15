@@ -345,7 +345,12 @@ public:
 		{
 			if (!AddSkinningPasses(Context, Item))
 			{
-				Item.Fallback.ExecuteIfBound();
+				// The fallback resets the buffers of the mesh object it captured. That object is gone when the
+				// component was unregistered or the scene is being released (end of play) with work still pending.
+				if (!Item.State->bReleased && FSkeletalMeshDeformerHelpers::GetSkeletalMeshObject(const_cast<FSceneInterface*>(Context.Scene), Item.ComponentId))
+				{
+					Item.Fallback.ExecuteIfBound();
+				}
 			}
 		}
 	}

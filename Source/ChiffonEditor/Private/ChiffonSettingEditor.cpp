@@ -2260,6 +2260,21 @@ void FChiffonSettingEditor::MoveSwing(int32 From, int32 InsertBefore)
 TSharedRef<ITableRow> FChiffonSettingEditor::MakeSwingRow(TSharedPtr<int32> Item, const TSharedRef<STableViewBase>& Owner)
 {
 	const int32 Index = *Item;
+	auto Swing = [this, Index]() { return Deformer && Deformer->Settings.IsValidIndex(Index) ? Deformer->Settings[Index].Get() : nullptr; };
+	// Sets one of the on/off values of the row's swing, through the normal property-change path (undo, cache rebuild).
+	auto SetFlag = [this, Swing](FName PropertyName, bool bValue, const FText& Description)
+	{
+		UChiffonSetting* Found = Swing();
+		FBoolProperty* Property = FindFProperty<FBoolProperty>(UChiffonSetting::StaticClass(), PropertyName);
+		if (Found && Property && Property->GetPropertyValue_InContainer(Found) != bValue)
+		{
+			const FScopedTransaction Transaction(Description);
+			Found->Modify();
+			Property->SetPropertyValue_InContainer(Found, bValue);
+			FPropertyChangedEvent Event(Property, EPropertyChangeType::ValueSet);
+			Found->PostEditChangeProperty(Event);
+		}
+	};
 	return SNew(STableRow<TSharedPtr<int32>>, Owner)
 		.OnDragDetected_Lambda([this, Index](const FGeometry&, const FPointerEvent& Event)
 		{
@@ -2287,9 +2302,20 @@ TSharedRef<ITableRow> FChiffonSettingEditor::MakeSwingRow(TSharedPtr<int32> Item
 				SNew(SImage).Image(FAppStyle::GetBrush(TEXT("Icons.DragHandle"))).ColorAndOpacity(FSlateColor::UseSubduedForeground())
 				.ToolTipText(LOCTEXT("SwingDragTip", "Drag to change the order. A vertex claimed by several swings belongs to the upper one."))
 			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 4, 0)
+			[
+				SNew(SCheckBox)
+				.ToolTipText(LOCTEXT("SwingEnabledTip", "Off = this swing is not simulated. Its vertices follow the skin, or belong to a swing below that also claims them."))
+				.IsChecked_Lambda([Swing]() { const UChiffonSetting* Found = Swing(); return Found && Found->bEnabled ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([SetFlag](ECheckBoxState State)
+				{
+					SetFlag(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnabled), State == ECheckBoxState::Checked, LOCTEXT("SetSwingEnabled", "Turn Chiffon Swing On Or Off"));
+				})
+			]
 			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(0, 3)
 			[
 				SNew(SInlineEditableTextBlock)
+				.ColorAndOpacity_Lambda([Swing]() { const UChiffonSetting* Found = Swing(); return Found && !Found->bEnabled ? FSlateColor::UseSubduedForeground() : FSlateColor::UseForeground(); })
 				.ToolTipText(LOCTEXT("SwingRenameTip", "Double-click to rename."))
 				.Text_Lambda([this, Index]() { return GetSwingName(Index); })
 				.OnTextCommitted_Lambda([this, Index](const FText& Text, ETextCommit::Type)

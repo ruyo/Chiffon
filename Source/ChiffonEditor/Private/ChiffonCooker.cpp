@@ -273,6 +273,8 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	{
 		const UChiffonSetting* S = Settings[G];
 		if (!S) { Error = FString::Printf(TEXT("Null setting at group %d"), G); return false; }
+		// A swing that is turned off keeps its group index but claims no vertices. Its own preview still shows its range.
+		if (!S->bEnabled && !bPreview) continue;
 		if (!FMath::IsFinite(S->InitialMask) || S->InitialMask < 0 || S->InitialMask > 1 || S->ConnectedComponent < -1 ||
 			!FMath::IsFinite(S->SelectionThreshold) || S->SelectionThreshold < 0 || S->SelectionThreshold > 1)
 		{ Error = TEXT("Invalid selection/mask parameters"); return false; }

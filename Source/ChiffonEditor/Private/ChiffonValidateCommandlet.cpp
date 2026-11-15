@@ -143,6 +143,12 @@ int32 UChiffonValidateCommandlet::Main(const FString& Params)
 	Setting->MaskLayers.Reset();
 	UChiffonSetting* Second = NewObject<UChiffonSetting>();
 	Test(FChiffonCooker::Cook(Mesh, nullptr, {Setting, Second}, 0, Data, Error) && Data.GroupVertexCounts[0] == 6 && Data.GroupVertexCounts[1] == 0, TEXT("overlapping settings obey first-group priority"));
+	Setting->bEnabled = false;
+	Test(FChiffonCooker::Cook(Mesh, nullptr, {Setting, Second}, 0, Data, Error) && Data.GroupVertexCounts[0] == 0 && Data.GroupVertexCounts[1] == 6, TEXT("a swing that is off gives its vertices to the next swing"));
+	Second->bEnabled = false;
+	Test(FChiffonCooker::Cook(Mesh, nullptr, {Setting, Second}, 0, Data, Error) && Data.Particles.IsEmpty() && Data.GroupParticleCounts.Num() == 2, TEXT("all swings off cooks to no particles and keeps the groups"));
+	Test(FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Data, Error, true) && Data.GroupVertexCounts[0] == 6, TEXT("the preview of a swing that is off still shows its range"));
+	Setting->bEnabled = true; Second->bEnabled = true;
 	for (int32 I = 3; I < 6; ++I) Mesh.Vertices[I].MaterialSlot = TEXT("Other");
 	Setting->MaterialSlots = {TEXT("Cloth")}; Second->MaterialSlots = {TEXT("Other")};
 	Test(FChiffonCooker::Cook(Mesh, nullptr, {Setting, Second}, 0, Data, Error) && Data.Particles.Num() == 6 && Data.GroupParticleCounts[0] == 3 && Data.GroupParticleCounts[1] == 3, TEXT("coincident vertices in distinct groups stay distinct"));

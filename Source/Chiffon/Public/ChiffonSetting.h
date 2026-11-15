@@ -158,6 +158,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Name", ToolTip="Name of this swing in the list (Skirt, Ribbon, ...)."))
 	FString SwingName;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Enabled", ToolTip="Off = this swing is not simulated; its vertices follow the skin, or belong to a swing below that also claims them.", CookInput))
+	bool bEnabled = true;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Select By", ToolTip="How the simulated vertices are chosen."))
 	EChiffonSelection Selection = EChiffonSelection::MaterialSections;
 
@@ -264,4 +267,8 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Self Collision", ToolTip="Collide this group with its own triangles. Costs extra GPU time."))
 	bool bSelfCollision = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Edge Contacts",
+		ToolTip="Also keeps the edges of this swing from crossing the edges of the cloth it collides with (itself with Self Collision, and the checked swings). Helps coarse meshes that still pass through. Costs much more GPU time than Self Collision alone."))
+	bool bEdgeCollision = false;
 };

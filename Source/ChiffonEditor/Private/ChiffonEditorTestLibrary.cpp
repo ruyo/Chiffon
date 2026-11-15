@@ -5,6 +5,7 @@
 #include "ChiffonSetting.h"
 #include "ChiffonSettingEditor.h"
 #include "Editor.h"
+#include "Editor/EditorPerformanceSettings.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 
 namespace
@@ -86,6 +87,12 @@ bool UChiffonEditorTestLibrary::RunSwingAction(UChiffonDeformer* Deformer, const
 	else if (Action == TEXT("Remove")) { Editor->RemoveSwing(Arg); }
 	else if (Action == TEXT("Move")) { Editor->MoveSwing(Arg / 100, Arg % 100); }
 	else if (Action == TEXT("Duplicate")) { Editor->DuplicateSwing(Editor->Setting); }
+	else if (Action == TEXT("Rebuild")) { Editor->RebuildPreviewCache(); }
 	else { return false; }
 	return true;
+}
+
+void UChiffonEditorTestLibrary::SetBackgroundThrottle(bool bThrottle)
+{
+	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = bThrottle;
 }

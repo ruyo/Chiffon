@@ -18,7 +18,7 @@ struct FChiffonGPUConstraint
 struct FChiffonStaticBuffers
 {
 	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
-	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, UV, Corners, CornerRanges;
+	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, FaceEdges, UV, Corners, CornerRanges;
 	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers;
 };
 
@@ -37,6 +37,8 @@ struct FChiffonSimulationData
 	TArray<FIntPoint> ColorRanges;
 	int32 NumDistanceColors = 0;
 	TArray<FChiffonUInt4> Faces;
+	/** Per face: bit K set = this face is the one that tests its edge K (corner K to K + 1) against other cloth edges. Each cloth edge has one such face. */
+	TArray<uint32> FaceEdges;
 	TArray<FVector2f> UV;
 	TArray<FVector4f> BodyRest;
 	TArray<FIntPoint> BodyRanges;
@@ -66,6 +68,8 @@ struct FChiffonFrame
 	TArray<FVector4f> MotionGroups;
 	TArray<FVector4f> SolverGroups;
 	TArray<float> Thickness;
+	/** Per group: 1 = its edges are also tested against cloth edges. */
+	TArray<uint32> EdgeContacts;
 	/** Per group allowed stretch of the tethers; negative = tethers off. */
 	TArray<float> TetherSlack;
 	/** Per group pull toward the skinned shape (fraction per 1/60 s). */

@@ -15,7 +15,7 @@
 #define CHIFFON_PASS_STATS(X) \
 	X(0, Targets) X(1, Verlet) X(2, Jacobi) X(3, Gather) X(4, Colored) X(5, PinAndCapsule) \
 	X(6, Output) X(7, StoreTargets) X(8, ResetLambda) X(9, Tangents) X(10, Hash) \
-	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit)
+	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact)
 #define DECLARE_CJ_STAT(Index, Name) DECLARE_GPU_STAT_NAMED(Chiffon##Name, TEXT("Chiffon." #Name));
 CHIFFON_PASS_STATS(DECLARE_CJ_STAT)
 #undef DECLARE_CJ_STAT
@@ -35,6 +35,8 @@ constexpr int32 MaxCatchupTicks = 8;
 TAutoConsoleVariable<int32> CVarSolverMode(TEXT("chiffon.SolverMode"), -1, TEXT("-1 asset, 0 Jacobi, 1 colored Gauss-Seidel"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarTethers(TEXT("chiffon.Tethers"), -1, TEXT("-1 use each setting's Limit Stretch, 0 force tethers off, 1 force on"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCollision(TEXT("chiffon.Collision"), -1, TEXT("Debug: -1 use the settings, 0 disable capsule and triangle collision"), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarClothContacts(TEXT("chiffon.ClothContacts"), 1, TEXT("Debug: 1 cloth against cloth (self collision, other swings) keeps its side, catches pass-through and shares the push; 2 also looks one more thickness around each triangle (slower); 0 the simple contact used for skinned surfaces"), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarClothEdgeContacts(TEXT("chiffon.ClothEdgeContacts"), 1, TEXT("Debug: 1 swings with Edge Contacts also test their edges against cloth edges (once per substep, needs chiffon.ClothContacts), 0 never"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarStrainLimit(TEXT("chiffon.StrainLimit"), 1, TEXT("Debug: 1 shorten over-stretched edges after the pins each iteration (settings with Limit Stretch), 0 off"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarIterations(TEXT("chiffon.Iterations"), 0, TEXT("Debug: 0 use the deformer's iterations, otherwise override (1-32)"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarSimulate(TEXT("chiffon.Simulate"), 1, TEXT("0 resets particles to skin targets; 1 runs the M3 solver"), ECVF_RenderThreadSafe);
@@ -125,6 +127,24 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 		for (int32 I=0; I<Cook.BodyBones.Num(); ++I) Out->BodyWeights.Emplace(Cook.BodyBones[I],FloatBits(Cook.BodyWeights[I]));
 		const uint32 Base=Cook.RenderToParticle.Num();
 		for(const auto& T : Cook.BodyTriangles) Out->Faces.Add({Base+T.X,Base+T.Y,Base+T.Z,uint32(Deformer.Settings.Num()+1)});
+	}
+	{
+		// Every cloth edge (welded particles) is tested from one of its faces only.
+		TSet<uint64> SeenEdges;
+		Out->FaceEdges.Init(0, Out->Faces.Num());
+		for (int32 I = 0; I < Out->Faces.Num(); ++I)
+		{
+			const FChiffonUInt4& Face = Out->Faces[I];
+			if (Face.W < 1 || int32(Face.W) > Deformer.Settings.Num()) continue;
+			const uint32 Corner[3] = { Face.X, Face.Y, Face.Z };
+			for (int32 K = 0; K < 3; ++K)
+			{
+				const uint32 A = uint32(Cook.RenderToParticle[Corner[K]]), B = uint32(Cook.RenderToParticle[Corner[(K + 1) % 3]]);
+				bool bSeen = false;
+				SeenEdges.Add((uint64(FMath::Min(A, B)) << 32) | FMath::Max(A, B), &bSeen);
+				if (!bSeen) Out->FaceEdges[I] |= 1u << K;
+			}
+		}
 	}
 	for (const auto& C : Cook.Distances) Out->Constraints.Add({{uint32(C.A), uint32(C.B), 0, 0}, FVector4f(C.RestLength, 0, 0, 0)});
 	for (const auto& C : Cook.Bends) Out->Constraints.Add({{uint32(C.A), uint32(C.B), uint32(C.C), uint32(C.D)}, FVector4f(C.RestAngle, 1, 0, 0)});
@@ -238,7 +258,7 @@ class FChiffonSimulationCS : public FGlobalShader
 	DECLARE_GLOBAL_SHADER(FChiffonSimulationCS);
 	SHADER_USE_PARAMETER_STRUCT(FChiffonSimulationCS, FGlobalShader);
 public:
-	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 19);
+	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 21);
 	using FPermutationDomain = TShaderPermutationDomain<FPass>;
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER(uint32, NumParticles)
@@ -268,15 +288,21 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, ContactTotals)
 		SHADER_PARAMETER(uint32, HashMask)
 		SHADER_PARAMETER(float, MaxThickness)
+		SHADER_PARAMETER(float, HashPad)
+		SHADER_PARAMETER(float, ClothReach)
+		SHADER_PARAMETER(uint32, ClothContacts)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, Thickness)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, EdgeContacts)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, CollisionRules)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, Faces)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, FaceEdges)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float2>, UV)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int2>, Corners)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int2>, CornerRanges)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, Heads)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, Links)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, FacePositions)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, FacePrevious)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float4>, OutputTangents)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<float4>, SourceTangents)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, Members)
@@ -494,6 +520,47 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				CVarTethers.GetValueOnRenderThread(), Strains.Num(), Percentile(Strains, 0.5f), Percentile(Strains, 0.99f), Percentile(Strains, 1.0f),
 				TetherStrains.Num(), Percentile(TetherStrains, 0.5f), Percentile(TetherStrains, 0.99f), Percentile(TetherStrains, 1.0f));
 		}
+		{
+			// Cloth edges that pass through a cloth triangle they share no particle with. 0 = the cloth does not cut through itself.
+			TArray<FIntVector> ClothTriangles;
+			for (const auto& Face : ReadData.Faces)
+			{
+				if (Face.W < 1 || int32(Face.W) > Sample.Thickness.Num() || !ReadData.RenderToParticle.IsValidIndex(Face.X)) continue;
+				ClothTriangles.Emplace(ReadData.RenderToParticle[Face.X], ReadData.RenderToParticle[Face.Y], ReadData.RenderToParticle[Face.Z]);
+			}
+			TArray<int32> Edges;
+			for (int32 I = 0; I < ReadData.Constraints.Num(); ++I) if (ReadData.Constraints[I].Rest.Y <= 0) Edges.Add(I);
+			const int32 Step = FMath::Max(1, Edges.Num() / 2000);
+			// Counted for the simulated cloth and for the skinned (modeled) shape: crossings the model already has are not the solver's.
+			int32 Tested = 0, Crossings = 0, SkinCrossings = 0;
+			for (int32 E = 0; E < Edges.Num() && !ClothTriangles.IsEmpty(); E += Step, ++Tested)
+			{
+				const FChiffonGPUConstraint& C = ReadData.Constraints[Edges[E]];
+				const int32 A = C.Indices.X, B = C.Indices.Y;
+				for (int32 Pose = 0; Pose < 2; ++Pose)
+				{
+					const FVector4f* Points = Pose == 0 ? X : T;
+					const FVector3f P0(Points[A]), P1(Points[B]), D = P1 - P0;
+					const FVector3f Lo = P0.ComponentMin(P1), Hi = P0.ComponentMax(P1);
+					for (const FIntVector& Tri : ClothTriangles)
+					{
+						if (Tri.X == A || Tri.Y == A || Tri.Z == A || Tri.X == B || Tri.Y == B || Tri.Z == B) continue;
+						const FVector3f T0(Points[Tri.X]), T1(Points[Tri.Y]), T2(Points[Tri.Z]);
+						const FVector3f TLo = T0.ComponentMin(T1).ComponentMin(T2), THi = T0.ComponentMax(T1).ComponentMax(T2);
+						if (TLo.X > Hi.X || TLo.Y > Hi.Y || TLo.Z > Hi.Z || THi.X < Lo.X || THi.Y < Lo.Y || THi.Z < Lo.Z) continue;
+						const FVector3f E1 = T1 - T0, E2 = T2 - T0, H = FVector3f::CrossProduct(D, E2);
+						const float Det = FVector3f::DotProduct(E1, H);
+						if (FMath::Abs(Det) < 1.e-12f) continue;
+						const FVector3f S = P0 - T0, Q = FVector3f::CrossProduct(S, E1);
+						const float U = FVector3f::DotProduct(S, H) / Det, V = FVector3f::DotProduct(D, Q) / Det, Along = FVector3f::DotProduct(E2, Q) / Det;
+						if (U < 0 || V < 0 || U + V > 1 || Along <= 0 || Along >= 1) continue;
+						++(Pose == 0 ? Crossings : SkinCrossings);
+					}
+				}
+			}
+			UE_LOG(LogChiffonSolver, Display, TEXT("Self intersection sample %s request=%d clothContacts=%d edges=%d triangles=%d crossings=%d skinCrossings=%d"),
+				*ReadData.Name, State.Request, CVarClothContacts.GetValueOnRenderThread(), Tested, ClothTriangles.Num(), Crossings, SkinCrossings);
+		}
 		State.PositionReadback->Unlock(); State.TargetReadback->Unlock(); State.RenderReadback->Unlock();
 		UE_LOG(LogChiffonSolver, Display, TEXT("M3 GPU validation: %s request=%d particles=%d ticks=%llu invalid=%u maxOffsetCm=%.6f particleOffsetCm=%.6f pinViolationCm=%.6f seamErrorCm=%.9f"),
 			*ReadData.Name, State.Request, ReadData.Particles.Num(), State.TickCount, Invalid, MaxOffset, MaxParticleOffset, MaxPinError, MaxSeamError);
@@ -538,6 +605,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			State.Static->BodyRanges = Upload(Data->BodyRanges,TEXT("Chiffon.BodyRanges"));
 			State.Static->BodyWeights = Upload(Data->BodyWeights,TEXT("Chiffon.BodyWeights"));
 			State.Static->Faces = Upload(Data->Faces, TEXT("Chiffon.Faces"));
+			State.Static->FaceEdges = Upload(Data->FaceEdges, TEXT("Chiffon.FaceEdges"));
 			State.Static->UV = Upload(Data->UV, TEXT("Chiffon.UV"));
 			State.Static->Corners = Upload(Data->Corners, TEXT("Chiffon.Corners"));
 			State.Static->CornerRanges = Upload(Data->CornerRanges, TEXT("Chiffon.CornerRanges"));
@@ -656,8 +724,10 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		const uint32 Count = Data->Faces.Num();
 		Common.HashMask = FMath::RoundUpToPowerOfTwo(Count * 2) - 1;
 		Common.Thickness = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.Thickness"), sizeof(float), Frame.Thickness.Num(), Frame.Thickness.GetData(), Frame.Thickness.Num() * sizeof(float)));
+		Common.EdgeContacts = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.EdgeContacts"), sizeof(uint32), Frame.EdgeContacts.Num(), Frame.EdgeContacts.GetData(), Frame.EdgeContacts.Num() * sizeof(uint32)));
 		Common.CollisionRules = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.CollisionRules"), sizeof(uint32), Frame.CollisionRules.Num(), Frame.CollisionRules.GetData(), Frame.CollisionRules.Num() * sizeof(uint32)));
 		Common.Faces = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Faces));
+		Common.FaceEdges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->FaceEdges));
 		Heads = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, Common.HashMask + 2), TEXT("Chiffon.HashHeads"));
 		const uint32 SurfaceCount = Data->RenderToParticle.Num() + Data->BodyRest.Num();
 		const bool bFreshSkin = bReset || bTeleport || !State.FrameSkin.IsValid() || State.FrameSkin->Desc.NumElements != SurfaceCount;
@@ -670,6 +740,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.Heads = GraphBuilder.CreateUAV(Heads);
 		Common.Links = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, Count * 8), TEXT("Chiffon.HashLinks")));
 		Common.FacePositions = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, Count * 3), TEXT("Chiffon.FacePositions")));
+		Common.FacePrevious = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, Count * 3), TEXT("Chiffon.FacePrevious")));
 	}
 	
 	auto Pass = [&](int32 Type, uint32 Count, uint32 Start = 0)
@@ -709,6 +780,12 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	{
 		for (int32 S=1; S<=Frame.MotionGroups.Num(); ++S) bMovingSurfaces |= Frame.CollisionRules[G*(Frame.MotionGroups.Num()+2)+S] != 0;
 	}
+	const bool bClothContacts = bTriangles && bMovingSurfaces && CVarClothContacts.GetValueOnRenderThread() != 0;
+	Common.ClothContacts = bClothContacts;
+	// Mode 2 looks one more thickness around each triangle, to catch a particle that passed farther through it.
+	Common.ClothReach = bClothContacts && CVarClothContacts.GetValueOnRenderThread() >= 2 ? Common.MaxThickness : 0.0f;
+	Common.HashPad = Common.MaxThickness + Common.ClothReach;
+	const bool bClothEdges = bClothContacts && CVarClothEdgeContacts.GetValueOnRenderThread() != 0 && Frame.EdgeContacts.Contains(1u);
 	int32 MaxSubsteps = 1;
 	for (int32 I = 1; I < Frame.SolverGroups.Num(); I += 2) MaxSubsteps = FMath::Max(MaxSubsteps, int32(Frame.SolverGroups[I].W));
 	// Where each tick ends between the previous frame's pose (0) and this frame's pose (1). Using this
@@ -756,7 +833,14 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				// neighbors instead of leaving single vertices pulled away from their edges.
 				if (bTriangles)
 				{
+					if (bClothContacts) Pass(19, Data->Faces.Num());
 					Pass(11, ParticleCount);
+					// Edges against edges once per substep, by distance colors: each dispatch moves both ends of its edges.
+					if (bClothEdges && Iteration + 1 == NumIterations)
+					{
+						Pass(19, Data->Faces.Num());
+						for (int32 Color = 0; Color < Data->NumDistanceColors; ++Color) Pass(20, Data->ColorRanges[Color].Y, Data->ColorRanges[Color].X);
+					}
 				}
 			}
 		}
