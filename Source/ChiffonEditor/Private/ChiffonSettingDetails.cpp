@@ -1,6 +1,8 @@
 #include "ChiffonSettingDetails.h"
 #include "ChiffonSetting.h"
 #include "ChiffonCooker.h"
+#include "ChiffonMotionPreset.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "DetailCategoryBuilder.h"
 #include "DetailLayoutBuilder.h"
 #include "DetailWidgetRow.h"
@@ -62,10 +64,19 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			Menu.BeginSection(NAME_None, LOCTEXT("PresetBuiltIn", "Built-In"));
 			for (const auto& Pair : UChiffonCookLibrary::GetBuiltInTuningPresets()) Add(Pair.Key, Pair.Value);
 			Menu.EndSection();
-			if (Setting.IsValid() && !Setting->TuningPresets.IsEmpty())
+			// Preset assets of the whole project.
+			TArray<FAssetData> Assets;
+			FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get().GetAssetsByClass(UChiffonMotionPreset::StaticClass()->GetClassPathName(), Assets);
+			if (!Assets.IsEmpty())
 			{
-				Menu.BeginSection(NAME_None, LOCTEXT("PresetSaved", "Saved In This Setting"));
-				for (const FChiffonTuningPreset& Preset : Setting->TuningPresets) Add(FText::FromString(Preset.Name), Preset);
+				Menu.BeginSection(NAME_None, LOCTEXT("PresetAssets", "Preset Assets"));
+				for (const FAssetData& Asset : Assets)
+				{
+					if (const UChiffonMotionPreset* Preset = Cast<UChiffonMotionPreset>(Asset.GetAsset()))
+					{
+						Add(FText::FromString(Preset->Values.Name.IsEmpty() ? Preset->GetName() : Preset->Values.Name), Preset->Values);
+					}
+				}
 				Menu.EndSection();
 			}
 			return Menu.MakeWidget();
@@ -75,7 +86,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		.HintText(LOCTEXT("PresetNameHint", "Preset name"));
 	Basic.AddCustomRow(LOCTEXT("SavePresetRow", "Save Current As"))
 	.NameContent()[SNew(STextBlock).Text(LOCTEXT("SavePresetRow", "Save Current As")).Font(IDetailLayoutBuilder::GetDetailFont())
-		.ToolTipText(LOCTEXT("SavePresetTooltip", "Saves the current motion values (including Max Swing Distance) as a preset in this setting. A preset with the same name is replaced."))]
+		.ToolTipText(LOCTEXT("SavePresetAssetTooltip", "Saves the current motion values (including Max Swing Distance) as a motion preset asset next to this character's asset, so other characters can use it. A preset with the same name is replaced."))]
 	.ValueContent().MinDesiredWidth(180)
 	[
 		SNew(SHorizontalBox)
@@ -86,7 +97,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			.IsEnabled_Lambda([NameBox]() { return !NameBox->GetText().ToString().TrimStartAndEnd().IsEmpty(); })
 			.OnClicked_Lambda([Setting, NameBox, Utilities]()
 			{
-				if (Setting.IsValid() && UChiffonCookLibrary::SaveTuningPreset(Setting.Get(), NameBox->GetText().ToString()))
+				if (Setting.IsValid() && UChiffonCookLibrary::SaveTuningPreset(Setting.Get(), NameBox->GetText().ToString()) != nullptr)
 				{
 					NameBox->SetText(FText::GetEmpty());
 					Utilities->RequestForceRefresh();
@@ -108,10 +119,9 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Inertia), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxSpeed), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TuningPresets), EPropertyLocation::Advanced);
 
 	// Then in working order: what to simulate, how it is pinned, what it hits.
-	Layout.EditCategory("Target", LOCTEXT("TargetCategory", "Target"));
+	Layout.EditCategory("Swing", LOCTEXT("SwingCategory", "Swing"));
 	Layout.EditCategory("Selection", LOCTEXT("SelectionCategory", "Simulated Vertices"));
 	Layout.EditCategory("Mask", LOCTEXT("MaskCategory", "Pin Mask"));
 	Layout.EditCategory("Collision", LOCTEXT("CollisionCategory", "Collision")).InitiallyCollapsed(true);

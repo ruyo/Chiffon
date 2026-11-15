@@ -24,7 +24,7 @@ enum class EChiffonMaskSource : uint8
 	BodyDistance UMETA(DisplayName="Distance From Body", ToolTip="Distance to the body mesh surface of the cook cache, in centimeters."),
 	Section UMETA(DisplayName="Material Slot", ToolTip="1 inside the listed material slots, 0 elsewhere."),
 	PieceRoot UMETA(DisplayName="Distance From Piece Root", ToolTip="Distance from the root of each connected piece (stitched pieces count as one), in centimeters. Pins every piece where it is attached."),
-	VertexColor UMETA(DisplayName="Painted Value", ToolTip="Hand-painted value stored in a vertex color channel of the target mesh.")
+	VertexColor UMETA(DisplayName="Painted", ToolTip="Hand-painted value, stored in this layer.")
 };
 
 /** How Distance From Piece Root layers find the root of each piece. */
@@ -65,6 +65,9 @@ struct CHIFFON_API FChiffonMaskLayer
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Source", ToolTip="What this layer measures for every vertex."))
 	EChiffonMaskSource Source = EChiffonMaskSource::Height;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Enabled", ToolTip="Off = this layer is skipped."))
+	bool bEnabled = true;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Combine", ToolTip="How this layer combines with the result of the layers above it."))
 	EChiffonMaskBlend Blend = EChiffonMaskBlend::Multiply;
 
@@ -98,9 +101,17 @@ struct CHIFFON_API FChiffonMaskLayer
 		EditCondition="Source == EChiffonMaskSource::Section", EditConditionHides))
 	TArray<FName> MaterialSlots;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Color Channel", ToolTip="Vertex color channel that stores the painted value (black = pinned, white = free).",
-		EditCondition="Source == EChiffonMaskSource::VertexColor", EditConditionHides))
+	/** Vertex color channel that Import From Vertex Colors reads (black = pinned, white = free). */
+	UPROPERTY(BlueprintReadWrite, Category="Mask")
 	EChiffonColorChannel Channel = EChiffonColorChannel::Red;
+
+	/** Painted layers: one value per render vertex of the mesh they were painted on (0 = pinned, 1 = free). Empty = not painted, the layer has no effect. */
+	UPROPERTY(BlueprintReadWrite, Category="Mask")
+	TArray<float> PaintValues;
+
+	/** Reference-pose position of each painted vertex. When the mesh changes, values move to the nearest new vertex. */
+	UPROPERTY(BlueprintReadWrite, Category="Mask")
+	TArray<FVector3f> PaintPositions;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="Root", ToolTip="How the root of each piece is found.",
 		EditCondition="Source == EChiffonMaskSource::PieceRoot", EditConditionHides))
@@ -136,23 +147,16 @@ struct FChiffonTuningPreset
 };
 
 /**
- * One swinging group. Open the asset to preview the target mesh, inspect the mask and repaint it.
- * Pin mask values: 0 = pinned to the skin, 1 = free (up to Max Swing Distance).
+ * One swing of a character (a skirt, a ribbon, ...): which vertices move, where they are pinned, how they move and what they collide with.
+ * Owned by a UChiffonDeformer and edited in its editor. Pin mask values: 0 = pinned to the skin, 1 = free (up to Max Swing Distance).
  */
-UCLASS(BlueprintType)
-class CHIFFON_API UChiffonSetting : public UDataAsset
+UCLASS(BlueprintType, EditInlineNew, DefaultToInstanced)
+class CHIFFON_API UChiffonSetting : public UObject
 {
 	GENERATED_BODY()
 public:
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Saved Presets", TitleProperty="Name",
-		ToolTip="Tuning presets saved with this setting. Use Save Current As in Motion to add one; pick one from the Preset menu to apply it."))
-	TArray<FChiffonTuningPreset> TuningPresets;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Target", meta=(DisplayName="Target Mesh", ToolTip="Mesh this setting is authored for. Used by the preview, by painting and by the manual vertex list."))
-	TObjectPtr<USkeletalMesh> TargetMesh;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Target", meta=(DisplayName="Target LOD", ClampMin="0", ToolTip="LOD of the target mesh that is previewed and painted."))
-	int32 TargetLOD = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Name", ToolTip="Name of this swing in the list (Skirt, Ribbon, ...)."))
+	FString SwingName;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Select By", ToolTip="How the simulated vertices are chosen."))
 	EChiffonSelection Selection = EChiffonSelection::MaterialSections;
@@ -163,7 +167,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Only Vertices Weighted To", ToolTip="If set, only vertices skinned to these bones are simulated (for example the skirt bones)."))
 	TArray<FName> SelectionBones;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Minimum Bone Weight", ClampMin="0", ClampMax="1",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Minimum Bone Weight", ClampMin="0", ClampMax="1",
 		ToolTip="A vertex is selected when the summed weight of the bones above is at least this value."))
 	float MinSelectionWeight = 0.001f;
 
@@ -175,16 +179,16 @@ public:
 		EditCondition="Selection == EChiffonSelection::MaskConnectedComponent", EditConditionHides))
 	float SelectionThreshold = 0;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Region Island", ClampMin="-1",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Region Island", ClampMin="-1",
 		ToolTip="-1 = all islands. Otherwise the index of one connected island, ordered by lowest vertex index.",
 		EditCondition="Selection == EChiffonSelection::MaskConnectedComponent", EditConditionHides))
 	int32 ConnectedComponent = INDEX_NONE;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Stitch Pieces Within (cm)", ClampMin="0",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Stitch Pieces Within (cm)", ClampMin="0",
 		ToolTip="Separate pieces of this group (for example frills sewn onto a skirt) are tied together where their vertices are closer than this. 0 = pieces move independently."))
 	float StitchDistance = 0.5f;
 
-	/** Render vertex indices of the target mesh/LOD, used by the manual vertex list. */
+	/** Render vertex indices of the character's mesh (its first simulated LOD), used by the manual vertex list. */
 	UPROPERTY(BlueprintReadWrite, Category="Selection")
 	TArray<int32> SelectedVertices;
 
@@ -199,7 +203,7 @@ public:
 		ToolTip="Vertices whose final mask is at or below this value anchor the stretch limit. The most pinned vertices of each connected piece are always anchors. Changing it needs a cache rebuild.", EditCondition="bUseTethers", CookInput))
 	float TetherAnchorMask = 0.05f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", meta=(DisplayName="UV Seam Merge", ToolTip="How vertices that share a position (UV seams) agree on one value."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", AdvancedDisplay, meta=(DisplayName="UV Seam Merge", ToolTip="How vertices that share a position (UV seams) agree on one value."))
 	EChiffonWeldMask WeldMask = EChiffonWeldMask::Minimum;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to stretching. 1 = inextensible."))
@@ -243,10 +247,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Physics Asset", ToolTip="Push the cloth out of the spheres and capsules of the component's physics asset."))
 	bool bPhysicsAssetCollision = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Physics Bodies", ToolTip="Bones whose physics bodies are used. Empty = all bodies."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", AdvancedDisplay, meta=(DisplayName="Physics Bodies", ToolTip="Bones whose physics bodies are used. Empty = all bodies."))
 	TArray<FName> CollisionBones;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Body Component Tag", ToolTip="Only collide with the cook cache body mesh when a component with this tag shows that mesh. None = always."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", AdvancedDisplay, meta=(DisplayName="Body Component Tag", ToolTip="Only collide with the cook cache body mesh when a component with this tag shows that mesh. None = always."))
 	FName BodyComponentTag;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Groups", ToolTip="Indices (in the deformer's setting list) of other groups to collide with."))

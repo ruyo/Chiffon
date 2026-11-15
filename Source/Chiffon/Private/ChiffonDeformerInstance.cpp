@@ -63,7 +63,7 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 		Out = FTransform(FMatrix((*RefBasesInv)[Index].Inverse() * RefToLocals[Index]));
 		return true;
 	};
-	const UPhysicsAsset* Physics = Component.GetPhysicsAsset();
+	const UPhysicsAsset* Physics = Deformer.PhysicsAsset ? Deformer.PhysicsAsset.Get() : Component.GetPhysicsAsset();
 	for (const UChiffonSetting* Setting : Deformer.Settings)
 	{
 		if (!Setting) return {};

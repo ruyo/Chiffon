@@ -1,36 +1,36 @@
 #include "ChiffonSettingAssetDefinition.h"
-#include "ChiffonSetting.h"
+#include "ChiffonDeformer.h"
 #include "ChiffonSettingEditor.h"
 
 #define LOCTEXT_NAMESPACE "ChiffonSettingAssetDefinition"
 
-FText UAssetDefinition_ChiffonSetting::GetAssetDisplayName() const
+FText UAssetDefinition_ChiffonDeformer::GetAssetDisplayName() const
 {
-	return LOCTEXT("AssetName", "Chiffon Setting");
+	return LOCTEXT("DeformerAssetName", "Chiffon Cloth");
 }
 
-FLinearColor UAssetDefinition_ChiffonSetting::GetAssetColor() const
+FLinearColor UAssetDefinition_ChiffonDeformer::GetAssetColor() const
 {
 	return FLinearColor(0.95f, 0.55f, 0.2f);
 }
 
-TSoftClassPtr<UObject> UAssetDefinition_ChiffonSetting::GetAssetClass() const
+TSoftClassPtr<UObject> UAssetDefinition_ChiffonDeformer::GetAssetClass() const
 {
-	return UChiffonSetting::StaticClass();
+	return UChiffonDeformer::StaticClass();
 }
 
-TConstArrayView<FAssetCategoryPath> UAssetDefinition_ChiffonSetting::GetAssetCategories() const
+TConstArrayView<FAssetCategoryPath> UAssetDefinition_ChiffonDeformer::GetAssetCategories() const
 {
-	static const FAssetCategoryPath Categories[] = { EAssetCategoryPaths::Misc };
+	static const FAssetCategoryPath Categories[] = { EAssetCategoryPaths::Animation };
 	return Categories;
 }
 
-EAssetCommandResult UAssetDefinition_ChiffonSetting::OpenAssets(const FAssetOpenArgs& OpenArgs) const
+EAssetCommandResult UAssetDefinition_ChiffonDeformer::OpenAssets(const FAssetOpenArgs& OpenArgs) const
 {
-	for (UChiffonSetting* Setting : OpenArgs.LoadObjects<UChiffonSetting>())
+	for (UChiffonDeformer* Deformer : OpenArgs.LoadObjects<UChiffonDeformer>())
 	{
 		const TSharedRef<FChiffonSettingEditor> Editor = MakeShared<FChiffonSettingEditor>();
-		Editor->Init(OpenArgs.GetToolkitMode(), OpenArgs.ToolkitHost, Setting);
+		Editor->Init(OpenArgs.GetToolkitMode(), OpenArgs.ToolkitHost, Deformer);
 	}
 	return EAssetCommandResult::Handled;
 }

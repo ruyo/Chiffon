@@ -4,30 +4,76 @@
 #include "Animation/MeshDeformer.h"
 #include "ChiffonDeformer.generated.h"
 
-/** GPU cloth deformer: skins the mesh, then simulates the groups of its settings (XPBD) and writes positions and tangents. */
+class UChiffonCookCache;
+class UChiffonSetting;
+class UPhysicsAsset;
+class USkeletalMesh;
+
+/**
+ * Cloth of one character: the mesh, its swings (skirt, ribbon, ...) and the cooked data, all in this one asset.
+ * Edit it in the Chiffon editor (double-click the asset).
+ */
 UCLASS(BlueprintType, Blueprintable)
 class CHIFFON_API UChiffonDeformer : public UMeshDeformer
 {
 	GENERATED_BODY()
 
 public:
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Groups", meta=(DisplayName="Settings",
-		ToolTip="One entry per swinging group. The order is the group index; a vertex claimed by several settings belongs to the first one."))
-	TArray<TObjectPtr<class UChiffonSetting>> Settings;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Mesh", ToolTip="Skeletal mesh this cloth is made for."))
+	TObjectPtr<USkeletalMesh> Mesh;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Groups", meta=(DisplayName="Cook Caches", ToolTip="One cache per mesh and LOD. Rebuild after changing settings or meshes."))
-	TArray<TObjectPtr<class UChiffonCookCache>> CookCaches;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="LODs", ToolTip="LODs of the mesh that are simulated. Other LODs are shown with plain skinning."))
+	TArray<int32> LODs = { 0 };
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Iterations", ClampMin="1", ClampMax="32", ToolTip="Constraint iterations per substep, for all groups. More = stiffer, slower. Substeps are set per group in each setting (Motion)."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Physics Asset",
+		ToolTip="Capsules and spheres the cloth collides with. None = the physics asset of the character's mesh component."))
+	TObjectPtr<UPhysicsAsset> PhysicsAsset;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", AdvancedDisplay, meta=(DisplayName="Weld Tolerance (cm)", ClampMin="0",
+		ToolTip="0 = weld only vertices at exactly the same position. Larger values also weld nearby vertices."))
+	float WeldTolerance = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", meta=(DisplayName="Body Mesh", ToolTip="Optional separate body mesh used as a collision surface and by Distance From Body layers."))
+	TObjectPtr<USkeletalMesh> BodyMesh;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", meta=(DisplayName="Body LOD", ClampMin="0", ToolTip="LOD of the body mesh."))
+	int32 BodyLOD = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", meta=(DisplayName="Body Material Slots", ToolTip="Body material slots used for collision. Empty = all slots."))
+	TArray<FName> BodyMaterialSlots;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", AdvancedDisplay, meta=(DisplayName="Body To Cloth", ToolTip="Transform from the body reference pose to the cloth reference pose."))
+	FTransform BodyToCloth = FTransform::Identity;
+
+	/** One entry per swing, owned by this asset. The order is the group index; a vertex claimed by several swings belongs to the first one. */
+	UPROPERTY(Instanced, BlueprintReadWrite, Category="Swings")
+	TArray<TObjectPtr<UChiffonSetting>> Settings;
+
+	/** Cooked data, one per LOD, owned by this asset. Built by the editor; never edited by hand. */
+	UPROPERTY(Instanced, BlueprintReadOnly, Category="Swings")
+	TArray<TObjectPtr<UChiffonCookCache>> CookCaches;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Iterations", ClampMin="1", ClampMax="32", ToolTip="Constraint iterations per substep, for all swings. More = stiffer, slower. Substeps are set per swing (Motion)."))
 	int32 SolverIterations = 4;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", AdvancedDisplay, meta=(DisplayName="Use Colored Solver", ToolTip="Gauss-Seidel by constraint colors (converges faster) instead of Jacobi (fewer dispatches)."))
 	bool bUseColoredSolver = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Reset", meta=(DisplayName="Teleport Distance (cm)", ClampMin="0",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Teleport Distance (cm)", ClampMin="0",
 		ToolTip="If the component moves farther than this in one frame, the cloth resets to the skin. 0 = never."))
 	float TeleportDistance = 100;
 
 	virtual UMeshDeformerInstanceSettings* CreateSettingsInstance(UMeshComponent* InMeshComponent) override;
 	virtual UMeshDeformerInstance* CreateInstance(UMeshComponent* InMeshComponent, UMeshDeformerInstanceSettings* InSettings) override;
+
+#if WITH_EDITOR
+	/**
+	 * Set by the editor module. Checks the cooked data of a deformer and, with bBuild, rebuilds what is out of date.
+	 * Returns what is wrong, or an empty string.
+	 */
+	DECLARE_DELEGATE_RetVal_TwoParams(FString, FOnCheckCaches, UChiffonDeformer*, bool);
+	static FOnCheckCaches OnCheckCaches;
+
+	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
+#endif
 };

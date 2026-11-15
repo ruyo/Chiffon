@@ -75,9 +75,9 @@ struct CHIFFON_API FChiffonCookedData
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 UnpinnedParticles = 0;
 };
 
-/** Mesh-specific build input and serialized, runtime-readable output. Rebuild explicitly after edits. */
+/** Cooked cloth data of one mesh LOD, owned by a UChiffonDeformer. The editor builds it; the build inputs are copies of the deformer's. */
 UCLASS(BlueprintType)
-class CHIFFON_API UChiffonCookCache : public UDataAsset
+class CHIFFON_API UChiffonCookCache : public UObject
 {
 	GENERATED_BODY()
 public:

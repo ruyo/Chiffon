@@ -7,6 +7,7 @@
 #include "ChiffonCooker.generated.h"
 
 class UChiffonDeformer;
+class UChiffonMotionPreset;
 class UPhysicsAsset;
 
 /** Plain input also used by deterministic topology tests. Bone indices are skeleton-global. */
@@ -44,6 +45,10 @@ struct FChiffonMaskPreview
 	/** Summed weight of the bones of the first Skin Weight layer, or of Only Vertices Weighted To. Negative = no bones. */
 	TArray<float> SkinWeight;
 	FString SkinWeightBones;
+	/** Value of the solo layer alone (empty when none was asked for). */
+	TArray<float> Solo;
+	/** Painted vertices that found no vertex of the current mesh nearby (see FChiffonCooker::ResolvePaint). */
+	int32 UnmatchedPaint = 0;
 	/** Simulated vertices of pieces without a pinned vertex (mask 0). */
 	TArray<bool> Unpinned;
 	int32 Pieces = 0;
@@ -57,11 +62,20 @@ public:
 	/** bPreview tolerates non-manifold/inconsistent topology and skips coloring and validation. */
 	static bool Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body,
 		const TArray<UChiffonSetting*>& Settings, float WeldTolerance, FChiffonCookedData& Out, FString& Error, bool bPreview = false);
+	/** SoloLayer: index of a mask layer whose own value (before combining) is returned in Out.Solo, or INDEX_NONE. */
 	static bool ComputePreview(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body, UChiffonSetting* Setting,
-		float WeldTolerance, FChiffonMaskPreview& Out, FString& Error);
+		float WeldTolerance, FChiffonMaskPreview& Out, FString& Error, int32 SoloLayer = INDEX_NONE);
 	/** Reads the body inputs of a cache the same way BuildCache does. Returns false only on read errors. */
 	static bool ReadBody(const UChiffonCookCache& Cache, FChiffonCookMesh& Body, bool& bHasBody, FString& Error);
 	static bool Validate(const FChiffonCookedData& Data, FString& Error);
+	/**
+	 * Painted values of a layer for the vertices of Mesh. Values painted on another version of the mesh move to the nearest
+	 * vertex (within MaxDistance cm); OutUnmatched counts the vertices that found none and got the value 1 (free).
+	 * Returns false when the layer is not painted.
+	 */
+	static bool ResolvePaint(const FChiffonCookMesh& Mesh, const FChiffonMaskLayer& Layer, TArray<float>& Out, int32& OutUnmatched, float MaxDistance = 1.0f);
+	/** Fills the painted values of Layer from one vertex color channel of Mesh. */
+	static void ImportPaintFromColors(const FChiffonCookMesh& Mesh, EChiffonColorChannel Channel, FChiffonMaskLayer& Layer);
 	/** True for setting properties that are baked into the cook cache: the Target, Selection and Mask categories, and properties marked CookInput. */
 	static bool IsCookInput(const FProperty* Property);
 };
@@ -74,41 +88,41 @@ public:
 	/** Creates capsule geometry in an empty asset. Does not assign the asset to the source mesh. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Cook")
 	static UPhysicsAsset* GenerateCapsules(const FString& PackageName, USkeletalMesh* Mesh, const TArray<FName>& StartBones, const TArray<FName>& EndBones, const TArray<float>& Radii);
-	/** Builds in memory and marks Cache dirty only on success. Save through the normal asset workflow. */
+	/** Builds one cache in memory and marks it dirty only on success. Prefer BuildDeformer. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Cook")
 	static bool BuildCache(UChiffonDeformer* Deformer, UChiffonCookCache* Cache, FString& Error);
-	/** Creates a new, empty Chiffon setting, cook cache or deformer asset. Fails if the package already exists. */
+	/** Makes the deformer's cooked data match its mesh, LODs and swings. bOnlyIfStale skips LODs that are up to date. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Cook")
+	static bool BuildDeformer(UChiffonDeformer* Deformer, bool bOnlyIfStale, FString& Error);
+	/** One-time conversion of a deformer made before swings and cooked data moved into the asset: copies its setting assets in, imports painted vertex colors, cooks. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Cook")
+	static bool ConvertLegacyDeformer(UChiffonDeformer* Deformer, FString& Report);
+	/** The deformer's own cache for one LOD of its mesh, or null. */
+	static UChiffonCookCache* FindCache(const UChiffonDeformer* Deformer, int32 LOD);
+	/** Creates and removes cache objects so that there is one per simulated LOD, and copies the build inputs into them. */
+	static void SyncCaches(UChiffonDeformer* Deformer);
+	/** Target of UChiffonDeformer::OnCheckCaches: what is wrong with the cooked data (empty = fine); bBuild rebuilds what is out of date first. */
+	static FString CheckDeformer(UChiffonDeformer* Deformer, bool bBuild);
+	/** Forget which deformers were checked; call after any edit of a mesh, a swing or a deformer. */
+	static void InvalidateChecks();
+	/** Re-registers the components that run Deformer, so their simulation reads the new cooked data. */
+	static void RefreshComponents(const UChiffonDeformer* Deformer, const UObject* Except = nullptr, const UObject* AlsoExcept = nullptr);
+	/** Creates a new, empty Chiffon deformer or motion preset asset. Fails if the package already exists. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Cook")
 	static UObject* CreateChiffonAsset(const FString& PackageName, UClass* AssetClass);
-	/** Saves the preview viewport of the open setting editor of Setting as PNG (View: 0 model, 1 final mask, 2 presets, 3 painted, 4 simulated, 5 skin weight). */
-	UFUNCTION(BlueprintCallable, Category="Chiffon|Editor")
-	static bool CaptureSettingEditorPreview(UChiffonSetting* Setting, int32 View, const FString& Path, FString& Info);
-	/** Sets the motion preview of the open setting editor of Setting (Mode: 0 normal, 1 with cloth, 2 side by side). Animation may be null. */
-	UFUNCTION(BlueprintCallable, Category="Chiffon|Editor")
-	static bool SetSettingEditorMotionPreview(UChiffonSetting* Setting, int32 Mode, class UAnimationAsset* Animation, float SwayAmplitude, float AnimationSpeed = 1.0f);
-	/** Runs a mask action of the open setting editor of Setting: Template (Arg = template index), PresetOn / PresetOff (Arg = mask source), Neutral, FromPresets, FixUnpinned. */
-	UFUNCTION(BlueprintCallable, Category="Chiffon|Editor")
-	static bool RunSettingEditorMaskAction(UChiffonSetting* Setting, const FString& Action, int32 Arg);
-	/** Applies a built-in preset (by its English name) or a saved preset (by name) with undo. */
+	/** Applies a built-in preset (by its English name) or a loaded preset asset (by name) with undo. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Tuning")
 	static bool ApplyTuningPreset(UChiffonSetting* Setting, const FString& Name);
 
-	/** Saves the current main motion values into the setting's saved presets, replacing one with the same name. */
+	/** Saves the current main motion values as a motion preset asset next to the character's asset (MP_<Name>), replacing one with the same name. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Tuning")
-	static bool SaveTuningPreset(UChiffonSetting* Setting, const FString& Name);
+	static UChiffonMotionPreset* SaveTuningPreset(UChiffonSetting* Setting, const FString& Name);
 
 	/** Built-in presets with their display names. Max Swing Distance is kept (it depends on the garment size). */
 	static const TArray<TPair<FText, FChiffonTuningPreset>>& GetBuiltInTuningPresets();
 	static void ApplyTuningPreset(UChiffonSetting& Setting, const FChiffonTuningPreset& Preset);
-	/** Name of the built-in or saved preset whose values equal the setting's, or empty. */
+	/** Name of the built-in preset or loaded preset asset whose values equal the setting's, or empty. */
 	static FText FindMatchingTuningPreset(const UChiffonSetting& Setting);
-
-	/** Rebuilds the out-of-date cook caches of characters in the editor level that use Setting, and refreshes them. Returns a status message. */
-	static FText RebuildCachesInOpenLevel(UChiffonSetting* Setting);
-	/** Rebuilds Cache with the first deformer asset that lists it. Returns a status message; bOutSuccess tells whether it was built. */
-	static FText RebuildCacheWithItsDeformer(UChiffonCookCache* Cache, bool& bOutSuccess);
-	/** First loaded deformer asset that lists Cache, or null. */
-	static UChiffonDeformer* FindDeformerForCache(const UChiffonCookCache* Cache);
 
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Cook")
 	static bool IsCacheCurrent(UChiffonDeformer* Deformer, UChiffonCookCache* Cache, FString& Error);

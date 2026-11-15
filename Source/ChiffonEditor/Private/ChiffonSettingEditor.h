@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "EditorUndoClient.h"
 #include "Toolkits/AssetEditorToolkit.h"
+#include "Widgets/Views/SListView.h"
 #include "UObject/GCObject.h"
 #include "ChiffonCooker.h"
 #include "ChiffonSetting.h"
@@ -10,7 +12,6 @@ class FAdvancedPreviewScene;
 class IDetailsView;
 class SChiffonSettingViewport;
 class UChiffonCookCache;
-class UChiffonMaskPaintBuffer;
 class UChiffonSetting;
 class USkeletalMesh;
 class USkeletalMeshComponent;
@@ -26,7 +27,8 @@ enum class EChiffonMaskView : uint8
 	Model,
 	FinalMask,
 	PresetMask,
-	Painted,
+	/** One layer's own value (the solo layer). */
+	Layer,
 	Selection,
 	SkinWeight
 };
@@ -56,13 +58,13 @@ enum class EChiffonBrushMode : uint8
 	Smooth
 };
 
-/** Asset editor of UChiffonSetting: preview of the target mesh, mask views and painting into a vertex color channel. */
-class FChiffonSettingEditor : public FAssetEditorToolkit, public FGCObject
+/** Asset editor of UChiffonDeformer (one character): its swings, and for the selected swing the preview, mask views, pin layers and painting. */
+class FChiffonSettingEditor : public FAssetEditorToolkit, public FGCObject, public FEditorUndoClient
 {
 public:
 	virtual ~FChiffonSettingEditor() override;
 
-	void Init(EToolkitMode::Type Mode, const TSharedPtr<IToolkitHost>& InToolkitHost, UChiffonSetting* InSetting);
+	void Init(EToolkitMode::Type Mode, const TSharedPtr<IToolkitHost>& InToolkitHost, UChiffonDeformer* InDeformer);
 
 	// FAssetEditorToolkit
 	virtual FName GetToolkitFName() const override;
@@ -72,6 +74,10 @@ public:
 	virtual void RegisterTabSpawners(const TSharedRef<FTabManager>& InTabManager) override;
 	virtual void UnregisterTabSpawners(const TSharedRef<FTabManager>& InTabManager) override;
 	virtual void OnClose() override;
+
+	// FEditorUndoClient
+	virtual void PostUndo(bool bSuccess) override;
+	virtual void PostRedo(bool bSuccess) override;
 
 	// FGCObject
 	virtual void AddReferencedObjects(FReferenceCollector& Collector) override;
@@ -90,6 +96,10 @@ public:
 	void ScaleBrush(float Factor);
 	/** Diagnostics for automated checks: saves the preview viewport as PNG and describes the editor state. */
 	bool SavePreviewImage(const FString& Path, FString& OutInfo);
+	/** Diagnostics: saves the whole editor window as PNG, so panels can be checked as images. */
+	bool SaveWindowImage(const FString& Path);
+	/** Diagnostics: shows one of the inspector's steps (Range, Pin, Motion, Collision). */
+	bool ShowTab(const FString& Name);
 	void SetView(EChiffonMaskView NewView);
 	/** Diagnostics and buttons: mask templates, preset layers and paint resets. */
 	void ApplyTemplate(EChiffonMaskTemplate Template);
@@ -106,17 +116,32 @@ public:
 	bool IsMotionPreview() const;
 
 private:
+	friend class UChiffonEditorTestLibrary;
+	friend class FChiffonEditorModule;
 	void ReleaseEditorHooks();
 	void ResolveTarget();
 	void LoadMesh();
 	void RefreshMask();
 	void RebuildOverlayColors();
 	void ApplyDab(const FVector3f& Center);
-	void SyncPaintToCookMesh();
-	void LoadPaintFromOriginal();
+	/** The selected layer when it is a painted one, else the first painted layer, else INDEX_NONE. */
 	int32 FindPaintLayer() const;
+	bool IsPaintLayerSelected() const;
+	/** Makes the painted values of Layer match the vertices of the preview mesh (moving them from an older mesh, or filling with Unpainted). */
+	void AlignPaint(FChiffonMaskLayer& Layer, float Unpainted) const;
+	void RefreshLayerList();
+	void SelectLayer(int32 Index);
+	void AddLayer(EChiffonMaskSource Source);
+	void RemoveLayer(int32 Index);
+	/** Moves a layer so that it comes before the layer that is now at InsertBefore. */
+	void MoveLayer(int32 From, int32 InsertBefore);
+	/** Shows one layer alone in the preview, or goes back to the final mask. */
+	void ToggleSolo(int32 Index);
+	FReply ImportPaintFromVertexColors();
+	TSharedRef<ITableRow> MakeLayerRow(TSharedPtr<int32> Item, const TSharedRef<STableViewBase>& Owner);
+	TSharedRef<SWidget> BuildAddLayerMenu();
+	TSharedRef<SWidget> BuildBrushPanel();
 	void OnObjectPropertyChanged(UObject* Object, struct FPropertyChangedEvent& Event);
-	void OnPaintUndoRedo();
 	void UpdateMotionPreview();
 	void RedrawPreview();
 	FVector GetScreenRight() const;
@@ -124,47 +149,63 @@ private:
 	void PlaceComponents();
 	FReply TogglePlay();
 	FReply RestartMotion();
-	FText GetMotionText() const;
 
 	// Commands
-	FReply AddPaintLayer();
 	int32 FindLayer(EChiffonMaskSource Source) const;
-	/** Deformer whose setting list rebuilds the preview cache: an asset using this setting and cache, else the cache's own settings. */
-	UChiffonDeformer* FindBuildDeformer() const;
 	void ScheduleCacheRebuild();
 	void RebuildPreviewCache();
-	void CheckCacheOnOpen();
-	FReply RebuildCacheNow();
 	/** Sets the painted values to their no-effect value; a Replace layer becomes Multiply. bAlways = false only acts on Replace layers. */
 	bool NeutralizePaint(bool bAlways);
 	FChiffonMaskLayer MakeDefaultLayer(EChiffonMaskSource Source) const;
 	/** Reference-pose height range of the simulated vertices (whole mesh when nothing is selected). */
 	void GetSelectionHeight(float& OutTop, float& OutBottom) const;
 	void NotifySettingEdited();
-	TSharedRef<SWidget> BuildPresetRow(EChiffonMaskSource Source, const FText& Label, const FText& ToolTip);
 	TSharedRef<SWidget> BuildTemplateMenu();
 	FReply FillPaint();
-	FReply RevertPaint();
-	FReply ApplyPaintToMesh();
-	void RebuildCachesUsingSetting(FString& OutReport);
 
 	TSharedRef<SDockTab> SpawnViewportTab(const FSpawnTabArgs& Args);
-	TSharedRef<SDockTab> SpawnDetailsTab(const FSpawnTabArgs& Args);
-	TSharedRef<SDockTab> SpawnMaskTab(const FSpawnTabArgs& Args);
-	TSharedRef<SDockTab> SpawnMotionTab(const FSpawnTabArgs& Args);
-	TSharedRef<SDockTab> SpawnPaintTab(const FSpawnTabArgs& Args);
-	/** Right-hand tabs: mask views and presets, motion preview and caches, painting. */
-	TSharedRef<SWidget> BuildMaskPanel();
-	TSharedRef<SWidget> BuildMotionPanel();
-	TSharedRef<SWidget> BuildPaintPanel();
-	/** Pinned At / Free At (or the weight range) of the preset layer of Source, shown under its preset row. */
-	TSharedRef<SWidget> BuildRangeRow(EChiffonMaskSource Source);
-	/** Root mode of the Distance From Piece Root layer. */
-	TSharedRef<SWidget> BuildPieceRootRow();
+	TSharedRef<SDockTab> SpawnInspectorTab(const FSpawnTabArgs& Args);
+	TSharedRef<SDockTab> SpawnSwingsTab(const FSpawnTabArgs& Args);
+	/** Left-hand side: the list of swings and the values of the whole character. */
+	TSharedRef<SWidget> BuildSwingPanel();
+	TSharedRef<SWidget> BuildAddSwingMenu();
+	TSharedRef<ITableRow> MakeSwingRow(TSharedPtr<int32> Item, const TSharedRef<STableViewBase>& Owner);
+	FText GetSwingName(int32 Index) const;
+	/** Makes Setting the swing at Index (or none) and points every panel at it. */
+	void SelectSwing(int32 Index, bool bForce = false);
+	void RefreshSwingList();
+	/** Template: an EChiffonMaskTemplate value, or INDEX_NONE for an empty swing. */
+	void AddSwing(int32 Template);
+	void DuplicateSwing(const UChiffonSetting* Source);
+	void RemoveSwing(int32 Index);
+	void MoveSwing(int32 From, int32 InsertBefore);
+	/** Replaces the swing list, keeping Collide With Groups of every swing pointing at the same swings. */
+	void ApplySwingOrder(const TArray<UChiffonSetting*>& NewSettings);
+	/** After the swing list changed: caches, list, selection. */
+	void SwingsChanged();
+	/** Step 4: one checkbox per other swing this swing collides with. */
+	void RebuildCollisionGroups();
+	/** Right-hand side: the four steps of one swing (Range, Pin, Motion, Collision) and the view buttons. */
+	TSharedRef<SWidget> BuildInspector();
+	/** Step 2: the pin layer list, the selected layer's values and the brush. */
+	TSharedRef<SWidget> BuildPinPanel();
+	/** Shows a step and switches the preview to the view that fits it. */
+	void SetActiveTab(int32 Tab);
+	/** Step 4: capsules and spheres of the preview's physics asset that this swing collides with. */
+	void DrawCollisionShapes(FPrimitiveDrawInterface* PDI) const;
+	/** Under the preview: play controls, animation, sway, and the cloth view mode. */
+	TSharedRef<SWidget> BuildPlaybackBar();
+	/** Under the playback bar: counts of the pin mask and one line per problem, with a fix button where there is one. */
+	TSharedRef<SWidget> BuildIssuesBar();
+	/** True when a problem line is shown (the summary then does not say "No problems"). */
+	bool HasIssues() const;
+	FText GetCacheIssueText() const;
 	FText GetTargetText() const;
 	FText GetStatusText() const { return Status; }
 	FText GetLegendText() const;
 
+	TObjectPtr<UChiffonDeformer> Deformer = nullptr;
+	/** The selected swing of Deformer, or null. */
 	TObjectPtr<UChiffonSetting> Setting = nullptr;
 	TObjectPtr<USkeletalMesh> Mesh = nullptr;
 	TObjectPtr<UChiffonCookCache> Cache = nullptr;
@@ -173,18 +214,17 @@ private:
 	TObjectPtr<UProceduralMeshComponent> OverlayComponent = nullptr;
 	/** Lit, two-sided material using the vertex color as base color, so the overlay is exposed and shaded like the model. */
 	TObjectPtr<UMaterial> OverlayMaterial = nullptr;
-	TObjectPtr<UChiffonMaskPaintBuffer> Paint = nullptr;
-	/** Transient deformer running the cache's settings on PreviewComponent. */
-	TObjectPtr<UChiffonDeformer> PreviewDeformer = nullptr;
 	/** Plain-skinned copy shown beside the simulated one; follows PreviewComponent's pose. */
 	TObjectPtr<USkeletalMeshComponent> CompareComponent = nullptr;
 	TObjectPtr<UAnimationAsset> PreviewAnimation = nullptr;
 	int32 LOD = 0;
-	bool bAutoTarget = false;
 
 	TSharedPtr<FAdvancedPreviewScene> PreviewScene;
 	TSharedPtr<SChiffonSettingViewport> Viewport;
-	TSharedPtr<IDetailsView> DetailsView;
+	/** Details of the steps: Range, Pin (start value and seam merge), Motion, Collision. */
+	TSharedPtr<IDetailsView> TabDetails[4];
+	/** 0 Range, 1 Pin, 2 Motion, 3 Collision. */
+	int32 ActiveTab = 1;
 
 	FChiffonCookMesh CookMesh;
 	FChiffonCookMesh Body;
@@ -194,16 +234,31 @@ private:
 	FChiffonMaskPreview Preview;
 	bool bPreviewValid = false;
 	FText Status;
+	/** Simulated render vertices by final mask: 0, between, 1. */
+	int32 SelectedCount = 0;
+	int32 PinnedCount = 0;
+	int32 PartialCount = 0;
+	int32 FreeCount = 0;
 
 	/** Representative vertex of each exact-position weld group, and the group members. */
 	TArray<int32> WeldRoot;
 	TMap<int32, TArray<int32>> WeldMembers;
 	TArray<TArray<int32>> Neighbors;
 	TArray<FVector3f> Normals;
-	/** Vertex colors of the mesh as loaded (or last applied); painting replaces one channel. */
-	TArray<FColor> OriginalColors;
-	EChiffonColorChannel PaintChannel = EChiffonColorChannel::Red;
-	bool bApplying = false;
+	/** Swing list: one item per swing (its index). */
+	TArray<TSharedPtr<int32>> SwingItems;
+	TSharedPtr<SListView<TSharedPtr<int32>>> SwingList;
+	TSharedPtr<IDetailsView> CharacterDetails;
+	TSharedPtr<class SVerticalBox> CollisionGroupsBox;
+	int32 SelectedSwing = INDEX_NONE;
+	/** Pin layer list: one item per layer (its index), the layer whose details are shown, and the layer shown alone. */
+	TArray<TSharedPtr<int32>> LayerItems;
+	TSharedPtr<SListView<TSharedPtr<int32>>> LayerList;
+	TSharedPtr<IDetailsView> LayerDetails;
+	int32 SelectedLayer = INDEX_NONE;
+	int32 SoloLayer = INDEX_NONE;
+	int32 ShownLayerKey = INDEX_NONE;
+	EChiffonColorChannel ImportChannel = EChiffonColorChannel::Red;
 	TArray<FVector> OverlayPositions;
 	TArray<FVector> OverlayNormals;
 	TArray<FLinearColor> OverlayColors;
@@ -211,11 +266,10 @@ private:
 
 	EChiffonMaskView View = EChiffonMaskView::FinalMask;
 	EChiffonBrushMode BrushMode = EChiffonBrushMode::Paint;
-	bool bPaintMode = false;
+	bool bPaintMode = true;
 	float BrushRadius = 4.0f;
 	float BrushStrength = 0.5f;
 	float BrushValue = 0.0f;
-	bool bPaintDirty = false;
 
 	bool bHover = false;
 	FVector HoverPoint = FVector::ZeroVector;
@@ -238,7 +292,7 @@ private:
 	/** Screen-left axis captured when side by side starts, so the plain copy appears on the left. */
 	FVector CompareOffset = FVector::ZeroVector;
 	FVector SwayAxis = FVector::RightVector;
-	/** Deformer last set on PreviewComponent: -1 = not yet, 0 = none, 1 = PreviewDeformer. */
+	/** Deformer last set on PreviewComponent: -1 = not yet, 0 = none, 1 = Deformer. */
 	int32 DeformerState = -1;
 	TObjectPtr<USkeletalMesh> DeformerMesh = nullptr;
 	bool bWasMotionPreview = false;
@@ -249,6 +303,8 @@ private:
 	bool bAutoRebuild = true;
 	double RebuildDueTime = 0.0;
 	FText CacheStatus;
+	/** The preview cache is out of date or could not be rebuilt; CacheStatus says why. */
+	bool bCacheProblem = false;
 
 	FDelegateHandle PropertyChangedHandle;
 };

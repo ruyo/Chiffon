@@ -38,7 +38,16 @@ int32 UChiffonValidateCommandlet::Main(const FString& Params)
 	Mesh.BoneNames.Add(TEXT("root")); Mesh.BonePositions.Add(FVector3f::ZeroVector); Mesh.bHasColors = true;
 	UChiffonSetting* Setting = NewObject<UChiffonSetting>();
 	FChiffonCookedData Data, Again;
-	auto Cook = [&]() { Error.Reset(); const bool bOK = FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Data, Error); if (!bOK) UE_LOG(LogChiffonValidation, Display, TEXT("Cook diagnostic: %s"), *Error); return bOK; };
+	auto Cook = [&]()
+	{
+		Error.Reset();
+		for (FChiffonMaskLayer& PaintLayer : Setting->MaskLayers)
+		{
+			if (PaintLayer.Source != EChiffonMaskSource::VertexColor) continue;
+			if (Mesh.bHasColors) FChiffonCooker::ImportPaintFromColors(Mesh, PaintLayer.Channel, PaintLayer);
+			else { PaintLayer.PaintValues.Reset(); PaintLayer.PaintPositions.Reset(); }
+		}
+		const bool bOK = FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Data, Error); if (!bOK) UE_LOG(LogChiffonValidation, Display, TEXT("Cook diagnostic: %s"), *Error); return bOK; };
 	Test(Cook(), TEXT("seam fixture cooks"));
 	Test(Data.Particles.Num() == 4 && Data.Distances.Num() == 5 && Data.Bends.Num() == 1, TEXT("square topology has 4 particles / 5 edges / 1 hinge"));
 	if (Data.Particles.Num() != 4) return 1;
@@ -61,7 +70,7 @@ int32 UChiffonValidateCommandlet::Main(const FString& Params)
 	Test(Cook() && FMath::IsNearlyEqual(Data.Particles[Data.RenderToParticle[2]].Mask, 128.0f / 255), TEXT("weld maximum is explicit and correct"));
 	Setting->WeldMask = EChiffonWeldMask::Minimum;
 	Mesh.bHasColors = false;
-	Test(Cook() && Data.Particles[Data.RenderToParticle[2]].Mask == 1, TEXT("absent vertex colors leave preset unchanged"));
+	Test(Cook() && Data.Particles[Data.RenderToParticle[2]].Mask == 1, TEXT("an unpainted layer leaves the presets unchanged"));
 	Mesh.bHasColors = true; Mesh.Vertices[3].Color.R = 128;
 	Setting->InitialMask = 0.4f;
 	for (EChiffonMaskBlend Blend : { EChiffonMaskBlend::Multiply, EChiffonMaskBlend::Minimum, EChiffonMaskBlend::Maximum, EChiffonMaskBlend::Override })
@@ -143,13 +152,12 @@ int32 UChiffonValidateCommandlet::Main(const FString& Params)
 	Mesh.bHasColors = false; Test(!Cook(), TEXT("mask selection fails without colors")); Mesh = SeamMesh;
 	Setting->ConnectedComponent = 1; Test(!Cook(), TEXT("missing connected component rejected"));
 	Setting->Selection = EChiffonSelection::ManualVertices; Setting->SelectedVertices = {0,1,2};
-	Test(!Cook(), TEXT("manual selection rejects unspecified mesh"));
-	USkeletalMesh* Identity = NewObject<USkeletalMesh>(); Mesh.Identity = Identity; Setting->TargetMesh = Identity;
+	USkeletalMesh* Identity = NewObject<USkeletalMesh>(); Mesh.Identity = Identity;
 	Test(Cook() && Data.Particles.Num() == 3, TEXT("manual mesh-specific vertex selection"));
 	Setting->SelectedVertices = {0,1};
 	Test(Cook() && Data.Distances.Num() == 1 && Data.Triangles.IsEmpty(), TEXT("partial selection retains edge with two selected endpoints"));
 	Setting->SelectedVertices.Add(999); Test(!Cook(), TEXT("manual out-of-range vertex rejected"));
-	Setting->SelectedVertices.Reset(); Setting->TargetMesh = nullptr; Setting->Selection = EChiffonSelection::MaterialSections;
+	Setting->SelectedVertices.Reset(); Setting->Selection = EChiffonSelection::MaterialSections;
 	Mesh = SeamMesh; Mesh.Vertices[4].Position.X += 0.0001f;
 	Test(FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0.001f, Data, Error) && Data.Particles.Num() == 4, TEXT("tolerance weld searches across spatial cell boundaries"));
 	Mesh = SeamMesh; Mesh.Vertices[3].Position.X = -0.0f;
@@ -193,58 +201,42 @@ int32 UChiffonValidateCommandlet::Main(const FString& Params)
 	Test(!UChiffonCookLibrary::BuildCache(Deformer, Cache, Error) && FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Previous, &Cache->Data, 0), TEXT("failed cook preserves last successful cache")); Setting->MaterialSlots.Reset();
 	if (Failures) return 1;
 
-	// Saving is opt-in, restricted to a fixed plugin mount and new package names only.
-	if (Params.Contains(TEXT("SaveFixtures")))
+	// One asset per character: the deformer owns its swings and its cooked data.
 	{
-		const FString Folder = TEXT("/Chiffon/M2");
-		FString FolderFilename;
-		if (!FPackageName::TryConvertLongPackageNameToFilename(Folder, FolderFilename) || !IFileManager::Get().DirectoryExists(*FolderFilename))
-		{ UE_LOG(LogChiffonValidation, Error, TEXT("Create and verify plugin Content/M2 folder first")); return 1; }
-		const FString SettingPath = Folder / TEXT("S_M2_Quinn"), CachePath = Folder / TEXT("C_M2_Quinn"), DeformerPath = Folder / TEXT("D_M2_Quinn"), MeshPath = Folder / TEXT("SK_M2_QuinnPaint");
-		for (const auto& Path : { SettingPath, CachePath, DeformerPath, MeshPath }) if (FPackageName::DoesPackageExist(Path))
-		{ UE_LOG(LogChiffonValidation, Error, TEXT("Will not overwrite existing fixture: %s"), *Path); return 1; }
-		auto NewAsset = [](UClass* Class, const FString& Path) { UPackage* Package = CreatePackage(*Path); return NewObject<UObject>(Package, Class, *FPackageName::GetLongPackageAssetName(Path), RF_Public | RF_Standalone); };
-		// Persist paint in MeshDescription, then rebuild render colors; never alter the source Quinn.
-		auto* PaintedMesh = DuplicateObject<USkeletalMesh>(Quinn, CreatePackage(*MeshPath), *FPackageName::GetLongPackageAssetName(MeshPath));
-		PaintedMesh->SetFlags(RF_Public | RF_Standalone);
-		FMeshDescription* Description = PaintedMesh->GetMeshDescription(0);
-		Test(Description != nullptr, TEXT("duplicate has editable MeshDescription")); if (!Description) return 1;
-		FStaticMeshAttributes Attributes(*Description);
-		auto Colors = Attributes.GetVertexInstanceColors();
-		auto Positions = Attributes.GetVertexPositions();
-		for (FVertexInstanceID ID : Description->VertexInstances().GetElementIDs())
-		{
-			const bool bPinned = Positions[Description->GetVertexInstanceVertex(ID)].Z < 90;
-			Colors[ID] = FVector4f(bPinned ? 0.0f : 1.0f, 1, 1, 1);
-		}
-		PaintedMesh->SetHasVertexColors(true);
-		Test(PaintedMesh->CommitMeshDescription(0), TEXT("paint committed to persistent mesh source"));
-		PaintedMesh->Build(); FAssetCompilingManager::Get().FinishAllCompilation();
-		auto* SavedSetting = CastChecked<UChiffonSetting>(NewAsset(UChiffonSetting::StaticClass(), SettingPath)); SavedSetting->MaskLayers = Setting->MaskLayers;
-		auto* SavedCache = CastChecked<UChiffonCookCache>(NewAsset(UChiffonCookCache::StaticClass(), CachePath)); SavedCache->Mesh = PaintedMesh;
-		auto* SavedDeformer = CastChecked<UChiffonDeformer>(NewAsset(UChiffonDeformer::StaticClass(), DeformerPath)); SavedDeformer->Settings = {SavedSetting}; SavedDeformer->CookCaches = {SavedCache};
-		Test(UChiffonCookLibrary::BuildCache(SavedDeformer, SavedCache, Error), TEXT("persistent fixture builds"));
-		int32 Pinned = 0, Free = 0, Incorrect = 0;
-		for (const auto& P : SavedCache->Data.Particles)
-		{
-			if (P.Position.Z < 90) { Incorrect += P.Mask != 0; ++Pinned; }
-			else if (P.Mask > 0.49f) ++Free;
-		}
-		Test(Pinned > 0 && Free > 0 && Incorrect == 0, TEXT("persisted vertex colors combine with height preset"));
-		UE_LOG(LogChiffonValidation, Display, TEXT("Paint validation: pinned=%d free=%d incorrect=%d"), Pinned, Free, Incorrect);
-		if (Failures) return 1;
-		for (UObject* Asset : { static_cast<UObject*>(PaintedMesh), static_cast<UObject*>(SavedSetting), static_cast<UObject*>(SavedCache), static_cast<UObject*>(SavedDeformer) })
-		{
-			FSavePackageArgs Args; Args.TopLevelFlags = RF_Public | RF_Standalone;
-			const FString Filename = FPackageName::LongPackageNameToFilename(Asset->GetOutermost()->GetName(), FPackageName::GetAssetPackageExtension());
-			Test(UPackage::SavePackage(Asset->GetOutermost(), Asset, *Filename, Args), TEXT("save plugin fixture package"));
-			UE_LOG(LogChiffonValidation, Display, TEXT("Saved fixture: %s"), *Asset->GetPathName());
-		}
+		UChiffonDeformer* Character = NewObject<UChiffonDeformer>();
+		Character->Mesh = Quinn;
+		UChiffonSetting* Swing = NewObject<UChiffonSetting>(Character);
+		Swing->MaskLayers = { Height };
+		Character->Settings = { Swing };
+		Test(UChiffonCookLibrary::BuildDeformer(Character, true, Error) && Character->CookCaches.Num() == 1 && Character->CookCaches[0]->GetOuter() == Character
+			&& Character->CookCaches[0]->LOD == 0, TEXT("a deformer cooks its own cache for LOD 0"));
+		Test(UChiffonCookLibrary::CheckDeformer(Character, false).IsEmpty(), TEXT("freshly cooked deformer has nothing to report"));
+		Swing->InitialMask = 0.5f;
+		Test(!UChiffonCookLibrary::CheckDeformer(Character, false).IsEmpty(), TEXT("an edited swing is reported as out of date"));
+		UChiffonCookLibrary::InvalidateChecks();
+		Test(UChiffonCookLibrary::CheckDeformer(Character, true).IsEmpty() && UChiffonCookLibrary::CheckDeformer(Character, false).IsEmpty(), TEXT("the check rebuilds what is out of date"));
+		UChiffonCookCache* First = Character->CookCaches[0];
+		Character->LODs = { 0, 1 };
+		Test(UChiffonCookLibrary::BuildDeformer(Character, true, Error) && Character->CookCaches.Num() == 2 && Character->CookCaches[0] == First, TEXT("adding a LOD adds a cache and keeps the first"));
+		Character->Settings.Reset();
+		Test(UChiffonCookLibrary::BuildDeformer(Character, true, Error) && Character->CookCaches.IsEmpty(), TEXT("no swings, no cooked data"));
 	}
-	if (Params.Contains(TEXT("LoadFixtures")))
+	// Painted values move to the nearest vertex when the mesh changes.
 	{
-		auto* SavedDeformer = LoadObject<UChiffonDeformer>(nullptr, TEXT("/Chiffon/M2/D_M2_Quinn.D_M2_Quinn"));
-		Test(SavedDeformer && SavedDeformer->CookCaches.Num() == 1 && UChiffonCookLibrary::IsCacheCurrent(SavedDeformer, SavedDeformer->CookCaches[0], Error), TEXT("fresh-process disk reload has valid fingerprint and topology"));
+		FChiffonCookMesh Old = SeamMesh, New = SeamMesh;
+		FChiffonMaskLayer Painted; Painted.Source = EChiffonMaskSource::VertexColor;
+		FChiffonCooker::ImportPaintFromColors(Old, EChiffonColorChannel::Red, Painted);
+		for (int32 I = 0; I < Painted.PaintValues.Num(); ++I) Painted.PaintValues[I] = I / 10.0f;
+		// Vertices 1 and 4 share a position (UV seam): they are painted alike.
+		Painted.PaintValues[4] = Painted.PaintValues[1];
+		New.Vertices.Swap(0, 5);
+		New.Vertices[1].Position.X += 0.2f;
+		FChiffonCookVertex Far; Far.Position = FVector3f(500, 0, 0); New.Vertices.Add(Far);
+		TArray<float> Values; int32 Unmatched = 0;
+		Test(FChiffonCooker::ResolvePaint(New, Painted, Values, Unmatched) && Values.Num() == New.Vertices.Num() && FMath::IsNearlyEqual(Values[0], 0.5f) && FMath::IsNearlyEqual(Values[5], 0.0f)
+			&& FMath::IsNearlyEqual(Values[1], 0.1f) && Values.Last() == 1.0f && Unmatched == 1, TEXT("painted values follow reordered and moved vertices; far ones are counted"));
+		FChiffonMaskLayer Unpainted; Unpainted.Source = EChiffonMaskSource::VertexColor;
+		Test(!FChiffonCooker::ResolvePaint(New, Unpainted, Values, Unmatched), TEXT("an unpainted layer has no values"));
 	}
 	UE_LOG(LogChiffonValidation, Display, TEXT("M2_VALIDATION checks=%d failures=%d"), Checks, Failures);
 	return Failures ? 1 : 0;

@@ -9,6 +9,8 @@
 #include "PhysicsEngine/SkeletalBodySetup.h"
 
 #include "ChiffonDeformer.h"
+#include "ChiffonMotionPreset.h"
+#include "ObjectTools.h"
 #include "Engine/SkeletalMesh.h"
 #include "AssetCompilingManager.h"
 #include "Rendering/SkeletalMeshRenderData.h"
@@ -306,15 +308,9 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 				if (BodyTree->Nodes.IsEmpty()) { Error = TEXT("Body mesh has no valid triangles"); return false; }
 			}
 		}
-		if (!bPreview && S->TargetMesh && Mesh.Identity && S->TargetMesh != Mesh.Identity)
-		{
-			UE_LOG(LogChiffonCook, Warning, TEXT("%s targets %s but is cooked for %s"), *S->GetName(), *S->TargetMesh->GetName(), *Mesh.Identity->GetName());
-		}
 		TArray<bool> Selected; Selected.Init(false, N);
 		if (S->Selection == EChiffonSelection::ManualVertices)
 		{
-			if (!S->TargetMesh || S->TargetMesh != Mesh.Identity || S->TargetLOD != Mesh.LOD)
-			{ Error = TEXT("Manual vertex list: the setting's Target Mesh/LOD does not match the cooked mesh"); return false; }
 			for (int32 I : S->SelectedVertices)
 			{
 				if (!Selected.IsValidIndex(I)) { Error = TEXT("Manual vertex index outside mesh"); return false; }
@@ -510,6 +506,17 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		PieceOf[P] = PieceSets.Find(P);
 		PieceParticles.FindOrAdd(PieceOf[P]).Add(P);
 	}
+	// Painted layers: values for the vertices of this mesh (painted layers without values are skipped).
+	TMap<const FChiffonMaskLayer*, TArray<float>> Painted;
+	for (const UChiffonSetting* S : Settings) for (const FChiffonMaskLayer& Layer : S->MaskLayers)
+	{
+		TArray<float> Values; int32 Unmatched = 0;
+		if (Layer.Source == EChiffonMaskSource::VertexColor && Layer.bEnabled && ResolvePaint(Mesh, Layer, Values, Unmatched))
+		{
+			if (Unmatched > 0 && !bPreview) UE_LOG(LogChiffonCook, Warning, TEXT("%s: %d painted vertices have no vertex of %s nearby and count as free"), *S->GetName(), Unmatched, *GetNameSafe(Mesh.Identity));
+			Painted.Add(&Layer, MoveTemp(Values));
+		}
+	}
 	// Per particle value of Distance From Piece Root layers, by EChiffonPieceRoot.
 	TArray<float> RootValues[3];
 	// Mask of one particle: every layer for each welded render vertex, then the UV seam merge. bSkipPieceRoot leaves out
@@ -519,11 +526,13 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		const auto* S = Settings[Out.Particles[P].Group]; float Combined = 0, CombinedPreset = 0;
 		for (int32 M = 0; M < Members[P].Num(); ++M)
 		{
-			const auto& V = Mesh.Vertices[Members[P][M]]; float Mask = S->InitialMask, Preset = Mask;
+			const int32 VertexIndex = Members[P][M];
+			const auto& V = Mesh.Vertices[VertexIndex]; float Mask = S->InitialMask, Preset = Mask;
 			for (int32 PaintPass = 0; PaintPass < 2; ++PaintPass) for (const auto& Layer : S->MaskLayers)
 			{
 				const bool bPaint = Layer.Source == EChiffonMaskSource::VertexColor;
-				if (bPaint != (PaintPass == 1) || (bPaint && !Mesh.bHasColors) || Layer.Strength == 0) continue;
+				const TArray<float>* PaintedValues = bPaint ? Painted.Find(&Layer) : nullptr;
+				if (bPaint != (PaintPass == 1) || (bPaint && !PaintedValues) || Layer.Strength == 0 || !Layer.bEnabled) continue;
 				if (bSkipPieceRoot && Layer.Source == EChiffonMaskSource::PieceRoot) continue;
 				float Value = 0; bool bNormalize = true;
 				switch (Layer.Source)
@@ -536,7 +545,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 				case EChiffonMaskSource::SkinWeight:
 					for (const auto& Weight : V.Weights) if (Mesh.BoneNames.IsValidIndex(Weight.Key) && Layer.BoneNames.Contains(Mesh.BoneNames[Weight.Key])) Value += Weight.Value; break;
 				case EChiffonMaskSource::Section: Value = Matches(V.MaterialSlot, Layer.MaterialSlots) ? 1 : 0; bNormalize = false; break;
-				case EChiffonMaskSource::VertexColor: Value = ColorValue(V.Color, Layer.Channel); bNormalize = false; break;
+				case EChiffonMaskSource::VertexColor: Value = (*PaintedValues)[VertexIndex]; bNormalize = false; break;
 				case EChiffonMaskSource::PieceRoot: Value = RootValues[int32(Layer.PieceRoot)][P]; break;
 				}
 				if (Layer.Source == EChiffonMaskSource::SkinWeight)
@@ -901,6 +910,49 @@ bool FChiffonCooker::Validate(const FChiffonCookedData& Data, FString& Error)
 	return true;
 }
 
+bool FChiffonCooker::ResolvePaint(const FChiffonCookMesh& Mesh, const FChiffonMaskLayer& Layer, TArray<float>& Out, int32& OutUnmatched, float MaxDistance)
+{
+	OutUnmatched = 0;
+	const int32 N = Mesh.Vertices.Num(), Count = Layer.PaintValues.Num();
+	if (Count == 0 || Layer.PaintPositions.Num() != Count) return false;
+	bool bSame = Count == N;
+	for (int32 I = 0; bSame && I < N; ++I) bSame = Layer.PaintPositions[I] == Mesh.Vertices[I].Position;
+	if (bSame) { Out = Layer.PaintValues; return true; }
+	// The mesh changed since it was painted: take the value of the nearest painted vertex.
+	const float Cell = FMath::Max(MaxDistance, 0.01f);
+	auto CellOf = [Cell](const FVector3f& P) { return FIntVector(FMath::FloorToInt(P.X / Cell), FMath::FloorToInt(P.Y / Cell), FMath::FloorToInt(P.Z / Cell)); };
+	TMap<FIntVector, TArray<int32>> Cells;
+	for (int32 I = 0; I < Count; ++I) Cells.FindOrAdd(CellOf(Layer.PaintPositions[I])).Add(I);
+	Out.Init(1.0f, N);
+	for (int32 I = 0; I < N; ++I)
+	{
+		const FVector3f P = Mesh.Vertices[I].Position; const FIntVector Center = CellOf(P);
+		float Best = MaxDistance * MaxDistance; int32 Nearest = INDEX_NONE;
+		for (int32 X = -1; X <= 1; ++X) for (int32 Y = -1; Y <= 1; ++Y) for (int32 Z = -1; Z <= 1; ++Z)
+			if (const TArray<int32>* Found = Cells.Find(Center + FIntVector(X, Y, Z)))
+				for (int32 J : *Found)
+				{
+					const float Distance = FVector3f::DistSquared(P, Layer.PaintPositions[J]);
+					if (Distance <= Best) { Best = Distance; Nearest = J; }
+				}
+		if (Nearest != INDEX_NONE) Out[I] = Layer.PaintValues[Nearest];
+		else if (Mesh.Vertices[I].bEnabled) ++OutUnmatched;
+	}
+	return true;
+}
+
+void FChiffonCooker::ImportPaintFromColors(const FChiffonCookMesh& Mesh, EChiffonColorChannel Channel, FChiffonMaskLayer& Layer)
+{
+	const int32 N = Mesh.Vertices.Num();
+	Layer.Channel = Channel;
+	Layer.PaintValues.SetNum(N); Layer.PaintPositions.SetNum(N);
+	for (int32 I = 0; I < N; ++I)
+	{
+		Layer.PaintValues[I] = Mesh.bHasColors ? ColorValue(Mesh.Vertices[I].Color, Channel) : 1.0f;
+		Layer.PaintPositions[I] = Mesh.Vertices[I].Position;
+	}
+}
+
 bool FChiffonCooker::ReadBody(const UChiffonCookCache& Cache, FChiffonCookMesh& Body, bool& bHasBody, FString& Error)
 {
 	bHasBody = false;
@@ -921,7 +973,7 @@ bool FChiffonCooker::ReadBody(const UChiffonCookCache& Cache, FChiffonCookMesh& 
 }
 
 bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body, UChiffonSetting* Setting,
-	float WeldTolerance, FChiffonMaskPreview& Out, FString& Error)
+	float WeldTolerance, FChiffonMaskPreview& Out, FString& Error, int32 SoloLayer)
 {
 	Out = {};
 	FChiffonCookedData Data;
@@ -930,6 +982,34 @@ bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffon
 		return false;
 	}
 	const int32 NumVertices = Mesh.Vertices.Num();
+	for (const FChiffonMaskLayer& Layer : Setting->MaskLayers)
+	{
+		TArray<float> Values; int32 Unmatched = 0;
+		if (Layer.Source == EChiffonMaskSource::VertexColor && ResolvePaint(Mesh, Layer, Values, Unmatched)) Out.UnmatchedPaint += Unmatched;
+	}
+	if (Setting->MaskLayers.IsValidIndex(SoloLayer))
+	{
+		// The layer alone: start at 1 and replace with the layer's value, on a copy of the setting.
+		UChiffonSetting* Alone = DuplicateObject<UChiffonSetting>(Setting, GetTransientPackage());
+		FChiffonMaskLayer Layer = Setting->MaskLayers[SoloLayer];
+		Layer.bEnabled = true; Layer.Strength = 1.0f; Layer.Blend = EChiffonMaskBlend::Override;
+		// Most Pinned needs the other layers; they stay, switched to have no effect on the result after it.
+		Alone->MaskLayers.RemoveAll([](const FChiffonMaskLayer& Other) { return Other.Source == EChiffonMaskSource::VertexColor; });
+		if (Layer.Source != EChiffonMaskSource::PieceRoot || Layer.PieceRoot != EChiffonPieceRoot::MostPinned) Alone->MaskLayers.Reset();
+		else Alone->MaskLayers.RemoveAll([](const FChiffonMaskLayer& Other) { return Other.Source == EChiffonMaskSource::PieceRoot; });
+		Alone->MaskLayers.Add(Layer);
+		Alone->InitialMask = Alone->MaskLayers.Num() > 1 ? Setting->InitialMask : 1.0f;
+		FChiffonCookedData SoloData; FString SoloError;
+		if (Cook(Mesh, Body, { Alone }, WeldTolerance, SoloData, SoloError, true) && SoloData.RenderToParticle.Num() == NumVertices)
+		{
+			Out.Solo.Init(1.0f, NumVertices);
+			for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
+			{
+				const int32 Particle = SoloData.RenderToParticle[Vertex];
+				if (Particle != INDEX_NONE) Out.Solo[Vertex] = SoloData.Particles[Particle].Mask;
+			}
+		}
+	}
 	Out.Selected.Init(false, NumVertices);
 	Out.Final.Init(1.0f, NumVertices);
 	Out.Preset.Init(1.0f, NumVertices);
@@ -1118,8 +1198,7 @@ bool UChiffonCookLibrary::BuildCache(UChiffonDeformer* Deformer, UChiffonCookCac
 
 UObject* UChiffonCookLibrary::CreateChiffonAsset(const FString& PackageName, UClass* AssetClass)
 {
-	const bool bSupported = AssetClass && (AssetClass->IsChildOf(UChiffonSetting::StaticClass())
-		|| AssetClass->IsChildOf(UChiffonCookCache::StaticClass()) || AssetClass->IsChildOf(UChiffonDeformer::StaticClass()));
+	const bool bSupported = AssetClass && (AssetClass->IsChildOf(UChiffonDeformer::StaticClass()) || AssetClass->IsChildOf(UChiffonMotionPreset::StaticClass()));
 	if (!bSupported || AssetClass->HasAnyClassFlags(CLASS_Abstract) || !FPackageName::IsValidLongPackageName(PackageName)
 		|| FPackageName::DoesPackageExist(PackageName) || FindPackage(nullptr, *PackageName))
 	{
@@ -1130,50 +1209,6 @@ UObject* UChiffonCookLibrary::CreateChiffonAsset(const FString& PackageName, UCl
 	FAssetRegistryModule::AssetCreated(Asset);
 	Asset->MarkPackageDirty();
 	return Asset;
-}
-
-bool UChiffonCookLibrary::CaptureSettingEditorPreview(UChiffonSetting* Setting, int32 View, const FString& Path, FString& Info)
-{
-	UAssetEditorSubsystem* Editors = GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
-	IAssetEditorInstance* Instance = Editors && Setting ? Editors->FindEditorForAsset(Setting, false) : nullptr;
-	if (!Instance || Instance->GetEditorName() != TEXT("ChiffonSettingEditor"))
-	{
-		Info = TEXT("No setting editor is open for this asset");
-		return false;
-	}
-	FChiffonSettingEditor* Editor = static_cast<FChiffonSettingEditor*>(Instance);
-	Editor->SetView(EChiffonMaskView(FMath::Clamp(View, 0, int32(EChiffonMaskView::SkinWeight))));
-	return Editor->SavePreviewImage(Path, Info);
-}
-
-bool UChiffonCookLibrary::SetSettingEditorMotionPreview(UChiffonSetting* Setting, int32 Mode, UAnimationAsset* Animation, float SwayAmplitude, float AnimationSpeed)
-{
-	UAssetEditorSubsystem* Editors = GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
-	IAssetEditorInstance* Instance = Editors && Setting ? Editors->FindEditorForAsset(Setting, false) : nullptr;
-	if (!Instance || Instance->GetEditorName() != TEXT("ChiffonSettingEditor"))
-	{
-		return false;
-	}
-	static_cast<FChiffonSettingEditor*>(Instance)->SetMotionPreview(EChiffonClothPreview(FMath::Clamp(Mode, 0, 2)), Animation, SwayAmplitude, AnimationSpeed);
-	return true;
-}
-
-bool UChiffonCookLibrary::RunSettingEditorMaskAction(UChiffonSetting* Setting, const FString& Action, int32 Arg)
-{
-	UAssetEditorSubsystem* Editors = GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
-	IAssetEditorInstance* Instance = Editors && Setting ? Editors->FindEditorForAsset(Setting, false) : nullptr;
-	if (!Instance || Instance->GetEditorName() != TEXT("ChiffonSettingEditor"))
-	{
-		return false;
-	}
-	FChiffonSettingEditor* Editor = static_cast<FChiffonSettingEditor*>(Instance);
-	if (Action == TEXT("Template")) { Editor->ApplyTemplate(EChiffonMaskTemplate(FMath::Clamp(Arg, 0, int32(EChiffonMaskTemplate::AllPinned)))); }
-	else if (Action == TEXT("PresetOn") || Action == TEXT("PresetOff")) { Editor->SetPresetLayer(EChiffonMaskSource(FMath::Clamp(Arg, 0, int32(EChiffonMaskSource::PieceRoot))), Action == TEXT("PresetOn")); }
-	else if (Action == TEXT("FixUnpinned")) { Editor->FixUnpinnedPieces(); }
-	else if (Action == TEXT("Neutral")) { Editor->ResetPaintToNeutral(); }
-	else if (Action == TEXT("FromPresets")) { Editor->StartPaintFromPresets(); }
-	else { return false; }
-	return true;
 }
 
 bool FChiffonCooker::IsCookInput(const FProperty* Property)
@@ -1239,9 +1274,9 @@ void UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting& Setting, const FChi
 bool UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting* Setting, const FString& Name)
 {
 	if (!Setting) return false;
-	for (const FChiffonTuningPreset& Preset : Setting->TuningPresets)
+	for (TObjectIterator<UChiffonMotionPreset> It; It; ++It)
 	{
-		if (Preset.Name == Name) { ApplyTuningPreset(*Setting, Preset); return true; }
+		if (It->GetName() == Name || It->Values.Name == Name) { ApplyTuningPreset(*Setting, It->Values); return true; }
 	}
 	for (const auto& Pair : GetBuiltInTuningPresets())
 	{
@@ -1250,23 +1285,33 @@ bool UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting* Setting, const FStr
 	return false;
 }
 
-bool UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Setting, const FString& Name)
+UChiffonMotionPreset* UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Setting, const FString& Name)
 {
 	const FString Trimmed = Name.TrimStartAndEnd();
-	if (!Setting || Trimmed.IsEmpty()) return false;
-	FChiffonTuningPreset Preset;
-	Preset.Name = Trimmed; Preset.MaxDistance = Setting->MaxDistance; Preset.Stiffness = Setting->Stiffness; Preset.BendStiffness = Setting->BendStiffness;
-	Preset.ShapeStiffness = Setting->ShapeStiffness; Preset.Damping = Setting->Damping; Preset.Substeps = Setting->Substeps;
-	const FScopedTransaction Transaction(FText::Format(LOCTEXT("SavePresetTransaction", "Save Tuning Preset {0}"), FText::FromString(Trimmed)));
-	FProperty* Property = FindFProperty<FProperty>(UChiffonSetting::StaticClass(), GET_MEMBER_NAME_CHECKED(UChiffonSetting, TuningPresets));
-	Setting->Modify();
-	Setting->PreEditChange(Property);
-	FChiffonTuningPreset* Existing = Setting->TuningPresets.FindByPredicate([&Trimmed](const FChiffonTuningPreset& Item) { return Item.Name == Trimmed; });
-	const bool bReplaced = Existing != nullptr;
-	if (Existing) *Existing = Preset; else Setting->TuningPresets.Add(Preset);
-	FPropertyChangedEvent Event(Property, bReplaced ? EPropertyChangeType::ValueSet : EPropertyChangeType::ArrayAdd);
-	Setting->PostEditChangeProperty(Event);
-	return true;
+	const UChiffonDeformer* Deformer = Setting ? Setting->GetTypedOuter<UChiffonDeformer>() : nullptr;
+	if (!Deformer || Trimmed.IsEmpty()) return nullptr;
+	// Next to the character's asset, so presets of one project end up together.
+	const FString Folder = FPackageName::GetLongPackagePath(Deformer->GetOutermost()->GetName());
+	const FString PackageName = Folder / (TEXT("MP_") + ObjectTools::SanitizeInvalidChars(Trimmed, INVALID_LONGPACKAGE_CHARACTERS));
+	if (!FPackageName::IsValidLongPackageName(PackageName)) return nullptr;
+	const FString ObjectPath = PackageName + TEXT(".") + FPackageName::GetLongPackageAssetName(PackageName);
+	// A preset of this name may exist unsaved in memory, or on disk. (Loading a missing package would leave an empty one behind.)
+	UChiffonMotionPreset* Preset = FindObject<UChiffonMotionPreset>(nullptr, *ObjectPath);
+	if (!Preset && FPackageName::DoesPackageExist(PackageName))
+	{
+		Preset = LoadObject<UChiffonMotionPreset>(nullptr, *ObjectPath);
+		if (!Preset) return nullptr;
+	}
+	if (!Preset)
+	{
+		Preset = NewObject<UChiffonMotionPreset>(CreatePackage(*PackageName), *FPackageName::GetLongPackageAssetName(PackageName), RF_Public | RF_Standalone | RF_Transactional);
+		FAssetRegistryModule::AssetCreated(Preset);
+	}
+	Preset->Modify();
+	Preset->Values.Name = Trimmed; Preset->Values.MaxDistance = Setting->MaxDistance; Preset->Values.Stiffness = Setting->Stiffness; Preset->Values.BendStiffness = Setting->BendStiffness;
+	Preset->Values.ShapeStiffness = Setting->ShapeStiffness; Preset->Values.Damping = Setting->Damping; Preset->Values.Substeps = Setting->Substeps;
+	Preset->MarkPackageDirty();
+	return Preset;
 }
 
 FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setting)
@@ -1278,9 +1323,10 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 			&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Setting.ShapeStiffness, 1.e-4f) && FMath::IsNearlyEqual(Preset.Damping, Setting.Damping, 1.e-4f)
 			&& Preset.Substeps == Setting.Substeps;
 	};
-	for (const FChiffonTuningPreset& Preset : Setting.TuningPresets)
+	// Preset assets that are loaded (the Preset menu loads them all).
+	for (TObjectIterator<UChiffonMotionPreset> It; It; ++It)
 	{
-		if (Matches(Preset)) return FText::FromString(Preset.Name);
+		if (!It->HasAnyFlags(RF_ClassDefaultObject) && Matches(It->Values)) return FText::FromString(It->Values.Name.IsEmpty() ? It->GetName() : It->Values.Name);
 	}
 	for (const auto& Pair : GetBuiltInTuningPresets())
 	{
@@ -1291,81 +1337,172 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 
 #undef LOCTEXT_NAMESPACE
 
-// Same namespace and keys as the former Details buttons, so the existing translations still apply.
-#define LOCTEXT_NAMESPACE "ChiffonSettingDetails"
-
-FText UChiffonCookLibrary::RebuildCachesInOpenLevel(UChiffonSetting* Setting)
+namespace
 {
-	if (!Setting || !GEditor) return FText::GetEmpty();
-	UWorld* World = GEditor->GetEditorWorldContext().World();
-	TSet<UChiffonCookCache*> Updated;
-	TArray<TWeakObjectPtr<USkinnedMeshComponent>> Preview;
-	for (TObjectIterator<USkinnedMeshComponent> It; It; ++It)
-	{
-		if (!It->IsRegistered() || It->GetWorld() != World) continue;
-		for (UMeshDeformerInstance* Active : It->GetMeshDeformerInstances().DeformerInstances)
-		{
-			const auto* Instance = Cast<UChiffonDeformerInstance>(Active);
-			auto* Deformer = Instance ? Instance->GetSourceDeformer() : nullptr;
-			if (!Deformer || !Deformer->Settings.Contains(Setting)) continue;
-			for (UChiffonCookCache* Cache : Deformer->CookCaches)
-			{
-				if (!Cache || Cache->Mesh != It->GetSkinnedAsset() || Updated.Contains(Cache)) continue;
-				FString Error;
-				if (!IsCacheCurrent(Deformer, Cache, Error) && !BuildCache(Deformer, Cache, Error))
-					return FText::FromString(Error);
-				Updated.Add(Cache);
-			}
-			Preview.AddUnique(*It);
-		}
-	}
-	if (Updated.IsEmpty()) return LOCTEXT("NoCharacter", "Open a level that contains a character using this setting.");
-	for (const auto& Component : Preview)
-		if (Component.IsValid()) Component->ReregisterComponent();
-	GEditor->RedrawLevelEditingViewports();
-	return LOCTEXT("Applied", "Applied. Save the setting and the cook caches to keep the change.");
+/** Deformers whose cooked data was checked since the last edit of any mesh, swing or deformer. */
+TSet<TWeakObjectPtr<UChiffonDeformer>> CheckedDeformers;
+bool bCheckingDeformer = false;
 }
 
-UChiffonDeformer* UChiffonCookLibrary::FindDeformerForCache(const UChiffonCookCache* Cache)
+UChiffonCookCache* UChiffonCookLibrary::FindCache(const UChiffonDeformer* Deformer, int32 LOD)
 {
-	if (!Cache) return nullptr;
-	auto Lists = [Cache](const UChiffonDeformer* Deformer)
+	if (Deformer && Deformer->Mesh)
 	{
-		return Deformer && !Deformer->HasAnyFlags(RF_ClassDefaultObject | RF_Transient) && Deformer->CookCaches.Contains(Cache);
-	};
-	for (TObjectIterator<UChiffonDeformer> It; It; ++It)
-	{
-		if (Lists(*It)) return *It;
-	}
-	// Not loaded yet: look the deformer up through the package references of the cache.
-	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
-	TArray<FName> Referencers;
-	Registry.GetReferencers(Cache->GetOutermost()->GetFName(), Referencers);
-	for (const FName Package : Referencers)
-	{
-		TArray<FAssetData> Assets;
-		Registry.GetAssetsByPackageName(Package, Assets);
-		for (const FAssetData& Asset : Assets)
+		for (UChiffonCookCache* Cache : Deformer->CookCaches)
 		{
-			if (Asset.IsInstanceOf(UChiffonDeformer::StaticClass()))
-			{
-				UChiffonDeformer* Deformer = Cast<UChiffonDeformer>(Asset.GetAsset());
-				if (Lists(Deformer)) return Deformer;
-			}
+			if (Cache && Cache->GetOuter() == Deformer && Cache->Mesh == Deformer->Mesh && Cache->LOD == LOD) return Cache;
 		}
 	}
 	return nullptr;
 }
 
-FText UChiffonCookLibrary::RebuildCacheWithItsDeformer(UChiffonCookCache* Cache, bool& bOutSuccess)
+void UChiffonCookLibrary::SyncCaches(UChiffonDeformer* Deformer)
 {
-	bOutSuccess = false;
-	UChiffonDeformer* Deformer = FindDeformerForCache(Cache);
-	if (!Deformer) return LOCTEXT("NoDeformer", "No Chiffon deformer lists this cook cache. Add it to a deformer's Cook Caches first.");
-	FString Error;
-	if (!BuildCache(Deformer, Cache, Error)) return FText::FromString(Error);
-	bOutSuccess = true;
-	return FText::Format(LOCTEXT("CacheRebuilt", "Rebuilt with {0}. Save the cook cache to keep it."), FText::FromString(Deformer->GetName()));
+	if (!Deformer) return;
+	TArray<int32> LODs;
+	for (const int32 LOD : Deformer->LODs) if (LOD >= 0) LODs.AddUnique(LOD);
+	if (LODs.IsEmpty()) LODs.Add(0);
+	TArray<TObjectPtr<UChiffonCookCache>> Caches;
+	if (Deformer->Mesh && !Deformer->Settings.IsEmpty())
+	{
+		for (const int32 LOD : LODs)
+		{
+			UChiffonCookCache* Cache = FindCache(Deformer, LOD);
+			if (!Cache)
+			{
+				Cache = NewObject<UChiffonCookCache>(Deformer, NAME_None, RF_Transactional);
+				Cache->Mesh = Deformer->Mesh; Cache->LOD = LOD;
+			}
+			// The build inputs live on the deformer; the cache keeps the copy it was built with.
+			Cache->BodyMesh = Deformer->BodyMesh; Cache->BodyLOD = Deformer->BodyLOD; Cache->BodyMaterialSlots = Deformer->BodyMaterialSlots;
+			Cache->BodyToCloth = Deformer->BodyToCloth; Cache->WeldTolerance = Deformer->WeldTolerance;
+			Caches.Add(Cache);
+		}
+	}
+	if (Caches != Deformer->CookCaches)
+	{
+		Deformer->Modify();
+		Deformer->CookCaches = MoveTemp(Caches);
+	}
 }
 
-#undef LOCTEXT_NAMESPACE
+bool UChiffonCookLibrary::BuildDeformer(UChiffonDeformer* Deformer, bool bOnlyIfStale, FString& Error)
+{
+	Error.Reset();
+	if (!Deformer) { Error = TEXT("Missing deformer"); return false; }
+	SyncCaches(Deformer);
+	if (Deformer->Settings.IsEmpty()) return true;
+	if (!Deformer->Mesh) { Error = TEXT("Set the character's mesh."); return false; }
+	bool bAll = true;
+	for (UChiffonCookCache* Cache : Deformer->CookCaches)
+	{
+		FString CacheError;
+		if (bOnlyIfStale && IsCacheCurrent(Deformer, Cache, CacheError)) continue;
+		if (!BuildCache(Deformer, Cache, CacheError))
+		{
+			bAll = false;
+			Error += FString::Printf(TEXT("LOD %d: %s. "), Cache->LOD, *CacheError);
+		}
+	}
+	if (bAll) CheckedDeformers.Add(Deformer);
+	return bAll;
+}
+
+FString UChiffonCookLibrary::CheckDeformer(UChiffonDeformer* Deformer, bool bBuild)
+{
+	if (!Deformer || !Deformer->Mesh || Deformer->Settings.IsEmpty() || bCheckingDeformer || Deformer->HasAnyFlags(RF_ClassDefaultObject)) return FString();
+	FString Error;
+	if (bBuild)
+	{
+		// Called whenever a character with this deformer appears: check once, until something is edited.
+		if (CheckedDeformers.Contains(Deformer) || Deformer->Mesh->IsCompiling()) return FString();
+		TGuardValue<bool> Guard(bCheckingDeformer, true);
+		if (!BuildDeformer(Deformer, true, Error))
+		{
+			UE_LOG(LogChiffonCook, Warning, TEXT("%s: the cloth cannot be simulated. %s"), *Deformer->GetName(), *Error);
+			// Do not try again on every frame; an edit clears this.
+			CheckedDeformers.Add(Deformer);
+		}
+		return Error;
+	}
+	TArray<int32> LODs;
+	for (const int32 LOD : Deformer->LODs) if (LOD >= 0) LODs.AddUnique(LOD);
+	if (LODs.IsEmpty()) LODs.Add(0);
+	for (const int32 LOD : LODs)
+	{
+		UChiffonCookCache* Cache = FindCache(Deformer, LOD);
+		if (!Cache) return FString::Printf(TEXT("LOD %d has no cooked cloth data."), LOD);
+		if (!IsCacheCurrent(Deformer, Cache, Error)) return FString::Printf(TEXT("LOD %d: %s."), LOD, *Error);
+	}
+	return FString();
+}
+
+void UChiffonCookLibrary::InvalidateChecks()
+{
+	CheckedDeformers.Reset();
+}
+
+void UChiffonCookLibrary::RefreshComponents(const UChiffonDeformer* Deformer, const UObject* Except, const UObject* AlsoExcept)
+{
+	TArray<USkinnedMeshComponent*> Components;
+	for (TObjectIterator<USkinnedMeshComponent> It; It; ++It)
+	{
+		if (!It->IsRegistered() || *It == Except || *It == AlsoExcept) continue;
+		for (UMeshDeformerInstance* Instance : It->GetMeshDeformerInstances().DeformerInstances)
+		{
+			const UChiffonDeformerInstance* ChiffonInstance = Cast<UChiffonDeformerInstance>(Instance);
+			if (ChiffonInstance && ChiffonInstance->GetSourceDeformer() == Deformer) { Components.Add(*It); break; }
+		}
+	}
+	// The simulation reads the cooked data when its deformer instance is created.
+	for (USkinnedMeshComponent* Component : Components) Component->ReregisterComponent();
+}
+
+bool UChiffonCookLibrary::ConvertLegacyDeformer(UChiffonDeformer* Deformer, FString& Report)
+{
+	Report.Reset();
+	if (!Deformer) return false;
+	Deformer->Modify();
+	// The former cook cache assets carry the mesh and the body inputs.
+	TArray<UChiffonCookCache*> Old;
+	for (UChiffonCookCache* Cache : Deformer->CookCaches) if (Cache && Cache->GetOuter() != Deformer && Cache->Mesh) Old.Add(Cache);
+	if (!Deformer->Mesh && !Old.IsEmpty())
+	{
+		Old.Sort([](const UChiffonCookCache& A, const UChiffonCookCache& B) { return A.LOD < B.LOD; });
+		Deformer->Mesh = Old[0]->Mesh; Deformer->BodyMesh = Old[0]->BodyMesh; Deformer->BodyLOD = Old[0]->BodyLOD;
+		Deformer->BodyMaterialSlots = Old[0]->BodyMaterialSlots; Deformer->BodyToCloth = Old[0]->BodyToCloth; Deformer->WeldTolerance = Old[0]->WeldTolerance;
+		Deformer->LODs.Reset();
+		for (const UChiffonCookCache* Cache : Old) if (Cache->Mesh == Deformer->Mesh) Deformer->LODs.AddUnique(Cache->LOD);
+	}
+	int32 Copied = 0, Painted = 0;
+	for (TObjectPtr<UChiffonSetting>& Setting : Deformer->Settings)
+	{
+		if (Setting && Setting->GetOuter() != Deformer)
+		{
+			UChiffonSetting* Copy = DuplicateObject<UChiffonSetting>(Setting, Deformer);
+			Copy->ClearFlags(RF_Public | RF_Standalone);
+			Copy->SetFlags(RF_Transactional);
+			if (Copy->SwingName.IsEmpty()) Copy->SwingName = Setting->GetName();
+			Setting = Copy;
+			++Copied;
+		}
+	}
+	// Painted layers used to read a vertex color channel of the mesh.
+	FChiffonCookMesh Mesh; FString Error;
+	if (Deformer->Mesh && FChiffonCooker::ReadMesh(Deformer->Mesh, Deformer->LODs.IsEmpty() ? 0 : Deformer->LODs[0], Mesh, Error) && Mesh.bHasColors)
+	{
+		for (UChiffonSetting* Setting : Deformer->Settings) if (Setting) for (FChiffonMaskLayer& Layer : Setting->MaskLayers)
+		{
+			if (Layer.Source == EChiffonMaskSource::VertexColor && Layer.PaintValues.IsEmpty())
+			{
+				FChiffonCooker::ImportPaintFromColors(Mesh, Layer.Channel, Layer);
+				++Painted;
+			}
+		}
+	}
+	Deformer->CookCaches.Reset();
+	const bool bBuilt = BuildDeformer(Deformer, false, Error);
+	Deformer->MarkPackageDirty();
+	Report = FString::Printf(TEXT("%d swings copied into the asset, %d painted layers imported from vertex colors, %d LODs cooked. %s"), Copied, Painted, Deformer->CookCaches.Num(), *Error);
+	return bBuilt;
+}

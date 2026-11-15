@@ -4,9 +4,9 @@
 #include "AssetDefinitionDefault.h"
 #include "ChiffonSettingAssetDefinition.generated.h"
 
-/** Opens Chiffon Setting assets in the setting editor (preview, mask views and painting). */
+/** Opens Chiffon assets (one per character) in the Chiffon editor. */
 UCLASS()
-class UAssetDefinition_ChiffonSetting : public UAssetDefinitionDefault
+class UAssetDefinition_ChiffonDeformer : public UAssetDefinitionDefault
 {
 	GENERATED_BODY()
 

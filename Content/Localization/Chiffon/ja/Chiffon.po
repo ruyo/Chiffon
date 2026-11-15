@@ -4,8 +4,8 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Chiffon\n"
-"POT-Creation-Date: 2026-11-12 21:38\n"
-"PO-Revision-Date: 2026-11-12 21:38\n"
+"POT-Creation-Date: 2026-11-14 20:50\n"
+"PO-Revision-Date: 2026-11-14 20:50\n"
 "Language-Team: \n"
 "Language: ja\n"
 "MIME-Version: 1.0\n"
@@ -80,8 +80,8 @@ msgstr "Chiffon クックキャッシュ"
 #. SourceLocation:	/Script/Chiffon.ChiffonCookCache [Class ToolTip meta-data]
 #: /Script/Chiffon.ChiffonCookCache [Class ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonCookCache"
-msgid "Mesh-specific build input and serialized, runtime-readable output. Rebuild explicitly after edits."
-msgstr "メッシュごとのクック入力と、実行時に読むクック結果。編集したら再ビルドしてください。"
+msgid "Cooked cloth data of one mesh LOD, owned by a UChiffonDeformer. The editor builds it; the build inputs are copies of the deformer's."
+msgstr ""
 
 #. Key:	ChiffonCookCache:BodyLOD
 #. SourceLocation:	/Script/Chiffon.ChiffonCookCache:BodyLOD [IntProperty DisplayName meta-data]
@@ -409,8 +409,64 @@ msgstr "Chiffon デフォーマー"
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer [Class ToolTip meta-data]
 #: /Script/Chiffon.ChiffonDeformer [Class ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonDeformer"
-msgid "GPU cloth deformer: skins the mesh, then simulates the groups of its settings (XPBD) and writes positions and tangents."
-msgstr "GPU の衣服デフォーマー。メッシュをスキニングし、設定ごとのグループを XPBD でシミュレーションして位置と接線を書き出す。"
+msgid "Cloth of one character: the mesh, its swings (skirt, ribbon, ...) and the cooked data, all in this one asset.\nEdit it in the Chiffon editor (double-click the asset)."
+msgstr "キャラクター 1 体分の布。メッシュ、揺れ（スカート、リボンなど）、クック済みデータが、このアセット 1 つに入っている。\nChiffon エディタで編集する（アセットをダブルクリック）。"
+
+#. Key:	ChiffonDeformer:BodyLOD
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyLOD [IntProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:BodyLOD [IntProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:BodyLOD"
+msgid "Body LOD"
+msgstr "\"素体 LOD"
+
+#. Key:	ChiffonDeformer:BodyLOD
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyLOD [IntProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:BodyLOD [IntProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:BodyLOD"
+msgid "LOD of the body mesh."
+msgstr "\"素体メッシュの LOD。"
+
+#. Key:	ChiffonDeformer:BodyMaterialSlots
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyMaterialSlots [ArrayProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:BodyMaterialSlots [ArrayProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:BodyMaterialSlots"
+msgid "Body Material Slots"
+msgstr "\"素体のマテリアルスロット"
+
+#. Key:	ChiffonDeformer:BodyMaterialSlots
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyMaterialSlots [ArrayProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:BodyMaterialSlots [ArrayProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:BodyMaterialSlots"
+msgid "Body material slots used for collision. Empty = all slots."
+msgstr "\"衝突に使う素体のマテリアルスロット。空なら全スロット。"
+
+#. Key:	ChiffonDeformer:BodyMesh
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyMesh [ObjectProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:BodyMesh [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:BodyMesh"
+msgid "Body Mesh"
+msgstr "\"素体メッシュ"
+
+#. Key:	ChiffonDeformer:BodyMesh
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyMesh [ObjectProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:BodyMesh [ObjectProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:BodyMesh"
+msgid "Optional separate body mesh used as a collision surface and by Distance From Body layers."
+msgstr "\"衝突面と「素体からの距離」レイヤーに使う、別の素体メッシュ（任意）。"
+
+#. Key:	ChiffonDeformer:BodyToCloth
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyToCloth [StructProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:BodyToCloth [StructProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:BodyToCloth"
+msgid "Body To Cloth"
+msgstr "\"素体→衣服の変換"
+
+#. Key:	ChiffonDeformer:BodyToCloth
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyToCloth [StructProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:BodyToCloth [StructProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:BodyToCloth"
+msgid "Transform from the body reference pose to the cloth reference pose."
+msgstr "\"素体の参照ポーズから衣服の参照ポーズへの変換。"
 
 #. Key:	ChiffonDeformer:bUseColoredSolver
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bUseColoredSolver [BoolProperty DisplayName meta-data]
@@ -437,15 +493,64 @@ msgstr "クックキャッシュ"
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:CookCaches [ArrayProperty ToolTip meta-data]
 #: /Script/Chiffon.ChiffonDeformer:CookCaches [ArrayProperty ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonDeformer:CookCaches"
-msgid "One cache per mesh and LOD. Rebuild after changing settings or meshes."
-msgstr "メッシュと LOD ごとに 1 つ。設定やメッシュを変えたら再ビルドする。"
+msgid "Cooked data, one per LOD, owned by this asset. Built by the editor; never edited by hand."
+msgstr "クック済みデータ。LOD ごとに 1 つあり、このアセットが持つ。エディタが作るので、手では編集しない。"
 
-#. Key:	Groups
+#. Key:	ChiffonDeformer:LODs
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:LODs [ArrayProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:LODs [ArrayProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:LODs"
+msgid "LODs"
+msgstr "LOD"
+
+#. Key:	ChiffonDeformer:LODs
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:LODs [ArrayProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:LODs [ArrayProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:LODs"
+msgid "LODs of the mesh that are simulated. Other LODs are shown with plain skinning."
+msgstr "揺らすメッシュの LOD。ほかの LOD は通常のスキニングで表示される。"
+
+#. Key:	Character
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:Mesh [ObjectProperty Category meta-data]
+#: /Script/Chiffon.ChiffonDeformer:Mesh [ObjectProperty Category meta-data]
+msgctxt "UObjectCategory,Character"
+msgid "Character"
+msgstr "キャラクター"
+
+#. Key:	ChiffonDeformer:Mesh
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:Mesh [ObjectProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:Mesh [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:Mesh"
+msgid "Mesh"
+msgstr "メッシュ"
+
+#. Key:	ChiffonDeformer:Mesh
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:Mesh [ObjectProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:Mesh [ObjectProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:Mesh"
+msgid "Skeletal mesh this cloth is made for."
+msgstr "この布を使うスケルタルメッシュ。"
+
+#. Key:	ChiffonDeformer:PhysicsAsset
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:PhysicsAsset [ObjectProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:PhysicsAsset [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:PhysicsAsset"
+msgid "Physics Asset"
+msgstr "Physics Asset"
+
+#. Key:	ChiffonDeformer:PhysicsAsset
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:PhysicsAsset [ObjectProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:PhysicsAsset [ObjectProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:PhysicsAsset"
+msgid "Capsules and spheres the cloth collides with. None = the physics asset of the character's mesh component."
+msgstr "布が衝突するカプセルと球。なし = キャラクターのメッシュコンポーネントの Physics Asset を使う。"
+
+#. Key:	Swings
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:Settings [ArrayProperty Category meta-data]
 #: /Script/Chiffon.ChiffonDeformer:Settings [ArrayProperty Category meta-data]
-msgctxt "UObjectCategory,Groups"
-msgid "Groups"
-msgstr "グループ"
+msgctxt "UObjectCategory,Swings"
+msgid "Swings"
+msgstr "揺れ"
 
 #. Key:	ChiffonDeformer:Settings
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:Settings [ArrayProperty DisplayName meta-data]
@@ -458,8 +563,8 @@ msgstr "揺れ設定"
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:Settings [ArrayProperty ToolTip meta-data]
 #: /Script/Chiffon.ChiffonDeformer:Settings [ArrayProperty ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonDeformer:Settings"
-msgid "One entry per swinging group. The order is the group index; a vertex claimed by several settings belongs to the first one."
-msgstr "揺れグループ 1 つにつき 1 件。並び順がグループ番号で、複数の設定に含まれる頂点は先頭の設定に属する。"
+msgid "One entry per swing, owned by this asset. The order is the group index; a vertex claimed by several swings belongs to the first one."
+msgstr "揺れ 1 つにつき 1 項目。このアセットが持つ。並び順がグループ番号で、複数の揺れに含まれる頂点は先頭の揺れに入る。"
 
 #. Key:	Solver
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:SolverIterations [IntProperty Category meta-data]
@@ -479,15 +584,8 @@ msgstr "反復回数"
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:SolverIterations [IntProperty ToolTip meta-data]
 #: /Script/Chiffon.ChiffonDeformer:SolverIterations [IntProperty ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonDeformer:SolverIterations"
-msgid "Constraint iterations per substep, for all groups. More = stiffer, slower. Substeps are set per group in each setting (Motion)."
-msgstr "サブステップごとの拘束の反復回数（全グループ共通）。多いほど硬く、遅くなる。サブステップ数は揺れ設定ごと（揺れ方）で決める。"
-
-#. Key:	Reset
-#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:TeleportDistance [FloatProperty Category meta-data]
-#: /Script/Chiffon.ChiffonDeformer:TeleportDistance [FloatProperty Category meta-data]
-msgctxt "UObjectCategory,Reset"
-msgid "Reset"
-msgstr "リセット"
+msgid "Constraint iterations per substep, for all swings. More = stiffer, slower. Substeps are set per swing (Motion)."
+msgstr "サブステップ 1 回あたりの拘束の反復回数。すべての揺れに共通。多いほど硬くなり、重くなる。サブステップは揺れごとに設定する（動き）。"
 
 #. Key:	ChiffonDeformer:TeleportDistance
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:TeleportDistance [FloatProperty DisplayName meta-data]
@@ -502,6 +600,20 @@ msgstr "テレポート判定距離（cm）"
 msgctxt "UObjectToolTips,ChiffonDeformer:TeleportDistance"
 msgid "If the component moves farther than this in one frame, the cloth resets to the skin. 0 = never."
 msgstr "1 フレームでこれ以上移動したら、衣服をスキン位置にリセットする。0 = リセットしない。"
+
+#. Key:	ChiffonDeformer:WeldTolerance
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WeldTolerance [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WeldTolerance [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:WeldTolerance"
+msgid "Weld Tolerance (cm)"
+msgstr "\"溶接の許容距離（cm）"
+
+#. Key:	ChiffonDeformer:WeldTolerance
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WeldTolerance [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WeldTolerance [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:WeldTolerance"
+msgid "0 = weld only vertices at exactly the same position. Larger values also weld nearby vertices."
+msgstr "\"0 = 完全に同じ位置の頂点だけを溶接。大きくすると近くの頂点も溶接する。"
 
 #. Key:	ChiffonDeformerInstance
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformerInstance [Class DisplayName meta-data]
@@ -566,6 +678,20 @@ msgctxt "UObjectToolTips,ChiffonMaskLayer"
 msgid "One layer of the pin mask. Values are 0 = pinned to the skin, 1 = free to swing."
 msgstr "ピン留めマスクの 1 レイヤー。値は 0 = スキンに固定、1 = 自由に揺れる。"
 
+#. Key:	ChiffonMaskLayer:bEnabled
+#. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:bEnabled [BoolProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonMaskLayer:bEnabled [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonMaskLayer:bEnabled"
+msgid "Enabled"
+msgstr "有効"
+
+#. Key:	ChiffonMaskLayer:bEnabled
+#. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:bEnabled [BoolProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonMaskLayer:bEnabled [BoolProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonMaskLayer:bEnabled"
+msgid "Off = this layer is skipped."
+msgstr "オフ = このレイヤーを使わない。"
+
 #. Key:	ChiffonMaskLayer:bInvert
 #. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:bInvert [BoolProperty DisplayName meta-data]
 #: /Script/Chiffon.ChiffonMaskLayer:bInvert [BoolProperty DisplayName meta-data]
@@ -612,15 +738,15 @@ msgstr "このレイヤーが測るボーン。"
 #. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:Channel [EnumProperty DisplayName meta-data]
 #: /Script/Chiffon.ChiffonMaskLayer:Channel [EnumProperty DisplayName meta-data]
 msgctxt "UObjectDisplayNames,ChiffonMaskLayer:Channel"
-msgid "Color Channel"
-msgstr "カラーチャンネル"
+msgid "Channel"
+msgstr "チャンネル"
 
 #. Key:	ChiffonMaskLayer:Channel
 #. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:Channel [EnumProperty ToolTip meta-data]
 #: /Script/Chiffon.ChiffonMaskLayer:Channel [EnumProperty ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonMaskLayer:Channel"
-msgid "Vertex color channel that stores the painted value (black = pinned, white = free)."
-msgstr "塗った値を保存する頂点カラーのチャンネル（黒 = 固定、白 = 自由）。"
+msgid "Vertex color channel that Import From Vertex Colors reads (black = pinned, white = free)."
+msgstr "「頂点カラーから取り込む」が読む頂点カラーのチャンネル（黒 = 固定、白 = 自由）。"
 
 #. Key:	ChiffonMaskLayer:MaterialSlots
 #. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:MaterialSlots [ArrayProperty DisplayName meta-data]
@@ -635,6 +761,34 @@ msgstr "マテリアルスロット"
 msgctxt "UObjectToolTips,ChiffonMaskLayer:MaterialSlots"
 msgid "Material slots that get the value 1."
 msgstr "値が 1 になるマテリアルスロット。"
+
+#. Key:	ChiffonMaskLayer:PaintPositions
+#. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:PaintPositions [ArrayProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonMaskLayer:PaintPositions [ArrayProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonMaskLayer:PaintPositions"
+msgid "Paint Positions"
+msgstr "塗った位置"
+
+#. Key:	ChiffonMaskLayer:PaintPositions
+#. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:PaintPositions [ArrayProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonMaskLayer:PaintPositions [ArrayProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonMaskLayer:PaintPositions"
+msgid "Reference-pose position of each painted vertex. When the mesh changes, values move to the nearest new vertex."
+msgstr "塗った各頂点の参照ポーズでの位置。メッシュが変わると、値は一番近い新しい頂点に移る。"
+
+#. Key:	ChiffonMaskLayer:PaintValues
+#. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:PaintValues [ArrayProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonMaskLayer:PaintValues [ArrayProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonMaskLayer:PaintValues"
+msgid "Paint Values"
+msgstr "塗った値"
+
+#. Key:	ChiffonMaskLayer:PaintValues
+#. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:PaintValues [ArrayProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonMaskLayer:PaintValues [ArrayProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonMaskLayer:PaintValues"
+msgid "Painted layers: one value per render vertex of the mesh they were painted on (0 = pinned, 1 = free). Empty = not painted, the layer has no effect."
+msgstr "手塗りレイヤー: 塗ったメッシュの描画頂点ごとの値（0 = 固定、1 = 自由）。空 = 塗っていないので、レイヤーは何もしない。"
 
 #. Key:	ChiffonMaskLayer:PieceRoot
 #. SourceLocation:	/Script/Chiffon.ChiffonMaskLayer:PieceRoot [EnumProperty DisplayName meta-data]
@@ -741,6 +895,34 @@ msgctxt "UObjectToolTips,ChiffonMaskLayer:WeightMin"
 msgid "Skin weight sum that maps to 0 (pinned)."
 msgstr "0（固定）にするスキンウェイトの合計。"
 
+#. Key:	ChiffonMotionPreset
+#. SourceLocation:	/Script/Chiffon.ChiffonMotionPreset [Class DisplayName meta-data]
+#: /Script/Chiffon.ChiffonMotionPreset [Class DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonMotionPreset"
+msgid "Chiffon Motion Preset"
+msgstr "Chiffon 動きのプリセット"
+
+#. Key:	ChiffonMotionPreset
+#. SourceLocation:	/Script/Chiffon.ChiffonMotionPreset [Class ToolTip meta-data]
+#: /Script/Chiffon.ChiffonMotionPreset [Class ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonMotionPreset"
+msgid "A named set of the main motion values that several characters can share. Apply it from the Preset menu of a swing's Motion step."
+msgstr "名前を付けた、動きの主な値のセット。複数のキャラクターで共有できる。揺れの「動き」ステップにあるプリセットのメニューから適用する。"
+
+#. Key:	Motion
+#. SourceLocation:	/Script/Chiffon.ChiffonMotionPreset:Values [StructProperty Category meta-data]
+#: /Script/Chiffon.ChiffonMotionPreset:Values [StructProperty Category meta-data]
+msgctxt "UObjectCategory,Motion"
+msgid "Motion"
+msgstr "揺れ方"
+
+#. Key:	ChiffonMotionPreset:Values
+#. SourceLocation:	/Script/Chiffon.ChiffonMotionPreset:Values [StructProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonMotionPreset:Values [StructProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonMotionPreset:Values"
+msgid "Values"
+msgstr "値"
+
 #. Key:	ChiffonParticle
 #. SourceLocation:	/Script/Chiffon.ChiffonParticle [ScriptStruct DisplayName meta-data]
 #: /Script/Chiffon.ChiffonParticle [ScriptStruct DisplayName meta-data]
@@ -829,8 +1011,8 @@ msgstr "Chiffon 揺れ設定"
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting [Class ToolTip meta-data]
 #: /Script/Chiffon.ChiffonSetting [Class ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonSetting"
-msgid "One swinging group. Open the asset to preview the target mesh, inspect the mask and repaint it.\nPin mask values: 0 = pinned to the skin, 1 = free (up to Max Swing Distance)."
-msgstr "揺れグループ 1 つ分の設定。アセットを開くと、対象メッシュのプレビュー、マスクの確認、塗り直しができる。\nピン留めマスクの値: 0 = スキンに固定、1 = 自由（最大の揺れ幅まで）。"
+msgid "One swing of a character (a skirt, a ribbon, ...): which vertices move, where they are pinned, how they move and what they collide with.\nOwned by a UChiffonDeformer and edited in its editor. Pin mask values: 0 = pinned to the skin, 1 = free (up to Max Swing Distance)."
+msgstr "キャラクターの揺れ 1 つ（スカート、リボンなど）。どの頂点が動くか、どこを固定するか、どう動くか、何と衝突するかを持つ。\nUChiffonDeformer が持ち、そのエディタで編集する。固定マスクの値: 0 = スキン位置に固定、1 = 自由（最大の揺れ幅まで）。"
 
 #. Key:	ChiffonSetting:bCollideWithBodySections
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:bCollideWithBodySections [BoolProperty DisplayName meta-data]
@@ -1130,8 +1312,8 @@ msgstr "選択した頂点"
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:SelectedVertices [ArrayProperty ToolTip meta-data]
 #: /Script/Chiffon.ChiffonSetting:SelectedVertices [ArrayProperty ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonSetting:SelectedVertices"
-msgid "Render vertex indices of the target mesh/LOD, used by the manual vertex list."
-msgstr "手動の頂点リストで使う、対象メッシュ/LOD の描画頂点番号。"
+msgid "Render vertex indices of the character's mesh (its first simulated LOD), used by the manual vertex list."
+msgstr "キャラクターのメッシュ（揺らす最初の LOD）の描画頂点の番号。手動の頂点リストで使う。"
 
 #. Key:	Selection
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:Selection [EnumProperty Category meta-data]
@@ -1252,40 +1434,26 @@ msgctxt "UObjectToolTips,ChiffonSetting:Substeps"
 msgid "Solver steps per 1/60 s. More = stiffer and more stable, but slower."
 msgstr "1/60 秒あたりのソルバーのステップ数。多いほど硬く安定するが遅い。"
 
-#. Key:	ChiffonSetting:TargetLOD
-#. SourceLocation:	/Script/Chiffon.ChiffonSetting:TargetLOD [IntProperty DisplayName meta-data]
-#: /Script/Chiffon.ChiffonSetting:TargetLOD [IntProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonSetting:TargetLOD"
-msgid "Target LOD"
-msgstr "対象 LOD"
+#. Key:	Swing
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:SwingName [StrProperty Category meta-data]
+#: /Script/Chiffon.ChiffonSetting:SwingName [StrProperty Category meta-data]
+msgctxt "UObjectCategory,Swing"
+msgid "Swing"
+msgstr "揺れ"
 
-#. Key:	ChiffonSetting:TargetLOD
-#. SourceLocation:	/Script/Chiffon.ChiffonSetting:TargetLOD [IntProperty ToolTip meta-data]
-#: /Script/Chiffon.ChiffonSetting:TargetLOD [IntProperty ToolTip meta-data]
-msgctxt "UObjectToolTips,ChiffonSetting:TargetLOD"
-msgid "LOD of the target mesh that is previewed and painted."
-msgstr "プレビューして塗る対象メッシュの LOD。"
+#. Key:	ChiffonSetting:SwingName
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:SwingName [StrProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonSetting:SwingName [StrProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonSetting:SwingName"
+msgid "Name"
+msgstr "名前"
 
-#. Key:	Target
-#. SourceLocation:	/Script/Chiffon.ChiffonSetting:TargetMesh [ObjectProperty Category meta-data]
-#: /Script/Chiffon.ChiffonSetting:TargetMesh [ObjectProperty Category meta-data]
-msgctxt "UObjectCategory,Target"
-msgid "Target"
-msgstr "対象"
-
-#. Key:	ChiffonSetting:TargetMesh
-#. SourceLocation:	/Script/Chiffon.ChiffonSetting:TargetMesh [ObjectProperty DisplayName meta-data]
-#: /Script/Chiffon.ChiffonSetting:TargetMesh [ObjectProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonSetting:TargetMesh"
-msgid "Target Mesh"
-msgstr "対象メッシュ"
-
-#. Key:	ChiffonSetting:TargetMesh
-#. SourceLocation:	/Script/Chiffon.ChiffonSetting:TargetMesh [ObjectProperty ToolTip meta-data]
-#: /Script/Chiffon.ChiffonSetting:TargetMesh [ObjectProperty ToolTip meta-data]
-msgctxt "UObjectToolTips,ChiffonSetting:TargetMesh"
-msgid "Mesh this setting is authored for. Used by the preview, by painting and by the manual vertex list."
-msgstr "この設定の対象メッシュ。プレビュー、塗り、手動の頂点リストで使う。"
+#. Key:	ChiffonSetting:SwingName
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:SwingName [StrProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonSetting:SwingName [StrProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonSetting:SwingName"
+msgid "Name of this swing in the list (Skirt, Ribbon, ...)."
+msgstr "一覧に出るこの揺れの名前（スカート、リボンなど）。"
 
 #. Key:	ChiffonSetting:TetherAnchorMask
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:TetherAnchorMask [FloatProperty DisplayName meta-data]
@@ -1300,27 +1468,6 @@ msgstr "テザーの基準にするマスク（以下）"
 msgctxt "UObjectToolTips,ChiffonSetting:TetherAnchorMask"
 msgid "Vertices whose final mask is at or below this value anchor the stretch limit. The most pinned vertices of each connected piece are always anchors. Changing it needs a cache rebuild."
 msgstr "最終マスクがこの値以下の頂点を、伸びの制限の基準（アンカー）にする。つながった各パーツで最も固定寄りの頂点は常にアンカーになる。変えるとキャッシュの再ビルドが必要。"
-
-#. Key:	Motion
-#. SourceLocation:	/Script/Chiffon.ChiffonSetting:TuningPresets [ArrayProperty Category meta-data]
-#: /Script/Chiffon.ChiffonSetting:TuningPresets [ArrayProperty Category meta-data]
-msgctxt "UObjectCategory,Motion"
-msgid "Motion"
-msgstr "揺れ方"
-
-#. Key:	ChiffonSetting:TuningPresets
-#. SourceLocation:	/Script/Chiffon.ChiffonSetting:TuningPresets [ArrayProperty DisplayName meta-data]
-#: /Script/Chiffon.ChiffonSetting:TuningPresets [ArrayProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonSetting:TuningPresets"
-msgid "Saved Presets"
-msgstr "保存したプリセット"
-
-#. Key:	ChiffonSetting:TuningPresets
-#. SourceLocation:	/Script/Chiffon.ChiffonSetting:TuningPresets [ArrayProperty ToolTip meta-data]
-#: /Script/Chiffon.ChiffonSetting:TuningPresets [ArrayProperty ToolTip meta-data]
-msgctxt "UObjectToolTips,ChiffonSetting:TuningPresets"
-msgid "Tuning presets saved with this setting. Use Save Current As in Motion to add one; pick one from the Preset menu to apply it."
-msgstr "この揺れ設定に保存した調整プリセット。「揺れ方」の「今の値を保存」で追加し、「プリセット」メニューから選ぶと適用される。"
 
 #. Key:	ChiffonSetting:WeldMask
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:WeldMask [EnumProperty DisplayName meta-data]
@@ -1620,15 +1767,15 @@ msgstr "指定ボーンのスキンウェイトの合計（0〜1）。"
 #. SourceLocation:	/Script/Chiffon.EChiffonMaskSource:VertexColor [EnumEntry DisplayName meta-data]
 #: /Script/Chiffon.EChiffonMaskSource:VertexColor [EnumEntry DisplayName meta-data]
 msgctxt "UObjectDisplayNames,EChiffonMaskSource.VertexColor"
-msgid "Painted Value"
+msgid "Painted"
 msgstr "塗った値"
 
 #. Key:	EChiffonMaskSource.VertexColor
 #. SourceLocation:	/Script/Chiffon.EChiffonMaskSource:VertexColor [EnumEntry ToolTip meta-data]
 #: /Script/Chiffon.EChiffonMaskSource:VertexColor [EnumEntry ToolTip meta-data]
 msgctxt "UObjectToolTips,EChiffonMaskSource.VertexColor"
-msgid "Hand-painted value stored in a vertex color channel of the target mesh."
-msgstr "対象メッシュの頂点カラーのチャンネルに保存した、手で塗った値。"
+msgid "Hand-painted value, stored in this layer."
+msgstr "手で塗った値。このレイヤーに保存される。"
 
 #. Key:	EChiffonPieceRoot
 #. SourceLocation:	/Script/Chiffon.EChiffonPieceRoot [Enum ToolTip meta-data]
@@ -1784,18 +1931,18 @@ msgctxt "UObjectToolTips,EChiffonWeldMask.Minimum"
 msgid "Welded vertices (UV seams) use the smallest value."
 msgstr "溶接された頂点（UV シーム）は最小値を使う。"
 
-#. Key:	AssetDefinition_ChiffonSetting
-#. SourceLocation:	/Script/ChiffonEditor.AssetDefinition_ChiffonSetting [Class DisplayName meta-data]
-#: /Script/ChiffonEditor.AssetDefinition_ChiffonSetting [Class DisplayName meta-data]
-msgctxt "UObjectDisplayNames,AssetDefinition_ChiffonSetting"
-msgid "Asset Definition Chiffon Setting"
+#. Key:	AssetDefinition_ChiffonDeformer
+#. SourceLocation:	/Script/ChiffonEditor.AssetDefinition_ChiffonDeformer [Class DisplayName meta-data]
+#: /Script/ChiffonEditor.AssetDefinition_ChiffonDeformer [Class DisplayName meta-data]
+msgctxt "UObjectDisplayNames,AssetDefinition_ChiffonDeformer"
+msgid "Asset Definition Chiffon Deformer"
 msgstr ""
 
-#. Key:	AssetDefinition_ChiffonSetting
-#. SourceLocation:	/Script/ChiffonEditor.AssetDefinition_ChiffonSetting [Class ToolTip meta-data]
-#: /Script/ChiffonEditor.AssetDefinition_ChiffonSetting [Class ToolTip meta-data]
-msgctxt "UObjectToolTips,AssetDefinition_ChiffonSetting"
-msgid "Opens Chiffon Setting assets in the setting editor (preview, mask views and painting)."
+#. Key:	AssetDefinition_ChiffonDeformer
+#. SourceLocation:	/Script/ChiffonEditor.AssetDefinition_ChiffonDeformer [Class ToolTip meta-data]
+#: /Script/ChiffonEditor.AssetDefinition_ChiffonDeformer [Class ToolTip meta-data]
+msgctxt "UObjectToolTips,AssetDefinition_ChiffonDeformer"
+msgid "Opens Chiffon assets (one per character) in the Chiffon editor."
 msgstr ""
 
 #. Key:	ChiffonCookLibrary
@@ -1823,7 +1970,7 @@ msgstr ""
 #. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:ApplyTuningPreset [Function ToolTip meta-data]
 #: /Script/ChiffonEditor.ChiffonCookLibrary:ApplyTuningPreset [Function ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonCookLibrary:ApplyTuningPreset"
-msgid "Applies a built-in preset (by its English name) or a saved preset (by name) with undo."
+msgid "Applies a built-in preset (by its English name) or a loaded preset asset (by name) with undo."
 msgstr ""
 
 #. Key:	ChiffonCookLibrary:ApplyTuningPreset:Name
@@ -1865,7 +2012,7 @@ msgstr "キャッシュをビルド"
 #. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:BuildCache [Function ToolTip meta-data]
 #: /Script/ChiffonEditor.ChiffonCookLibrary:BuildCache [Function ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonCookLibrary:BuildCache"
-msgid "Builds in memory and marks Cache dirty only on success. Save through the normal asset workflow."
+msgid "Builds one cache in memory and marks it dirty only on success. Prefer BuildDeformer."
 msgstr ""
 
 #. Key:	ChiffonCookLibrary:BuildCache:Cache
@@ -1896,60 +2043,81 @@ msgctxt "UObjectDisplayNames,ChiffonCookLibrary:BuildCache:ReturnValue"
 msgid "Return Value"
 msgstr ""
 
-#. Key:	Chiffon|Editor
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview [Function Category meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview [Function Category meta-data]
-msgctxt "UObjectCategory,Chiffon|Editor"
-msgid "Chiffon|Editor"
+#. Key:	ChiffonCookLibrary:BuildDeformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer [Function DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer [Function DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonCookLibrary:BuildDeformer"
+msgid "Build Deformer"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:CaptureSettingEditorPreview
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview [Function DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview [Function DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:CaptureSettingEditorPreview"
-msgid "Capture Setting Editor Preview"
-msgstr "揺れ設定エディタのプレビューを保存"
-
-#. Key:	ChiffonCookLibrary:CaptureSettingEditorPreview
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview [Function ToolTip meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview [Function ToolTip meta-data]
-msgctxt "UObjectToolTips,ChiffonCookLibrary:CaptureSettingEditorPreview"
-msgid "Saves the preview viewport of the open setting editor of Setting as PNG (View: 0 model, 1 final mask, 2 presets, 3 painted, 4 simulated, 5 skin weight)."
+#. Key:	ChiffonCookLibrary:BuildDeformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer [Function ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer [Function ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonCookLibrary:BuildDeformer"
+msgid "Makes the deformer's cooked data match its mesh, LODs and swings. bOnlyIfStale skips LODs that are up to date."
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:CaptureSettingEditorPreview:Info
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:Info [StrProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:Info [StrProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:CaptureSettingEditorPreview:Info"
-msgid "Info"
+#. Key:	ChiffonCookLibrary:BuildDeformer:bOnlyIfStale
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer:bOnlyIfStale [BoolProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer:bOnlyIfStale [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonCookLibrary:BuildDeformer:bOnlyIfStale"
+msgid "Only if Stale"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:CaptureSettingEditorPreview:Path
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:Path [StrProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:Path [StrProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:CaptureSettingEditorPreview:Path"
-msgid "Path"
+#. Key:	ChiffonCookLibrary:BuildDeformer:Deformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer:Deformer [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer:Deformer [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonCookLibrary:BuildDeformer:Deformer"
+msgid "Deformer"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:CaptureSettingEditorPreview:ReturnValue
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:ReturnValue [BoolProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:ReturnValue [BoolProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:CaptureSettingEditorPreview:ReturnValue"
+#. Key:	ChiffonCookLibrary:BuildDeformer:Error
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer:Error [StrProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer:Error [StrProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonCookLibrary:BuildDeformer:Error"
+msgid "Error"
+msgstr ""
+
+#. Key:	ChiffonCookLibrary:BuildDeformer:ReturnValue
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer:ReturnValue [BoolProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:BuildDeformer:ReturnValue [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonCookLibrary:BuildDeformer:ReturnValue"
 msgid "Return Value"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:CaptureSettingEditorPreview:Setting
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:Setting [ObjectProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:Setting [ObjectProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:CaptureSettingEditorPreview:Setting"
-msgid "Setting"
+#. Key:	ChiffonCookLibrary:ConvertLegacyDeformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer [Function DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer [Function DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonCookLibrary:ConvertLegacyDeformer"
+msgid "Convert Legacy Deformer"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:CaptureSettingEditorPreview:View
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:View [IntProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:CaptureSettingEditorPreview:View [IntProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:CaptureSettingEditorPreview:View"
-msgid "View"
+#. Key:	ChiffonCookLibrary:ConvertLegacyDeformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer [Function ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer [Function ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonCookLibrary:ConvertLegacyDeformer"
+msgid "One-time conversion of a deformer made before swings and cooked data moved into the asset: copies its setting assets in, imports painted vertex colors, cooks."
+msgstr ""
+
+#. Key:	ChiffonCookLibrary:ConvertLegacyDeformer:Deformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer:Deformer [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer:Deformer [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonCookLibrary:ConvertLegacyDeformer:Deformer"
+msgid "Deformer"
+msgstr ""
+
+#. Key:	ChiffonCookLibrary:ConvertLegacyDeformer:Report
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer:Report [StrProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer:Report [StrProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonCookLibrary:ConvertLegacyDeformer:Report"
+msgid "Report"
+msgstr ""
+
+#. Key:	ChiffonCookLibrary:ConvertLegacyDeformer:ReturnValue
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer:ReturnValue [BoolProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:ConvertLegacyDeformer:ReturnValue [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonCookLibrary:ConvertLegacyDeformer:ReturnValue"
+msgid "Return Value"
 msgstr ""
 
 #. Key:	ChiffonCookLibrary:CreateChiffonAsset
@@ -1963,8 +2131,8 @@ msgstr "Chiffon アセットを作成"
 #. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CreateChiffonAsset [Function ToolTip meta-data]
 #: /Script/ChiffonEditor.ChiffonCookLibrary:CreateChiffonAsset [Function ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonCookLibrary:CreateChiffonAsset"
-msgid "Creates a new, empty Chiffon setting, cook cache or deformer asset. Fails if the package already exists."
-msgstr "空の Chiffon 揺れ設定・クックキャッシュ・デフォーマーのアセットを作る。パッケージが既にあるときは失敗する。"
+msgid "Creates a new, empty Chiffon deformer or motion preset asset. Fails if the package already exists."
+msgstr ""
 
 #. Key:	ChiffonCookLibrary:CreateChiffonAsset:AssetClass
 #. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:CreateChiffonAsset:AssetClass [ClassProperty DisplayName meta-data]
@@ -2013,7 +2181,7 @@ msgstr ""
 #: /Script/ChiffonEditor.ChiffonCookLibrary:GenerateCapsules:Mesh [ObjectProperty DisplayName meta-data]
 msgctxt "UObjectDisplayNames,ChiffonCookLibrary:GenerateCapsules:Mesh"
 msgid "Mesh"
-msgstr ""
+msgstr "メッシュ"
 
 #. Key:	ChiffonCookLibrary:GenerateCapsules:PackageName
 #. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:GenerateCapsules:PackageName [StrProperty DisplayName meta-data]
@@ -2078,48 +2246,6 @@ msgctxt "UObjectDisplayNames,ChiffonCookLibrary:IsCacheCurrent:ReturnValue"
 msgid "Return Value"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:RunSettingEditorMaskAction
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction [Function DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction [Function DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:RunSettingEditorMaskAction"
-msgid "Run Setting Editor Mask Action"
-msgstr ""
-
-#. Key:	ChiffonCookLibrary:RunSettingEditorMaskAction
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction [Function ToolTip meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction [Function ToolTip meta-data]
-msgctxt "UObjectToolTips,ChiffonCookLibrary:RunSettingEditorMaskAction"
-msgid "Runs a mask action of the open setting editor of Setting: Template (Arg = template index), PresetOn / PresetOff (Arg = mask source), Neutral, FromPresets, FixUnpinned."
-msgstr ""
-
-#. Key:	ChiffonCookLibrary:RunSettingEditorMaskAction:Action
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction:Action [StrProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction:Action [StrProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:RunSettingEditorMaskAction:Action"
-msgid "Action"
-msgstr ""
-
-#. Key:	ChiffonCookLibrary:RunSettingEditorMaskAction:Arg
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction:Arg [IntProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction:Arg [IntProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:RunSettingEditorMaskAction:Arg"
-msgid "Arg"
-msgstr ""
-
-#. Key:	ChiffonCookLibrary:RunSettingEditorMaskAction:ReturnValue
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction:ReturnValue [BoolProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction:ReturnValue [BoolProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:RunSettingEditorMaskAction:ReturnValue"
-msgid "Return Value"
-msgstr ""
-
-#. Key:	ChiffonCookLibrary:RunSettingEditorMaskAction:Setting
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction:Setting [ObjectProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:RunSettingEditorMaskAction:Setting [ObjectProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:RunSettingEditorMaskAction:Setting"
-msgid "Setting"
-msgstr ""
-
 #. Key:	ChiffonCookLibrary:SaveTuningPreset
 #. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SaveTuningPreset [Function DisplayName meta-data]
 #: /Script/ChiffonEditor.ChiffonCookLibrary:SaveTuningPreset [Function DisplayName meta-data]
@@ -2131,7 +2257,7 @@ msgstr ""
 #. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SaveTuningPreset [Function ToolTip meta-data]
 #: /Script/ChiffonEditor.ChiffonCookLibrary:SaveTuningPreset [Function ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonCookLibrary:SaveTuningPreset"
-msgid "Saves the current main motion values into the setting's saved presets, replacing one with the same name."
+msgid "Saves the current main motion values as a motion preset asset next to the character's asset (MP_<Name>), replacing one with the same name."
 msgstr ""
 
 #. Key:	ChiffonCookLibrary:SaveTuningPreset:Name
@@ -2142,8 +2268,8 @@ msgid "Name"
 msgstr "名前"
 
 #. Key:	ChiffonCookLibrary:SaveTuningPreset:ReturnValue
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SaveTuningPreset:ReturnValue [BoolProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:SaveTuningPreset:ReturnValue [BoolProperty DisplayName meta-data]
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SaveTuningPreset:ReturnValue [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonCookLibrary:SaveTuningPreset:ReturnValue [ObjectProperty DisplayName meta-data]
 msgctxt "UObjectDisplayNames,ChiffonCookLibrary:SaveTuningPreset:ReturnValue"
 msgid "Return Value"
 msgstr ""
@@ -2155,81 +2281,298 @@ msgctxt "UObjectDisplayNames,ChiffonCookLibrary:SaveTuningPreset:Setting"
 msgid "Setting"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:SetSettingEditorMotionPreview
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview [Function DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview [Function DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:SetSettingEditorMotionPreview"
-msgid "Set Setting Editor Motion Preview"
+#. Key:	ChiffonDeformerFactory
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonDeformerFactory [Class DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonDeformerFactory [Class DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformerFactory"
+msgid "Chiffon Deformer Factory"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:SetSettingEditorMotionPreview
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview [Function ToolTip meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview [Function ToolTip meta-data]
-msgctxt "UObjectToolTips,ChiffonCookLibrary:SetSettingEditorMotionPreview"
-msgid "Sets the motion preview of the open setting editor of Setting (Mode: 0 normal, 1 with cloth, 2 side by side). Animation may be null."
+#. Key:	ChiffonDeformerFactory
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonDeformerFactory [Class ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonDeformerFactory [Class ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformerFactory"
+msgid "Content Browser > Add > Animation > Chiffon Cloth: a new, empty character asset."
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:SetSettingEditorMotionPreview:Animation
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:Animation [ObjectProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:Animation [ObjectProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:SetSettingEditorMotionPreview:Animation"
-msgid "Animation"
-msgstr "アニメーション"
-
-#. Key:	ChiffonCookLibrary:SetSettingEditorMotionPreview:AnimationSpeed
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:AnimationSpeed [FloatProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:AnimationSpeed [FloatProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:SetSettingEditorMotionPreview:AnimationSpeed"
-msgid "Animation Speed"
+#. Key:	ChiffonEditorTestLibrary
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary [Class DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary [Class DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary"
+msgid "Chiffon Editor Test Library"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:SetSettingEditorMotionPreview:Mode
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:Mode [IntProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:Mode [IntProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:SetSettingEditorMotionPreview:Mode"
-msgid "Mode"
+#. Key:	ChiffonEditorTestLibrary
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary [Class ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary [Class ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonEditorTestLibrary"
+msgid "Hooks for the automated editor checks (Python). Not part of the plugin's API."
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:SetSettingEditorMotionPreview:ReturnValue
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:ReturnValue [BoolProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:ReturnValue [BoolProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:SetSettingEditorMotionPreview:ReturnValue"
+#. Key:	Chiffon|Test
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview [Function Category meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview [Function Category meta-data]
+msgctxt "UObjectCategory,Chiffon|Test"
+msgid "Chiffon|Test"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CapturePreview
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview [Function DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview [Function DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CapturePreview"
+msgid "Capture Preview"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CapturePreview
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview [Function ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview [Function ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonEditorTestLibrary:CapturePreview"
+msgid "Saves the preview viewport of the open editor of Deformer as PNG (View: 0 model, 1 final mask, 2 presets, 3 painted, 4 simulated, 5 skin weight)."
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CapturePreview:Deformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:Deformer [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:Deformer [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CapturePreview:Deformer"
+msgid "Deformer"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CapturePreview:Info
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:Info [StrProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:Info [StrProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CapturePreview:Info"
+msgid "Info"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CapturePreview:Path
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:Path [StrProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:Path [StrProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CapturePreview:Path"
+msgid "Path"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CapturePreview:ReturnValue
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:ReturnValue [BoolProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:ReturnValue [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CapturePreview:ReturnValue"
 msgid "Return Value"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:SetSettingEditorMotionPreview:Setting
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:Setting [ObjectProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:Setting [ObjectProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:SetSettingEditorMotionPreview:Setting"
-msgid "Setting"
+#. Key:	ChiffonEditorTestLibrary:CapturePreview:View
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:View [IntProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CapturePreview:View [IntProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CapturePreview:View"
+msgid "View"
 msgstr ""
 
-#. Key:	ChiffonCookLibrary:SetSettingEditorMotionPreview:SwayAmplitude
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:SwayAmplitude [FloatProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonCookLibrary:SetSettingEditorMotionPreview:SwayAmplitude [FloatProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonCookLibrary:SetSettingEditorMotionPreview:SwayAmplitude"
+#. Key:	ChiffonEditorTestLibrary:CaptureWindow
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow [Function DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow [Function DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CaptureWindow"
+msgid "Capture Window"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CaptureWindow
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow [Function ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow [Function ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonEditorTestLibrary:CaptureWindow"
+msgid "Saves the whole window of the open editor of Deformer as PNG."
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CaptureWindow:Deformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow:Deformer [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow:Deformer [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CaptureWindow:Deformer"
+msgid "Deformer"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CaptureWindow:Path
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow:Path [StrProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow:Path [StrProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CaptureWindow:Path"
+msgid "Path"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:CaptureWindow:ReturnValue
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow:ReturnValue [BoolProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:CaptureWindow:ReturnValue [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:CaptureWindow:ReturnValue"
+msgid "Return Value"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunMaskAction
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction [Function DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction [Function DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunMaskAction"
+msgid "Run Mask Action"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunMaskAction
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction [Function ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction [Function ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonEditorTestLibrary:RunMaskAction"
+msgid "Runs a mask action on the selected swing: Template (Arg = template index), PresetOn / PresetOff (Arg = mask source), Neutral, FromPresets, FixUnpinned, AddLayer (Arg = mask source), SelectLayer / Solo / RemoveLayer (Arg = layer index), MoveLayer (Arg = from * 100 + insert before), Fill (Arg = value * 100)."
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunMaskAction:Action
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction:Action [StrProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction:Action [StrProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunMaskAction:Action"
+msgid "Action"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunMaskAction:Arg
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction:Arg [IntProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction:Arg [IntProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunMaskAction:Arg"
+msgid "Arg"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunMaskAction:Deformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction:Deformer [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction:Deformer [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunMaskAction:Deformer"
+msgid "Deformer"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunMaskAction:ReturnValue
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction:ReturnValue [BoolProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunMaskAction:ReturnValue [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunMaskAction:ReturnValue"
+msgid "Return Value"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunSwingAction
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction [Function DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction [Function DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunSwingAction"
+msgid "Run Swing Action"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunSwingAction
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction [Function ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction [Function ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonEditorTestLibrary:RunSwingAction"
+msgid "Runs a swing action: Select (Arg = index), Add (Arg = template index, -1 = empty), Remove (Arg = index), Move (Arg = from * 100 + insert before), Duplicate."
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunSwingAction:Action
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction:Action [StrProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction:Action [StrProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunSwingAction:Action"
+msgid "Action"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunSwingAction:Arg
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction:Arg [IntProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction:Arg [IntProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunSwingAction:Arg"
+msgid "Arg"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunSwingAction:Deformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction:Deformer [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction:Deformer [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunSwingAction:Deformer"
+msgid "Deformer"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:RunSwingAction:ReturnValue
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction:ReturnValue [BoolProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:RunSwingAction:ReturnValue [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:RunSwingAction:ReturnValue"
+msgid "Return Value"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:SetMotionPreview
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview [Function DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview [Function DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:SetMotionPreview"
+msgid "Set Motion Preview"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:SetMotionPreview
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview [Function ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview [Function ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonEditorTestLibrary:SetMotionPreview"
+msgid "Sets the motion preview (Mode: 0 normal, 1 with cloth, 2 side by side). Animation may be null."
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:SetMotionPreview:Animation
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:Animation [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:Animation [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:SetMotionPreview:Animation"
+msgid "Animation"
+msgstr "アニメーション"
+
+#. Key:	ChiffonEditorTestLibrary:SetMotionPreview:AnimationSpeed
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:AnimationSpeed [FloatProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:AnimationSpeed [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:SetMotionPreview:AnimationSpeed"
+msgid "Animation Speed"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:SetMotionPreview:Deformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:Deformer [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:Deformer [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:SetMotionPreview:Deformer"
+msgid "Deformer"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:SetMotionPreview:Mode
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:Mode [IntProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:Mode [IntProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:SetMotionPreview:Mode"
+msgid "Mode"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:SetMotionPreview:ReturnValue
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:ReturnValue [BoolProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:ReturnValue [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:SetMotionPreview:ReturnValue"
+msgid "Return Value"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:SetMotionPreview:SwayAmplitude
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:SwayAmplitude [FloatProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:SetMotionPreview:SwayAmplitude [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:SetMotionPreview:SwayAmplitude"
 msgid "Sway Amplitude"
 msgstr ""
 
-#. Key:	ChiffonMaskPaintBuffer
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonMaskPaintBuffer [Class DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonMaskPaintBuffer [Class DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonMaskPaintBuffer"
-msgid "Chiffon Mask Paint Buffer"
+#. Key:	ChiffonEditorTestLibrary:ShowTab
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab [Function DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab [Function DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:ShowTab"
+msgid "Show Tab"
 msgstr ""
 
-#. Key:	ChiffonMaskPaintBuffer
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonMaskPaintBuffer [Class ToolTip meta-data]
-#: /Script/ChiffonEditor.ChiffonMaskPaintBuffer [Class ToolTip meta-data]
-msgctxt "UObjectToolTips,ChiffonMaskPaintBuffer"
-msgid "Painted values of the setting editor (one per render vertex), kept in an object so strokes take part in editor undo/redo."
+#. Key:	ChiffonEditorTestLibrary:ShowTab
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab [Function ToolTip meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab [Function ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonEditorTestLibrary:ShowTab"
+msgid "Shows a step of the open editor of Deformer: Range, Pin, Motion or Collision."
 msgstr ""
 
-#. Key:	ChiffonMaskPaintBuffer:Values
-#. SourceLocation:	/Script/ChiffonEditor.ChiffonMaskPaintBuffer:Values [ArrayProperty DisplayName meta-data]
-#: /Script/ChiffonEditor.ChiffonMaskPaintBuffer:Values [ArrayProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonMaskPaintBuffer:Values"
-msgid "Values"
+#. Key:	ChiffonEditorTestLibrary:ShowTab:Deformer
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab:Deformer [ObjectProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab:Deformer [ObjectProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:ShowTab:Deformer"
+msgid "Deformer"
+msgstr ""
+
+#. Key:	ChiffonEditorTestLibrary:ShowTab:Name
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab:Name [StrProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab:Name [StrProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:ShowTab:Name"
+msgid "Name"
+msgstr "名前"
+
+#. Key:	ChiffonEditorTestLibrary:ShowTab:ReturnValue
+#. SourceLocation:	/Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab:ReturnValue [BoolProperty DisplayName meta-data]
+#: /Script/ChiffonEditor.ChiffonEditorTestLibrary:ShowTab:ReturnValue [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonEditorTestLibrary:ShowTab:ReturnValue"
+msgid "Return Value"
 msgstr ""
 
 #. Key:	ChiffonValidateCommandlet
@@ -2239,1508 +2582,1389 @@ msgctxt "UObjectDisplayNames,ChiffonValidateCommandlet"
 msgid "Chiffon Validate Commandlet"
 msgstr ""
 
-#. Key:	StateRow
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(100)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(100)
-msgctxt "ChiffonCookCacheDetails,StateRow"
-msgid "State"
-msgstr "状態"
-
-#. Key:	RebuildRow
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(103)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(103)
-msgctxt "ChiffonCookCacheDetails,RebuildRow"
-msgid "Rebuild"
-msgstr "再ビルド"
-
-#. Key:	RebuildButton
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(106)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(106)
-msgctxt "ChiffonCookCacheDetails,RebuildButton"
-msgid "Rebuild Cache"
-msgstr "キャッシュを再ビルド"
-
-#. Key:	RebuildTooltip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(107)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(107)
-msgctxt "ChiffonCookCacheDetails,RebuildTooltip"
-msgid "Rebuilds this cache with the settings of the first deformer that lists it. Save the cache afterwards."
-msgstr "このキャッシュを使う最初のデフォーマーの揺れ設定で再ビルドする。終わったらキャッシュを保存する。"
-
-#. Key:	StateNoDeformer
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(26)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(26)
-msgctxt "ChiffonCookCacheDetails,StateNoDeformer"
-msgid "No deformer lists this cache, so it cannot be checked or rebuilt."
-msgstr "このキャッシュを使うデフォーマーがないため、確認も再ビルドもできません。"
-
-#. Key:	StateCurrent
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(31)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(31)
-msgctxt "ChiffonCookCacheDetails,StateCurrent"
-msgid "Up to date for {0}."
-msgstr "{0} に対して最新です。"
-
-#. Key:	StateStale
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(33)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(33)
-msgctxt "ChiffonCookCacheDetails,StateStale"
-msgid "Needs a rebuild for {0}: {1}"
-msgstr "{0} に対して再ビルドが必要です: {1}"
-
-#. Key:	ClothCategory
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(46)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(46)
-msgctxt "ChiffonCookCacheDetails,ClothCategory"
-msgid "Cloth"
-msgstr "衣服"
-
-#. Key:	BodyCategory
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(47)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(47)
-msgctxt "ChiffonCookCacheDetails,BodyCategory"
-msgid "Body"
-msgstr "素体"
-
-#. Key:	ResultCategory
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(59)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(59)
-msgctxt "ChiffonCookCacheDetails,ResultCategory"
-msgid "Result"
-msgstr "クック結果"
-
-#. Key:	Groups
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(72)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(72)
-msgctxt "ChiffonCookCacheDetails,Groups"
-msgid "Groups"
-msgstr "グループ"
-
-#. Key:	Vertices
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(73)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(73)
-msgctxt "ChiffonCookCacheDetails,Vertices"
-msgid "Simulated Render Vertices"
-msgstr "揺らす描画頂点"
-
-#. Key:	Particles
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(74)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(74)
-msgctxt "ChiffonCookCacheDetails,Particles"
-msgid "Particles"
-msgstr "粒子"
-
-#. Key:	Triangles
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(75)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(75)
-msgctxt "ChiffonCookCacheDetails,Triangles"
-msgid "Triangles"
-msgstr "三角形"
-
-#. Key:	Distances
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(76)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(76)
-msgctxt "ChiffonCookCacheDetails,Distances"
-msgid "Distance Constraints (Colors)"
-msgstr "距離拘束（色数）"
-
-#. Key:	CountColors
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(77)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(77)
-msgctxt "ChiffonCookCacheDetails,CountColors"
-msgid "{0} ({1})"
-msgstr "{0}（{1}）"
-
-#. Key:	Bends
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(78)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(78)
-msgctxt "ChiffonCookCacheDetails,Bends"
-msgid "Bend Constraints (Colors)"
-msgstr "曲げ拘束（色数）"
-
-#. Key:	Degenerate
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(80)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(80)
-msgctxt "ChiffonCookCacheDetails,Degenerate"
-msgid "Degenerate Triangles"
-msgstr "縮退した三角形"
-
-#. Key:	NonManifold
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(81)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(81)
-msgctxt "ChiffonCookCacheDetails,NonManifold"
-msgid "Non-Manifold Edges"
-msgstr "非多様体の辺"
-
-#. Key:	Unpinned
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(83)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(83)
-msgctxt "ChiffonCookCacheDetails,Unpinned"
-msgid "Pieces Without A Pinned Vertex"
-msgstr "固定点がないパーツ"
-
-#. Key:	UnpinnedValue
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(85)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(85)
-msgctxt "ChiffonCookCacheDetails,UnpinnedValue"
-msgid "{0} of {1} ({2} particles). They hang only from Max Swing Distance. Fix them in the setting's Mask tab."
-msgstr "{1} 個中 {0} 個（粒子 {2} 個）。最大の揺れ幅だけでぶら下がっています。揺れ設定の「マスク」タブで直せます。"
-
-#. Key:	UnpinnedNone
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(87)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCookCacheDetails.cpp(87)
-msgctxt "ChiffonCookCacheDetails,UnpinnedNone"
-msgid "0 of {0}"
-msgstr "{0} 個中 0 個"
-
 #. Key:	PresetDefault
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1208)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1208)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1243)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1243)
 msgctxt "ChiffonTuningPresets,PresetDefault"
 msgid "Default"
 msgstr "標準"
 
 #. Key:	PresetLight
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1209)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1209)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1244)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1244)
 msgctxt "ChiffonTuningPresets,PresetLight"
 msgid "Light And Airy"
 msgstr "ふんわり軽い"
 
 #. Key:	PresetHeavy
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1210)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1210)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1245)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1245)
 msgctxt "ChiffonTuningPresets,PresetHeavy"
 msgid "Heavy Cloth"
 msgstr "重い布"
 
 #. Key:	PresetFirm
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1211)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1211)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1246)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1246)
 msgctxt "ChiffonTuningPresets,PresetFirm"
 msgid "Firm"
 msgstr "固め"
 
 #. Key:	PresetKeepShape
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1212)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1212)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1247)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1247)
 msgctxt "ChiffonTuningPresets,PresetKeepShape"
 msgid "Keep Shape"
 msgstr "形を保つ"
 
 #. Key:	ApplyPresetTransaction
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1220)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1220)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1255)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1255)
 msgctxt "ChiffonTuningPresets,ApplyPresetTransaction"
 msgid "Apply Tuning Preset {0}"
 msgstr "調整プリセット {0} を適用"
 
-#. Key:	SavePresetTransaction
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1260)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1260)
-msgctxt "ChiffonTuningPresets,SavePresetTransaction"
-msgid "Save Tuning Preset {0}"
-msgstr "調整プリセット {0} を保存"
+#. Key:	SetUpFailed
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(103)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(103)
+msgctxt "ChiffonEditorModule,SetUpFailed"
+msgid "Could not create {0}."
+msgstr "{0} を作れませんでした。"
 
-#. Key:	NoCharacter
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1322)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1322)
-msgctxt "ChiffonSettingDetails,NoCharacter"
-msgid "Open a level that contains a character using this setting."
-msgstr "この設定を使うキャラクターがいるレベルを開いてください。"
+#. Key:	SetUpAssign
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(115)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(115)
+msgctxt "ChiffonEditorModule,SetUpAssign"
+msgid "{0} was created.\n\nUse it on every character with the mesh {1}? This sets the mesh's Default Mesh Deformer and modifies the mesh asset.\n\nNo: assign it yourself, on the mesh or on a Skeletal Mesh Component (Mesh Deformer)."
+msgstr "{0} を作りました。\n\nメッシュ {1} を使うすべてのキャラクターで使いますか？ メッシュの Default Mesh Deformer に設定し、メッシュのアセットを変更します。\n\nいいえ: メッシュか Skeletal Mesh Component（Mesh Deformer）に、自分で割り当てます。"
 
-#. Key:	Applied
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1326)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1326)
-msgctxt "ChiffonSettingDetails,Applied"
-msgid "Applied. Save the setting and the cook caches to keep the change."
-msgstr "反映しました。変更を残すには、設定とクックキャッシュを保存してください。"
+#. Key:	AssignDeformer
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(120)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(120)
+msgctxt "ChiffonEditorModule,AssignDeformer"
+msgid "Set Default Mesh Deformer"
+msgstr "Default Mesh Deformer を設定"
 
-#. Key:	NoDeformer
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1364)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1364)
-msgctxt "ChiffonSettingDetails,NoDeformer"
-msgid "No Chiffon deformer lists this cook cache. Add it to a deformer's Cook Caches first."
-msgstr "このクックキャッシュを使う Chiffon デフォーマーがありません。先にデフォーマーの「クックキャッシュ」に追加してください。"
+#. Key:	ChiffonSection
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(62)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(62)
+msgctxt "ChiffonEditorModule,ChiffonSection"
+msgid "Chiffon"
+msgstr "Chiffon"
 
-#. Key:	CacheRebuilt
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1368)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonCooker.cpp(1368)
-msgctxt "ChiffonSettingDetails,CacheRebuilt"
-msgid "Rebuilt with {0}. Save the cook cache to keep it."
-msgstr "{0} で再ビルドしました。残すにはクックキャッシュを保存してください。"
+#. Key:	CreateChiffon
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(71)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(71)
+msgctxt "ChiffonEditorModule,CreateChiffon"
+msgid "Chiffon Cloth"
+msgstr "Chiffon の布"
 
-#. Key:	AssetName
+#. Key:	CreateChiffonTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(72)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(72)
+msgctxt "ChiffonEditorModule,CreateChiffonTip"
+msgid "Creates a Chiffon Cloth asset for this mesh with a first swing, and opens it."
+msgstr "このメッシュ用の Chiffon の布アセットを、最初の揺れ付きで作って開く。"
+
+#. Key:	ChiffonKinds
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(75)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(75)
+msgctxt "ChiffonEditorModule,ChiffonKinds"
+msgid "First Swing"
+msgstr "最初の揺れ"
+
+#. Key:	KindSkirt
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(83)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(83)
+msgctxt "ChiffonEditorModule,KindSkirt"
+msgid "Skirt"
+msgstr "スカート"
+
+#. Key:	KindSkirtTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(83)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(83)
+msgctxt "ChiffonEditorModule,KindSkirtTip"
+msgid "Pinned at the top, free from 60% of its height down."
+msgstr "上端で固定。高さの 60% より下は自由。"
+
+#. Key:	KindLong
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(84)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(84)
+msgctxt "ChiffonEditorModule,KindLong"
+msgid "Cape / Long Cloth"
+msgstr "マント・長い布"
+
+#. Key:	KindLongTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(84)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(84)
+msgctxt "ChiffonEditorModule,KindLongTip"
+msgid "Pinned only near the top."
+msgstr "上端の近くだけ固定。"
+
+#. Key:	KindEdges
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(85)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(85)
+msgctxt "ChiffonEditorModule,KindEdges"
+msgid "Frills / Free Edges"
+msgstr "フリル・縁を自由に"
+
+#. Key:	KindEdgesTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(85)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(85)
+msgctxt "ChiffonEditorModule,KindEdgesTip"
+msgid "Open edges are free; the inside is pinned."
+msgstr "開いた縁は自由。内側は固定。"
+
+#. Key:	KindEmpty
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
+msgctxt "ChiffonEditorModule,KindEmpty"
+msgid "No Swing Yet"
+msgstr "揺れなし"
+
+#. Key:	KindEmptyTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
+msgctxt "ChiffonEditorModule,KindEmptyTip"
+msgid "Only the asset; add swings in the editor."
+msgstr "アセットだけ作る。揺れはエディタで足す。"
+
+#. Key:	DeformerAssetName
 #. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingAssetDefinition.cpp(9)
 #: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingAssetDefinition.cpp(9)
-msgctxt "ChiffonSettingAssetDefinition,AssetName"
-msgid "Chiffon Setting"
-msgstr "Chiffon 揺れ設定"
+msgctxt "ChiffonSettingAssetDefinition,DeformerAssetName"
+msgid "Chiffon Cloth"
+msgstr "Chiffon の布"
 
-#. Key:	TargetCategory
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(114)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(114)
-msgctxt "ChiffonSettingDetails,TargetCategory"
-msgid "Target"
-msgstr "対象"
+#. Key:	SwingCategory
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(124)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(124)
+msgctxt "ChiffonSettingDetails,SwingCategory"
+msgid "Swing"
+msgstr "揺れ"
 
 #. Key:	SelectionCategory
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(115)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(115)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(125)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(125)
 msgctxt "ChiffonSettingDetails,SelectionCategory"
 msgid "Simulated Vertices"
 msgstr "揺らす頂点"
 
 #. Key:	MaskCategory
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(116)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(116)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(126)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(126)
 msgctxt "ChiffonSettingDetails,MaskCategory"
 msgid "Pin Mask"
 msgstr "ピン留めマスク"
 
 #. Key:	CollisionCategory
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(117)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(117)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(127)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(127)
 msgctxt "ChiffonSettingDetails,CollisionCategory"
 msgid "Collision"
 msgstr "衝突"
 
 #. Key:	MotionCategory
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(31)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(31)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(33)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(33)
 msgctxt "ChiffonSettingDetails,MotionCategory"
 msgid "Motion"
 msgstr "揺れ方"
 
 #. Key:	PresetRow
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(33)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(33)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(35)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(35)
 msgctxt "ChiffonSettingDetails,PresetRow"
 msgid "Preset"
 msgstr "プリセット"
 
 #. Key:	PresetRowTooltip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(35)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(35)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(37)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(37)
 msgctxt "ChiffonSettingDetails,PresetRowTooltip"
 msgid "Sets the motion values below at once. Built-in presets keep Max Swing Distance, because it depends on the garment size."
 msgstr "下の揺れ方の値をまとめて設定する。組み込みのプリセットは、服の大きさで変わる「最大の揺れ幅」を変えない。"
 
 #. Key:	PresetCustom
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(44)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(44)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(46)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(46)
 msgctxt "ChiffonSettingDetails,PresetCustom"
 msgid "Custom"
 msgstr "カスタム"
 
 #. Key:	PresetEntryDistance
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(53)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(53)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(55)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(55)
 msgctxt "ChiffonSettingDetails,PresetEntryDistance"
 msgid ", max swing {0} cm"
 msgstr "、最大の揺れ幅 {0} cm"
 
 #. Key:	PresetEntryTooltip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(54)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(54)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(56)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(56)
 msgctxt "ChiffonSettingDetails,PresetEntryTooltip"
 msgid "Stretch {0}, bend {1}, shape {2}, damping {3}, substeps {4}{5}"
 msgstr "伸び {0}、曲げ {1}、形状 {2}、減衰 {3}、サブステップ {4}{5}"
 
 #. Key:	PresetBuiltIn
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(62)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(62)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(64)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(64)
 msgctxt "ChiffonSettingDetails,PresetBuiltIn"
 msgid "Built-In"
 msgstr "組み込み"
 
-#. Key:	PresetSaved
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(67)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(67)
-msgctxt "ChiffonSettingDetails,PresetSaved"
-msgid "Saved In This Setting"
-msgstr "この揺れ設定に保存したもの"
+#. Key:	PresetAssets
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(72)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(72)
+msgctxt "ChiffonSettingDetails,PresetAssets"
+msgid "Preset Assets"
+msgstr "プリセットのアセット"
 
 #. Key:	PresetNameHint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(75)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(75)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(86)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(86)
 msgctxt "ChiffonSettingDetails,PresetNameHint"
 msgid "Preset name"
 msgstr "プリセット名"
 
 #. Key:	SavePresetRow
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(76)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(76)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(87)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(87)
 msgctxt "ChiffonSettingDetails,SavePresetRow"
 msgid "Save Current As"
 msgstr "今の値を保存"
 
-#. Key:	SavePresetTooltip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(78)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(78)
-msgctxt "ChiffonSettingDetails,SavePresetTooltip"
-msgid "Saves the current motion values (including Max Swing Distance) as a preset in this setting. A preset with the same name is replaced."
-msgstr "今の揺れ方の値（最大の揺れ幅を含む）を、この揺れ設定にプリセットとして保存する。同じ名前のプリセットは上書きされる。"
+#. Key:	SavePresetAssetTooltip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(89)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(89)
+msgctxt "ChiffonSettingDetails,SavePresetAssetTooltip"
+msgid "Saves the current motion values (including Max Swing Distance) as a motion preset asset next to this character's asset, so other characters can use it. A preset with the same name is replaced."
+msgstr "今の動きの値（最大の揺れ幅を含む）を、このキャラクターのアセットの隣に、動きのプリセットのアセットとして保存する。ほかのキャラクターでも使える。同じ名前のプリセットは置き換える。"
 
 #. Key:	SavePresetButton
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(85)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(85)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(96)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(96)
 msgctxt "ChiffonSettingDetails,SavePresetButton"
 msgid "Save"
 msgstr "保存"
 
-#. Key:	MotionOthers
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1003)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1003)
-msgctxt "ChiffonSettingEditor,MotionOthers"
-msgid "Also simulated (same cache): {0}"
-msgstr "同じキャッシュで一緒に揺れる設定: {0}"
-
-#. Key:	MotionLive
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1005)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1005)
-msgctxt "ChiffonSettingEditor,MotionLive"
-msgid "Motion and collision values apply immediately. Selection and mask changes rebuild the cook cache automatically."
-msgstr "動きとコリジョンの値はすぐ反映されます。対象頂点とマスクを変えると、クックキャッシュを自動で再ビルドします。"
-
-#. Key:	MotionMaskHidden
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1009)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1009)
-msgctxt "ChiffonSettingEditor,MotionMaskHidden"
-msgid "Mask colors and painting are shown only in the reference pose."
-msgstr "マスクの色表示と手塗りは、参照ポーズのときだけ使えます。"
-
-#. Key:	HoverVertex
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1033)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1033)
-msgctxt "ChiffonSettingEditor,HoverVertex"
-msgid "Vertex {0}: {1}"
-msgstr "頂点 {0}: {1}"
-
-#. Key:	NotSimulated
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1034)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1034)
-msgctxt "ChiffonSettingEditor,NotSimulated"
-msgid "not simulated"
-msgstr "揺らさない"
-
-#. Key:	Simulated
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1034)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1034)
-msgctxt "ChiffonSettingEditor,Simulated"
-msgid "simulated"
-msgstr "揺らす"
-
-#. Key:	HoverMask
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1035)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1035)
-msgctxt "ChiffonSettingEditor,HoverMask"
-msgid "Final {0}   Preset {1}   Painted {2}"
-msgstr "最終 {0}   プリセット {1}   塗った値 {2}"
-
-#. Key:	HoverWeight
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1040)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1040)
-msgctxt "ChiffonSettingEditor,HoverWeight"
-msgid "Skin weight {0} ({1})"
-msgstr "スキンウェイト {0}（{1}）"
-
-#. Key:	HudSideBySide
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1045)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1045)
-msgctxt "ChiffonSettingEditor,HudSideBySide"
-msgid "Left: normal skinning   Right: simulated"
-msgstr "左: 通常のスキニング   右: 揺れあり"
-
-#. Key:	PaintHelp
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1049)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1049)
-msgctxt "ChiffonSettingEditor,PaintHelp"
-msgid "Left drag: paint   Shift: opposite value   [ ]: brush size   Alt + drag / right drag: camera"
-msgstr "左ドラッグ: 塗る   Shift: 反対の値   [ ]: ブラシの大きさ   Alt + ドラッグ / 右ドラッグ: カメラ"
-
 #. Key:	PaintStroke
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1141)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1141)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1088)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1088)
 msgctxt "ChiffonSettingEditor,PaintStroke"
 msgid "Paint Chiffon Mask"
 msgstr "Chiffon マスクを塗る"
 
 #. Key:	AddPresetLayer
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1377)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1377)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1331)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1331)
 msgctxt "ChiffonSettingEditor,AddPresetLayer"
 msgid "Add Chiffon Mask Preset"
 msgstr "Chiffon マスクのプリセットを追加"
 
 #. Key:	RemovePresetLayer
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1377)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1377)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1331)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1331)
 msgctxt "ChiffonSettingEditor,RemovePresetLayer"
 msgid "Remove Chiffon Mask Preset"
 msgstr "Chiffon マスクのプリセットを削除"
 
 #. Key:	ApplyTemplate
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1398)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1398)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1352)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1352)
 msgctxt "ChiffonSettingEditor,ApplyTemplate"
 msgid "Apply Chiffon Mask Template"
 msgstr "Chiffon マスクのテンプレートを適用"
 
 #. Key:	ResetPaint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1488)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1488)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1440)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1440)
 msgctxt "ChiffonSettingEditor,ResetPaint"
 msgid "Reset Chiffon Mask Painting"
 msgstr "Chiffon マスクの手塗りをリセット"
 
 #. Key:	PaintFromPresets
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1499)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1499)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1452)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1452)
 msgctxt "ChiffonSettingEditor,PaintFromPresets"
 msgid "Start Chiffon Mask Painting From Presets"
 msgstr "Chiffon マスクの手塗りをプリセットから始める"
 
-#. Key:	SetPresetBlend
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1558)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1558)
-msgctxt "ChiffonSettingEditor,SetPresetBlend"
-msgid "Change Chiffon Mask Combine"
-msgstr "Chiffon マスクの合成方法を変更"
-
-#. Key:	PresetStrengthTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1567)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1567)
-msgctxt "ChiffonSettingEditor,PresetStrengthTip"
-msgid "Strength of this layer. 0 = no effect, 1 = full effect."
-msgstr "このレイヤーの強さ。0 = 効果なし、1 = 最大。"
-
-#. Key:	SetPresetStrength
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1577)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1577)
-msgctxt "ChiffonSettingEditor,SetPresetStrength"
-msgid "Change Chiffon Mask Strength"
-msgstr "Chiffon マスクの強さを変更"
-
-#. Key:	SetPresetRange
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1633)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1633)
-msgctxt "ChiffonSettingEditor,SetPresetRange"
-msgid "Change Chiffon Mask Range"
-msgstr "Chiffon マスクの範囲を変更"
-
-#. Key:	RangePinned
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1657)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1657)
-msgctxt "ChiffonSettingEditor,RangePinned"
-msgid "Pinned at (cm)"
-msgstr "固定になる値（cm）"
-
-#. Key:	RangePinnedWeight
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1657)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1657)
-msgctxt "ChiffonSettingEditor,RangePinnedWeight"
-msgid "Pinned at weight"
-msgstr "固定になるウェイト"
-
-#. Key:	RangeFree
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1658)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1658)
-msgctxt "ChiffonSettingEditor,RangeFree"
-msgid "Free at (cm)"
-msgstr "自由になる値（cm）"
-
-#. Key:	RangeFreeWeight
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1658)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1658)
-msgctxt "ChiffonSettingEditor,RangeFreeWeight"
-msgid "Free at weight"
-msgstr "自由になるウェイト"
-
-#. Key:	RangeTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1661)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1661)
-msgctxt "ChiffonSettingEditor,RangeTip"
-msgid "The measured value at Pinned At maps to 0 (pinned) and at Free At to 1 (free); values in between blend linearly."
-msgstr "測った値が「固定になる値」なら 0（固定）、「自由になる値」なら 1（自由）になり、その間は直線で補間される。"
-
-#. Key:	PieceRootModeTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1672)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1672)
-msgctxt "ChiffonSettingEditor,PieceRootModeTip"
-msgid "How the root of each piece is found. Root Bone works for pieces that rise from their root, such as the loops of a ribbon."
-msgstr "各パーツの付け根の決め方。「根元のボーン」は、リボンの輪のように付け根から上へ伸びるパーツにも使える。"
-
-#. Key:	PieceRootMode
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1675)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1675)
-msgctxt "ChiffonSettingEditor,PieceRootMode"
-msgid "Root"
-msgstr "付け根"
-
-#. Key:	SetPieceRoot
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1692)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1692)
-msgctxt "ChiffonSettingEditor,SetPieceRoot"
-msgid "Change Chiffon Piece Root"
-msgstr "Chiffon のパーツの付け根を変更"
-
 #. Key:	FixUnpinnedTransaction
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1706)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1706)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1490)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1490)
 msgctxt "ChiffonSettingEditor,FixUnpinnedTransaction"
 msgid "Pin Chiffon Pieces At Their Roots"
 msgstr "Chiffon のパーツを付け根で固定"
 
 #. Key:	TemplateSkirt
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1739)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1739)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1523)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1523)
 msgctxt "ChiffonSettingEditor,TemplateSkirt"
 msgid "Skirt"
 msgstr "スカート"
 
 #. Key:	TemplateSkirtTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1740)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1740)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1524)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1524)
 msgctxt "ChiffonSettingEditor,TemplateSkirtTip"
 msgid "Pinned at the top of the simulated part, free from 60% of its height down."
 msgstr "揺らす部分の上端を固定し、高さの 60% から下を自由にする。"
 
 #. Key:	TemplateLong
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1741)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1741)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1525)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1525)
 msgctxt "ChiffonSettingEditor,TemplateLong"
 msgid "Cape / Long Cloth"
 msgstr "マント・長い布"
 
 #. Key:	TemplateLongTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1742)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1742)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1526)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1526)
 msgctxt "ChiffonSettingEditor,TemplateLongTip"
 msgid "Pinned only near the top, free from 25% of the height down."
 msgstr "上端の近くだけを固定し、高さの 25% から下を自由にする。"
 
 #. Key:	TemplateEdges
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1743)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1743)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1527)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1527)
 msgctxt "ChiffonSettingEditor,TemplateEdges"
 msgid "Frills / Free Edges"
 msgstr "フリル・縁を自由に"
 
 #. Key:	TemplateEdgesTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1744)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1744)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1528)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1528)
 msgctxt "ChiffonSettingEditor,TemplateEdgesTip"
 msgid "Open edges are free; 3 cm or more inside the edge is pinned."
 msgstr "開いた縁を自由にし、縁から 3 cm 以上内側を固定する。"
 
 #. Key:	TemplateBody
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1745)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1745)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1529)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1529)
 msgctxt "ChiffonSettingEditor,TemplateBody"
 msgid "Stay Near Body"
 msgstr "素体に沿わせる"
 
 #. Key:	TemplateBodyTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1746)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1746)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1530)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1530)
 msgctxt "ChiffonSettingEditor,TemplateBodyTip"
 msgid "Pinned where the cloth touches the body mesh, free from 5 cm away. Needs a body mesh in the cook cache."
 msgstr "素体メッシュに接する部分を固定し、5 cm 離れたところから自由にする。クックキャッシュに素体メッシュが必要。"
 
 #. Key:	TemplateFree
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1747)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1747)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1531)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1531)
 msgctxt "ChiffonSettingEditor,TemplateFree"
 msgid "All Free"
 msgstr "すべて自由"
 
 #. Key:	TemplateFreeTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1748)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1748)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1532)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1532)
 msgctxt "ChiffonSettingEditor,TemplateFreeTip"
 msgid "No preset layers; every simulated vertex is free. Paint to pin."
 msgstr "プリセットのレイヤーなし。揺らす頂点はすべて自由。固定したい部分を塗る。"
 
 #. Key:	TemplatePinned
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1749)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1749)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1533)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1533)
 msgctxt "ChiffonSettingEditor,TemplatePinned"
 msgid "All Pinned"
 msgstr "すべて固定"
 
 #. Key:	TemplatePinnedTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1750)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1750)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1534)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1534)
 msgctxt "ChiffonSettingEditor,TemplatePinnedTip"
 msgid "Start value 0: everything is pinned. Paint with Maximum or Replace to free parts."
 msgstr "開始値 0 で、すべて固定。自由にしたい部分を、合成方法「最大」か「上書き」の手塗りで塗る。"
 
-#. Key:	CacheRebuildSoon
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1789)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1789)
-msgctxt "ChiffonSettingEditor,CacheRebuildSoon"
-msgid "The mask changed. The cook cache will be rebuilt in a moment."
-msgstr "マスクが変わりました。まもなくクックキャッシュを再ビルドします。"
+#. Key:	CacheRebuildPending
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1545)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1545)
+msgctxt "ChiffonSettingEditor,CacheRebuildPending"
+msgid "Updating the cloth data in a moment."
+msgstr "まもなく布のデータを更新します。"
 
-#. Key:	CacheNoDeformer
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1803)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1803)
-msgctxt "ChiffonSettingEditor,CacheNoDeformer"
-msgid "Cannot rebuild {0}: no deformer uses both this setting and this cache. Add the setting to a deformer that lists the cache."
-msgstr "{0} を再ビルドできません。この設定とこのキャッシュの両方を使うデフォーマーがありません。このキャッシュを持つデフォーマーに、この設定を追加してください。"
+#. Key:	CacheBuildFailed
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1563)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1563)
+msgctxt "ChiffonSettingEditor,CacheBuildFailed"
+msgid "The cloth cannot be simulated yet: {0}"
+msgstr "まだ布を揺らせません: {0}"
 
-#. Key:	CacheRebuildFailed
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1811)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1811)
-msgctxt "ChiffonSettingEditor,CacheRebuildFailed"
-msgid "Rebuilding {0} failed: {1}"
-msgstr "{0} の再ビルドに失敗しました: {1}"
-
-#. Key:	CacheRebuilt
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1815)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1815)
-msgctxt "ChiffonSettingEditor,CacheRebuilt"
-msgid "Rebuilt {0} ({1} ms). Save it to keep the change."
-msgstr "{0} を再ビルドしました（{1} ms）。変更を残すには保存してください。"
-
-#. Key:	CacheRebuiltPaint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1818)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1818)
-msgctxt "ChiffonSettingEditor,CacheRebuiltPaint"
-msgid "{0} Unapplied painting is not in the cache yet; Apply writes it."
-msgstr "{0} 未適用の手塗りはまだキャッシュに入っていません。「メッシュに適用」で書き込まれます。"
-
-#. Key:	CacheStale
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1864)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1864)
-msgctxt "ChiffonSettingEditor,CacheStale"
-msgid "{0} is out of date: {1}"
-msgstr "{0} は古くなっています: {1}"
-
-#. Key:	AddPaintLayer
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1881)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1881)
-msgctxt "ChiffonSettingEditor,AddPaintLayer"
-msgid "Add Painted Value Layer"
-msgstr "「塗った値」レイヤーを追加"
+#. Key:	CacheBuilt
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1567)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1567)
+msgctxt "ChiffonSettingEditor,CacheBuilt"
+msgid "Cloth data up to date ({0} ms)."
+msgstr "布のデータは最新です（{0} ms）。"
 
 #. Key:	FillPaint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1903)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1903)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1586)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1586)
 msgctxt "ChiffonSettingEditor,FillPaint"
 msgid "Fill Chiffon Mask"
 msgstr "Chiffon マスクを塗りつぶす"
 
-#. Key:	RevertPaint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1920)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1920)
-msgctxt "ChiffonSettingEditor,RevertPaint"
-msgid "Revert Chiffon Mask"
-msgstr "Chiffon マスクを元に戻す"
-
-#. Key:	ApplyConfirm
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1933)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1933)
-msgctxt "ChiffonSettingEditor,ApplyConfirm"
-msgid "Write the painted values into the {0} channel of the vertex colors of {1} (LOD {2})?\n\nThis modifies the skeletal mesh asset. Save it afterwards to keep the change."
-msgstr "塗った値を {1}（LOD {2}）の頂点カラーの {0} チャンネルに書き込みますか？\n\nスケルタルメッシュのアセットを変更します。変更を残すには、あとで保存してください。"
-
-#. Key:	ApplyMismatch
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1945)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1945)
-msgctxt "ChiffonSettingEditor,ApplyMismatch"
-msgid "The mesh changed since the preview was loaded. Reopen the editor and paint again."
-msgstr "プレビューを読み込んだ後にメッシュが変わりました。エディタを開き直して、もう一度塗ってください。"
-
-#. Key:	ApplyPaint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1949)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1949)
-msgctxt "ChiffonSettingEditor,ApplyPaint"
-msgid "Apply Chiffon Mask To Mesh"
-msgstr "Chiffon マスクをメッシュに適用"
-
-#. Key:	Applied
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1993)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1993)
-msgctxt "ChiffonSettingEditor,Applied"
-msgid "Applied to {0}. {1}Save the mesh and the cook caches to keep the change."
-msgstr "{0} に反映しました。{1}変更を残すには、メッシュとクックキャッシュを保存してください。"
-
-#. Key:	TargetNone
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2059)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2059)
-msgctxt "ChiffonSettingEditor,TargetNone"
-msgid "No target mesh."
-msgstr "対象メッシュがありません。"
-
-#. Key:	TargetMesh
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2061)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2061)
-msgctxt "ChiffonSettingEditor,TargetMesh"
-msgid "Previewing {0}, LOD {1}."
-msgstr "{0}（LOD {1}）を表示中。"
-
-#. Key:	TargetAuto
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2064)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2064)
-msgctxt "ChiffonSettingEditor,TargetAuto"
-msgid "{0} Taken from cook cache {1}; set Target Mesh to make it explicit."
-msgstr "{0} クックキャッシュ {1} から取得しました。固定するには「対象メッシュ」を設定してください。"
-
-#. Key:	TargetNoCache
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2068)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2068)
-msgctxt "ChiffonSettingEditor,TargetNoCache"
-msgid "{0} No cook cache uses this mesh and LOD yet (Distance From Body layers need one)."
-msgstr "{0} このメッシュと LOD を使うクックキャッシュはまだありません（「素体からの距離」レイヤーには必要です）。"
+#. Key:	TargetSwing
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1608)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1608)
+msgctxt "ChiffonSettingEditor,TargetSwing"
+msgid "{0} on {1}, LOD {2}."
+msgstr "{0}（{1}、LOD {2}）"
 
 #. Key:	LegendModel
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2078)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2078)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1616)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1616)
 msgctxt "ChiffonSettingEditor,LegendModel"
 msgid "The mesh with its own materials."
 msgstr "メッシュを本来のマテリアルで表示します。"
 
 #. Key:	LegendSelection
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2080)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2080)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1618)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1618)
 msgctxt "ChiffonSettingEditor,LegendSelection"
 msgid "Orange: simulated. Red: simulated piece without a pinned vertex. Gray: not simulated."
 msgstr "オレンジ: 揺らす。赤: 固定点がないパーツ。灰色: 揺らさない。"
 
 #. Key:	LegendWeight
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2083)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2083)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1621)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1621)
 msgctxt "ChiffonSettingEditor,LegendWeight"
 msgid "Summed skin weight of {0}. Blue = 0, red = 1."
 msgstr "{0} のスキンウェイトの合計。青 = 0、赤 = 1。"
 
 #. Key:	LegendWeightNone
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2084)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2084)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1622)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1622)
 msgctxt "ChiffonSettingEditor,LegendWeightNone"
 msgid "No bones to show. Add bones to a Skin Weight layer or to Only Vertices Weighted To."
 msgstr "表示するボーンがありません。「スキンウェイト」レイヤーか「このボーンにウェイトがある頂点だけ」にボーンを追加してください。"
 
-#. Key:	LegendPainted
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2086)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2086)
-msgctxt "ChiffonSettingEditor,LegendPainted"
-msgid "Painted value ({0} channel). Blue = pinned (0), red = free (1). Darker: not simulated."
-msgstr "塗った値（{0} チャンネル）。青 = 固定（0）、赤 = 自由（1）。暗い部分: 揺らさない頂点。"
+#. Key:	LegendLayer
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1624)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1624)
+msgctxt "ChiffonSettingEditor,LegendLayer"
+msgid "One layer alone, before it is combined. Blue = pinned (0), red = free (1). Darker: not simulated."
+msgstr "レイヤー 1 つだけの値（重ねる前）。青 = 固定（0）、赤 = 自由（1）。暗い所: 揺らさない。"
 
 #. Key:	LegendMask
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2088)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2088)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1626)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1626)
 msgctxt "ChiffonSettingEditor,LegendMask"
 msgid "Blue = pinned to the skin (0), red = free (1). Gray: not simulated."
 msgstr "青 = スキンに固定（0）、赤 = 自由（1）。グレー: 揺らさない頂点。"
 
-#. Key:	ShowHeading
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2123)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2123)
-msgctxt "ChiffonSettingEditor,ShowHeading"
-msgid "Show"
-msgstr "表示"
-
-#. Key:	ViewFinal
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2130)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2130)
-msgctxt "ChiffonSettingEditor,ViewFinal"
-msgid "Final Mask"
-msgstr "最終マスク"
-
-#. Key:	ViewFinalTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2131)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2131)
-msgctxt "ChiffonSettingEditor,ViewFinalTip"
-msgid "Pin mask after all layers. This is what the simulation uses."
-msgstr "全レイヤーを合成したピン留めマスク。シミュレーションが使う値です。"
-
-#. Key:	ViewPreset
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2132)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2132)
-msgctxt "ChiffonSettingEditor,ViewPreset"
-msgid "Presets Only"
-msgstr "プリセットのみ"
-
-#. Key:	ViewPresetTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2133)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2133)
-msgctxt "ChiffonSettingEditor,ViewPresetTip"
-msgid "Pin mask from the non-painted layers only."
-msgstr "塗った値以外のレイヤーだけで作ったマスク。"
-
-#. Key:	ViewPainted
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2134)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2134)
-msgctxt "ChiffonSettingEditor,ViewPainted"
-msgid "Painted"
-msgstr "塗った値"
-
-#. Key:	ViewPaintedTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2135)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2135)
-msgctxt "ChiffonSettingEditor,ViewPaintedTip"
-msgid "The painted values that the Painted Value layer reads."
-msgstr "「塗った値」レイヤーが読む、手で塗った値。"
-
-#. Key:	ViewSelection
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2136)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2136)
-msgctxt "ChiffonSettingEditor,ViewSelection"
-msgid "Simulated"
-msgstr "揺らす頂点"
-
-#. Key:	ViewSelectionTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2137)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2137)
-msgctxt "ChiffonSettingEditor,ViewSelectionTip"
-msgid "Which vertices this setting simulates."
-msgstr "この設定が揺らす頂点。"
-
-#. Key:	ViewWeight
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2138)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2138)
-msgctxt "ChiffonSettingEditor,ViewWeight"
-msgid "Skin Weight"
-msgstr "スキンウェイト"
-
-#. Key:	ViewWeightTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2139)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2139)
-msgctxt "ChiffonSettingEditor,ViewWeightTip"
-msgid "Summed skin weight of the bones of the first Skin Weight layer, or of Only Vertices Weighted To."
-msgstr "最初の「スキンウェイト」レイヤー、または「このボーンにウェイトがある頂点だけ」のボーンのウェイト合計。"
-
-#. Key:	ViewModel
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2140)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2140)
-msgctxt "ChiffonSettingEditor,ViewModel"
-msgid "Model"
-msgstr "モデル"
-
-#. Key:	ViewModelTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2141)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2141)
-msgctxt "ChiffonSettingEditor,ViewModelTip"
-msgid "The mesh with its own materials."
-msgstr "メッシュを本来のマテリアルで表示します。"
-
-#. Key:	PresetsHeading
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2144)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2144)
-msgctxt "ChiffonSettingEditor,PresetsHeading"
-msgid "Mask Presets"
-msgstr "マスクのプリセット"
-
-#. Key:	TemplateButtonTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2149)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2149)
-msgctxt "ChiffonSettingEditor,TemplateButtonTip"
-msgid "Replaces the start value and all preset layers with a template. Painted layers and vertex colors are kept, except that a Replace painted layer is reset to neutral. Ctrl+Z undoes it."
-msgstr "開始値とプリセットのレイヤーを、テンプレートの内容に置き換える。手塗りのレイヤーと頂点カラーはそのまま（ただし「上書き」の手塗りは中立に戻す）。Ctrl+Z で戻せる。"
-
-#. Key:	TemplateButton
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2150)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2150)
-msgctxt "ChiffonSettingEditor,TemplateButton"
-msgid "Reset To Template"
-msgstr "テンプレートでリセット"
-
-#. Key:	PresetColumn
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2156)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2156)
-msgctxt "ChiffonSettingEditor,PresetColumn"
-msgid "Use"
-msgstr "使う"
-
-#. Key:	BlendColumn
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2157)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2157)
-msgctxt "ChiffonSettingEditor,BlendColumn"
-msgid "Combine"
-msgstr "合成方法"
-
-#. Key:	StrengthColumn
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2158)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2158)
-msgctxt "ChiffonSettingEditor,StrengthColumn"
-msgid "Strength"
-msgstr "強さ"
-
-#. Key:	PresetHeight
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2160)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2160)
-msgctxt "ChiffonSettingEditor,PresetHeight"
-msgid "Height"
-msgstr "高さ"
-
-#. Key:	PresetHeightTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2161)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2161)
-msgctxt "ChiffonSettingEditor,PresetHeightTip"
-msgid "Pinned high, free low. Added with the height range of the simulated part."
-msgstr "上を固定、下を自由にする。揺らす部分の高さの範囲で追加される。"
-
-#. Key:	PresetPieceRoot
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2163)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2163)
-msgctxt "ChiffonSettingEditor,PresetPieceRoot"
-msgid "Distance From Piece Root"
-msgstr "パーツの付け根からの距離"
-
-#. Key:	PresetPieceRootTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2164)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2164)
-msgctxt "ChiffonSettingEditor,PresetPieceRootTip"
-msgid "Pins every connected piece where it is attached (stitched pieces count as one). Added with Minimum, so it only pins more."
-msgstr "つながった各パーツを、取り付いている所で固定する（縫い合わせたパーツは 1 つとして数える）。「最小」で合成するので、固定を増やすだけになる。"
-
-#. Key:	PresetEdge
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2167)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2167)
-msgctxt "ChiffonSettingEditor,PresetEdge"
-msgid "Distance From Edge"
-msgstr "縁からの距離"
-
-#. Key:	PresetEdgeTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2168)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2168)
-msgctxt "ChiffonSettingEditor,PresetEdgeTip"
-msgid "Surface distance from the open edges of the simulated part."
-msgstr "揺らす部分の開いた縁からの、表面に沿った距離。"
-
-#. Key:	PresetBone
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2170)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2170)
-msgctxt "ChiffonSettingEditor,PresetBone"
-msgid "Distance From Bones"
-msgstr "ボーンからの距離"
-
-#. Key:	PresetBoneTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2171)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2171)
-msgctxt "ChiffonSettingEditor,PresetBoneTip"
-msgid "Distance to bones. Added with the bones of Only Vertices Weighted To; change them in Details."
-msgstr "ボーンまでの距離。「このボーンにウェイトがある頂点だけ」のボーンで追加される。ボーンは詳細パネルで変更する。"
-
-#. Key:	PresetWeight
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2173)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2173)
-msgctxt "ChiffonSettingEditor,PresetWeight"
-msgid "Skin Weight"
-msgstr "スキンウェイト"
-
-#. Key:	PresetWeightTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2174)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2174)
-msgctxt "ChiffonSettingEditor,PresetWeightTip"
-msgid "Summed skin weight of bones. Added with the bones of Only Vertices Weighted To; change them in Details."
-msgstr "ボーンのスキンウェイトの合計。「このボーンにウェイトがある頂点だけ」のボーンで追加される。ボーンは詳細パネルで変更する。"
-
-#. Key:	PresetBody
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2176)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2176)
-msgctxt "ChiffonSettingEditor,PresetBody"
-msgid "Distance From Body"
-msgstr "素体からの距離"
-
-#. Key:	PresetBodyTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2177)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2177)
-msgctxt "ChiffonSettingEditor,PresetBodyTip"
-msgid "Distance to the body mesh of the cook cache."
-msgstr "クックキャッシュの素体メッシュまでの距離。"
-
-#. Key:	PresetSlot
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2179)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2179)
-msgctxt "ChiffonSettingEditor,PresetSlot"
-msgid "Material Slot"
-msgstr "マテリアルスロット"
-
-#. Key:	PresetSlotTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2180)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2180)
-msgctxt "ChiffonSettingEditor,PresetSlotTip"
-msgid "1 inside the listed material slots, 0 elsewhere. Choose the slots in Details."
-msgstr "指定したマテリアルスロットの中は 1、それ以外は 0。スロットは詳細パネルで選ぶ。"
-
-#. Key:	PresetBonesHint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2184)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2184)
-msgctxt "ChiffonSettingEditor,PresetBonesHint"
-msgid "Bones and material slots of each layer are in Details > Pin Mask > Layers."
-msgstr "各レイヤーのボーンとマテリアルスロットは、Details の「ピン留めマスク」>「レイヤー」にあります。"
-
-#. Key:	PresetHiddenHint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2195)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2195)
-msgctxt "ChiffonSettingEditor,PresetHiddenHint"
-msgid "The painted layer is set to Replace, so preset changes do not show. Use Reset To Neutral (Paint) to see them again."
-msgstr "手塗りレイヤーが「上書き」なので、プリセットを変えても表示に出ません。「塗る」欄の「手塗りを中立に戻す」で、プリセットが効くようになります。"
-
-#. Key:	UnpinnedWarning
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2209)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2209)
-msgctxt "ChiffonSettingEditor,UnpinnedWarning"
-msgid "{0} of {1} pieces have no pinned vertex (mask 0). They hang only from Max Swing Distance, so they sink and stretch when it is large. They are red in the Simulated view."
-msgstr "{1} 個中 {0} 個のパーツに、固定された頂点（マスク 0）がありません。最大の揺れ幅だけでぶら下がるので、揺れ幅が大きいとずり落ちて伸びます。「揺らす範囲」の表示で赤く出ます。"
-
-#. Key:	FixUnpinned
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2216)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2216)
-msgctxt "ChiffonSettingEditor,FixUnpinned"
-msgid "Pin Each Piece At Its Root"
-msgstr "各パーツを付け根で固定"
-
-#. Key:	FixUnpinnedTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2217)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2217)
-msgctxt "ChiffonSettingEditor,FixUnpinnedTip"
-msgid "Adds a Distance From Piece Root layer (Minimum, pinned at 0 cm, free at 3 cm), or turns the existing one fully on. Choose how the root is found under the layer. Ctrl+Z undoes it."
-msgstr "「パーツの付け根からの距離」レイヤーを追加する（最小、0 cm で固定、3 cm で自由）。すでにあれば完全に有効にする。付け根の決め方はレイヤーの下で選ぶ。Ctrl+Z で元に戻せる。"
-
-#. Key:	MotionHeading
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2229)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2229)
-msgctxt "ChiffonSettingEditor,MotionHeading"
-msgid "Motion Preview"
-msgstr "動きのプレビュー"
-
-#. Key:	ViewNormal
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2241)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2241)
-msgctxt "ChiffonSettingEditor,ViewNormal"
-msgid "Normal"
-msgstr "通常"
-
-#. Key:	ViewNormalTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2242)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2242)
-msgctxt "ChiffonSettingEditor,ViewNormalTip"
-msgid "One model. Turn on With Cloth to simulate it."
-msgstr "モデルを 1 体だけ表示する。「揺れあり」をオンにすると揺らす。"
-
-#. Key:	ClothCompare
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2243)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2243)
-msgctxt "ChiffonSettingEditor,ClothCompare"
-msgid "Side By Side"
-msgstr "並べて比較"
-
-#. Key:	ClothCompareTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2244)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2244)
-msgctxt "ChiffonSettingEditor,ClothCompareTip"
-msgid "Normal skinning on the left, simulated on the right, in the same pose."
-msgstr "同じポーズで、左に通常のスキニング、右に揺れありを並べる。"
-
-#. Key:	WithClothTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2249)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2249)
-msgctxt "ChiffonSettingEditor,WithClothTip"
-msgid "Runs the cloth simulation with the settings of the cook cache. Off: plain skinning, as without the deformer. Side By Side always simulates the right model."
-msgstr "クックキャッシュの設定で揺れを計算する。オフにすると、デフォーマーなしと同じ通常のスキニングになる。「並べて比較」では、右のモデルが常に揺れる。"
-
-#. Key:	ClothOn
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2262)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2262)
-msgctxt "ChiffonSettingEditor,ClothOn"
-msgid "With Cloth"
-msgstr "揺れあり"
-
-#. Key:	AnimationTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2266)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2266)
-msgctxt "ChiffonSettingEditor,AnimationTip"
-msgid "Animation played in the preview. Only animations of the target mesh's skeleton are listed."
-msgstr "プレビューで再生するアニメーション。対象メッシュのスケルトンのアニメーションだけが表示される。"
-
-#. Key:	Animation
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2267)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2267)
-msgctxt "ChiffonSettingEditor,Animation"
-msgid "Animation"
-msgstr "アニメーション"
-
-#. Key:	AnimationSpeed
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2290)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2290)
-msgctxt "ChiffonSettingEditor,AnimationSpeed"
-msgid "Playback Speed"
-msgstr "再生速度"
-
-#. Key:	AnimationSpeedTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2291)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2291)
-msgctxt "ChiffonSettingEditor,AnimationSpeedTip"
-msgid "Play rate of the preview animation. 1 = normal, 0.5 = half speed. The cloth still simulates in real time, so slower playback means gentler motion."
-msgstr "プレビューのアニメーションの再生速度。1 = 通常、0.5 = 半分の速さ。布のシミュレーションは実時間のままなので、遅くすると動きもおだやかになる。"
-
-#. Key:	SwayAmplitude
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2293)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2293)
-msgctxt "ChiffonSettingEditor,SwayAmplitude"
-msgid "Sway (cm)"
-msgstr "左右の揺さぶり（cm）"
-
-#. Key:	SwayAmplitudeTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2294)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2294)
-msgctxt "ChiffonSettingEditor,SwayAmplitudeTip"
-msgid "Moves the preview from side to side so the cloth swings without an animation. 0 = off."
-msgstr "プレビューを左右に動かして、アニメーションなしでも布を揺らす。0 = オフ。"
-
-#. Key:	SwayPeriod
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2295)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2295)
-msgctxt "ChiffonSettingEditor,SwayPeriod"
-msgid "Sway Period (s)"
-msgstr "揺さぶりの周期（秒）"
-
-#. Key:	SwayPeriodTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2296)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2296)
-msgctxt "ChiffonSettingEditor,SwayPeriodTip"
-msgid "Time of one sway back and forth."
-msgstr "左右に 1 往復する時間。"
-
-#. Key:	Pause
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2304)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2304)
-msgctxt "ChiffonSettingEditor,Pause"
-msgid "Pause"
-msgstr "一時停止"
-
-#. Key:	Play
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2304)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2304)
-msgctxt "ChiffonSettingEditor,Play"
-msgid "Play"
-msgstr "再生"
-
-#. Key:	Restart
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2309)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2309)
-msgctxt "ChiffonSettingEditor,Restart"
-msgid "Restart"
-msgstr "最初から"
-
-#. Key:	RestartTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2310)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2310)
-msgctxt "ChiffonSettingEditor,RestartTip"
-msgid "Starts the animation and the simulation again from the beginning."
-msgstr "アニメーションとシミュレーションを最初からやり直す。"
-
-#. Key:	StopMotion
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2316)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2316)
-msgctxt "ChiffonSettingEditor,StopMotion"
-msgid "Reference Pose"
-msgstr "参照ポーズに戻す"
-
-#. Key:	StopMotionTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2317)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2317)
-msgctxt "ChiffonSettingEditor,StopMotionTip"
-msgid "Stops the animation, sway and simulation, and shows the mask colors again."
-msgstr "アニメーション・揺さぶり・シミュレーションを止めて、マスクの色表示に戻す。"
-
-#. Key:	CacheHeading
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2323)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2323)
-msgctxt "ChiffonSettingEditor,CacheHeading"
-msgid "Cook Cache"
-msgstr "クックキャッシュ"
-
-#. Key:	AutoRebuildTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2330)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2330)
-msgctxt "ChiffonSettingEditor,AutoRebuildTip"
-msgid "Rebuilds the cook cache of the preview shortly after a selection or mask change, so the simulation uses the new mask. The cache asset is modified; save it to keep the change."
-msgstr "対象頂点やマスクを変えると、少し待ってからプレビューのクックキャッシュを再ビルドし、新しいマスクで揺らす。キャッシュのアセットが変更されるので、残すには保存する。"
-
-#. Key:	AutoRebuild
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2333)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2333)
-msgctxt "ChiffonSettingEditor,AutoRebuild"
-msgid "Rebuild cache automatically"
-msgstr "キャッシュを自動で再ビルド"
-
-#. Key:	RebuildPreviewCache
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2337)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2337)
-msgctxt "ChiffonSettingEditor,RebuildPreviewCache"
-msgid "Rebuild Preview Cache"
-msgstr "プレビューのキャッシュを再ビルド"
-
-#. Key:	RebuildNowTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2338)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2338)
-msgctxt "ChiffonSettingEditor,RebuildNowTip"
-msgid "Rebuilds the cook cache used by the preview now."
-msgstr "プレビューで使っているクックキャッシュを、今すぐ再ビルドする。"
-
-#. Key:	RebuildLevelCaches
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2346)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2346)
-msgctxt "ChiffonSettingEditor,RebuildLevelCaches"
-msgid "Rebuild Caches In The Open Level"
-msgstr "開いているレベルのキャッシュを再ビルド"
-
-#. Key:	RebuildLevelCachesTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2347)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2347)
-msgctxt "ChiffonSettingEditor,RebuildLevelCachesTip"
-msgid "Rebuilds the out-of-date cook caches of characters in the open level that use this setting, so the level shows the new mask."
-msgstr "開いているレベルで、この揺れ設定を使うキャラクターの古いクックキャッシュを再ビルドし、新しいマスクを反映する。"
-
 #. Key:	AddLayer
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2366)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2366)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1770)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1770)
 msgctxt "ChiffonSettingEditor,AddLayer"
-msgid "Add Painted Value Layer"
-msgstr "「塗った値」レイヤーを追加"
+msgid "Add Chiffon Pin Layer"
+msgstr "Chiffon の固定レイヤーを追加"
 
-#. Key:	AddLayerTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2367)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2367)
-msgctxt "ChiffonSettingEditor,AddLayerTip"
-msgid "Painting needs a Painted Value layer. Adds one that multiplies the mask by the Red channel."
-msgstr "塗るには「塗った値」レイヤーが必要です。R チャンネルをマスクに乗算するレイヤーを追加します。"
+#. Key:	RemoveLayer
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1789)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1789)
+msgctxt "ChiffonSettingEditor,RemoveLayer"
+msgid "Remove Chiffon Pin Layer"
+msgstr "Chiffon の固定レイヤーを削除"
+
+#. Key:	MoveLayer
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1809)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1809)
+msgctxt "ChiffonSettingEditor,MoveLayer"
+msgid "Move Chiffon Pin Layer"
+msgstr "Chiffon の固定レイヤーを移動"
+
+#. Key:	ImportPaint
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1851)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1851)
+msgctxt "ChiffonSettingEditor,ImportPaint"
+msgid "Import Chiffon Painted Values"
+msgstr "Chiffon の塗った値を取り込む"
+
+#. Key:	LayerDragTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1897)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1897)
+msgctxt "ChiffonSettingEditor,LayerDragTip"
+msgid "Drag to change the order of the layers."
+msgstr "ドラッグでレイヤーの順番を変える。"
+
+#. Key:	LayerSoloTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1902)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1902)
+msgctxt "ChiffonSettingEditor,LayerSoloTip"
+msgid "Shows only this layer's own value in the preview. Click again to go back to the final mask."
+msgstr "プレビューに、このレイヤーだけの値を出す。もう一度押すと最終マスクに戻る。"
+
+#. Key:	LayerEnabledTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1913)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1913)
+msgctxt "ChiffonSettingEditor,LayerEnabledTip"
+msgid "Off = this layer is skipped."
+msgstr "オフ = このレイヤーを使わない。"
+
+#. Key:	SetLayerEnabled
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1919)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1919)
+msgctxt "ChiffonSettingEditor,SetLayerEnabled"
+msgid "Turn Chiffon Pin Layer On Or Off"
+msgstr "Chiffon の固定レイヤーのオン/オフ"
+
+#. Key:	LayerBlendTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1935)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1935)
+msgctxt "ChiffonSettingEditor,LayerBlendTip"
+msgid "How this layer combines with the result of the layers above it. Multiply: pins add up. Minimum: only pins more. Maximum: only frees more. Replace: this layer alone."
+msgstr "上のレイヤーまでの結果への重ね方。乗算: 固定を重ねていく。最小: 固定を増やすだけ。最大: 自由を増やすだけ。置き換え: このレイヤーだけにする。"
+
+#. Key:	SetPresetBlend
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1944)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1944)
+msgctxt "ChiffonSettingEditor,SetPresetBlend"
+msgid "Change Chiffon Mask Combine"
+msgstr "Chiffon マスクの合成方法を変更"
+
+#. Key:	LayerRemoveTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1954)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1954)
+msgctxt "ChiffonSettingEditor,LayerRemoveTip"
+msgid "Removes this layer. Ctrl+Z brings it back."
+msgstr "このレイヤーを削除する。Ctrl+Z で戻せる。"
+
+#. Key:	AddLayerSection
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1967)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1967)
+msgctxt "ChiffonSettingEditor,AddLayerSection"
+msgid "Add Layer"
+msgstr "レイヤーを追加"
+
+#. Key:	BrushHeading
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1982)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1982)
+msgctxt "ChiffonSettingEditor,BrushHeading"
+msgid "Paint"
+msgstr "塗る"
+
+#. Key:	PaintModeTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1987)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1987)
+msgctxt "ChiffonSettingEditor,PaintModeTip"
+msgid "Left drag in the preview paints the selected layer. Painting works in the reference pose."
+msgstr "プレビューを左ドラッグすると、選んだレイヤーを塗れる。塗れるのは参照ポーズのとき。"
 
 #. Key:	PaintMode
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2384)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2384)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1990)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1990)
 msgctxt "ChiffonSettingEditor,PaintMode"
 msgid "Paint in the preview"
 msgstr "プレビューで塗る"
 
 #. Key:	BrushPaint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2391)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2391)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1997)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1997)
 msgctxt "ChiffonSettingEditor,BrushPaint"
 msgid "Paint"
 msgstr "塗る"
 
 #. Key:	BrushPaintTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2392)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2392)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1998)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1998)
 msgctxt "ChiffonSettingEditor,BrushPaintTip"
 msgid "Moves values toward Brush Value."
 msgstr "値を「ブラシの値」に近づけます。"
 
 #. Key:	BrushSmooth
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2393)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2393)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1999)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1999)
 msgctxt "ChiffonSettingEditor,BrushSmooth"
 msgid "Smooth"
 msgstr "ぼかす"
 
 #. Key:	BrushSmoothTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2394)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2394)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2000)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2000)
 msgctxt "ChiffonSettingEditor,BrushSmoothTip"
 msgid "Averages values with neighboring vertices."
 msgstr "隣の頂点と値を平均します。"
 
 #. Key:	BrushValue
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2396)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2396)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2002)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2002)
 msgctxt "ChiffonSettingEditor,BrushValue"
 msgid "Brush Value"
 msgstr "ブラシの値"
 
 #. Key:	BrushValueTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2397)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2397)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2003)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2003)
 msgctxt "ChiffonSettingEditor,BrushValueTip"
 msgid "0 = pinned, 1 = free. Hold Shift to paint the opposite value."
 msgstr "0 = 固定、1 = 自由。Shift を押しながら塗ると反対の値になります。"
 
 #. Key:	BrushRadius
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2398)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2398)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2004)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2004)
 msgctxt "ChiffonSettingEditor,BrushRadius"
 msgid "Brush Radius (cm)"
 msgstr "ブラシ半径（cm）"
 
 #. Key:	BrushRadiusTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2399)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2399)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2005)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2005)
 msgctxt "ChiffonSettingEditor,BrushRadiusTip"
 msgid "Radius in reference-pose centimeters. [ and ] change it in the preview."
 msgstr "参照ポーズでの半径（cm）。プレビューでは [ と ] で変えられます。"
 
 #. Key:	BrushStrength
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2400)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2400)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2006)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2006)
 msgctxt "ChiffonSettingEditor,BrushStrength"
 msgid "Brush Strength"
 msgstr "ブラシの強さ"
 
 #. Key:	BrushStrengthTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2401)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2401)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2007)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2007)
 msgctxt "ChiffonSettingEditor,BrushStrengthTip"
 msgid "How much one dab moves the value."
 msgstr "1 回塗ったときに値が動く量。"
 
 #. Key:	Fill
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2407)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2407)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2013)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2013)
 msgctxt "ChiffonSettingEditor,Fill"
 msgid "Fill With Brush Value"
 msgstr "ブラシの値で塗りつぶす"
 
-#. Key:	Revert
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2413)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2413)
-msgctxt "ChiffonSettingEditor,Revert"
-msgid "Revert"
-msgstr "元に戻す"
-
-#. Key:	RevertTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2414)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2414)
-msgctxt "ChiffonSettingEditor,RevertTip"
-msgid "Discard unapplied painting and reload the mesh's vertex colors."
-msgstr "適用していない塗りを破棄し、メッシュの頂点カラーを読み直します。"
-
 #. Key:	ResetNeutral
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2424)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2424)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2017)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2017)
 msgctxt "ChiffonSettingEditor,ResetNeutral"
 msgid "Reset To Neutral"
 msgstr "手塗りを中立に戻す"
 
 #. Key:	ResetNeutralTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2425)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2425)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2018)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2018)
 msgctxt "ChiffonSettingEditor,ResetNeutralTip"
 msgid "Sets every painted value so that painting has no effect (1 for Multiply and Minimum, 0 for Maximum; a Replace layer is switched to Multiply). The mask becomes the preset result."
 msgstr "手塗りの値を、効果が出ない値にする（乗算・最小は 1、最大は 0。上書きのレイヤーは乗算に戻す）。マスクはプリセットの結果だけになる。"
 
 #. Key:	FromPresets
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2431)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2431)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2023)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2023)
 msgctxt "ChiffonSettingEditor,FromPresets"
 msgid "Start From Presets"
 msgstr "プリセットから塗り直す"
 
 #. Key:	FromPresetsTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2432)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2432)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2024)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2024)
 msgctxt "ChiffonSettingEditor,FromPresetsTip"
 msgid "Copies the preset result into the painted values and sets the painted layer to Replace, so you can touch up the preset shape by hand."
 msgstr "プリセットの結果を手塗りに写し、手塗りレイヤーを「上書き」にする。プリセットの形を下書きにして、手で修正できる。"
 
-#. Key:	Apply
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2439)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2439)
-msgctxt "ChiffonSettingEditor,Apply"
-msgid "Apply To Mesh And Rebuild Caches"
-msgstr "メッシュに適用してキャッシュを再ビルド"
+#. Key:	ImportPaintTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2032)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2032)
+msgctxt "ChiffonSettingEditor,ImportPaintTip"
+msgid "Replaces the painted values of this layer with one channel of the mesh's vertex colors (black = pinned, white = free), for values painted in another tool."
+msgstr "このレイヤーの塗った値を、メッシュの頂点カラーの 1 チャンネルで置き換える（黒 = 固定、白 = 自由）。ほかのツールで塗った値を使うとき用。"
 
-#. Key:	ApplyTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2440)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2440)
-msgctxt "ChiffonSettingEditor,ApplyTip"
-msgid "Writes the painted values into the target mesh's vertex colors and rebuilds the cook caches that use this setting."
-msgstr "塗った値を対象メッシュの頂点カラーに書き込み、この設定を使うクックキャッシュを再ビルドします。"
+#. Key:	SwingUnnamed
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2058)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2058)
+msgctxt "ChiffonSettingEditor,SwingUnnamed"
+msgid "Swing {0}"
+msgstr "揺れ {0}"
 
-#. Key:	ToolkitName
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(442)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(442)
-msgctxt "ChiffonSettingEditor,ToolkitName"
-msgid "Chiffon Setting Editor"
-msgstr "Chiffon 揺れ設定エディタ"
+#. Key:	AddSwing
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2181)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2181)
+msgctxt "ChiffonSettingEditor,AddSwing"
+msgid "Add Chiffon Swing"
+msgstr "Chiffon の揺れを追加"
 
-#. Key:	WorkspaceMenu
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(457)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(457)
-msgctxt "ChiffonSettingEditor,WorkspaceMenu"
-msgid "Chiffon Setting"
-msgstr "Chiffon 揺れ設定"
+#. Key:	DuplicateSwing
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2204)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2204)
+msgctxt "ChiffonSettingEditor,DuplicateSwing"
+msgid "Copy Chiffon Swing"
+msgstr "Chiffon の揺れをコピー"
+
+#. Key:	RemoveSwing
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2225)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2225)
+msgctxt "ChiffonSettingEditor,RemoveSwing"
+msgid "Remove Chiffon Swing"
+msgstr "Chiffon の揺れを削除"
+
+#. Key:	MoveSwing
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2245)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2245)
+msgctxt "ChiffonSettingEditor,MoveSwing"
+msgid "Move Chiffon Swing"
+msgstr "Chiffon の揺れを移動"
+
+#. Key:	SwingDragTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2287)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2287)
+msgctxt "ChiffonSettingEditor,SwingDragTip"
+msgid "Drag to change the order. A vertex claimed by several swings belongs to the upper one."
+msgstr "ドラッグで順番を変える。複数の揺れに含まれる頂点は、上の揺れに入る。"
+
+#. Key:	SwingRenameTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2292)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2292)
+msgctxt "ChiffonSettingEditor,SwingRenameTip"
+msgid "Double-click to rename."
+msgstr "ダブルクリックで名前を変える。"
+
+#. Key:	RenameSwing
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2300)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2300)
+msgctxt "ChiffonSettingEditor,RenameSwing"
+msgid "Rename Chiffon Swing"
+msgstr "Chiffon の揺れの名前を変更"
+
+#. Key:	SwingRemoveTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2310)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2310)
+msgctxt "ChiffonSettingEditor,SwingRemoveTip"
+msgid "Removes this swing. Ctrl+Z brings it back."
+msgstr "この揺れを削除する。Ctrl+Z で戻せる。"
+
+#. Key:	AddSwingSection
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2326)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2326)
+msgctxt "ChiffonSettingEditor,AddSwingSection"
+msgid "New Swing"
+msgstr "新しい揺れ"
+
+#. Key:	SwingEmpty
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2330)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2330)
+msgctxt "ChiffonSettingEditor,SwingEmpty"
+msgid "Empty"
+msgstr "空"
+
+#. Key:	SwingEmptyTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2330)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2330)
+msgctxt "ChiffonSettingEditor,SwingEmptyTip"
+msgid "No pin layers; everything is free until you add layers or paint."
+msgstr "固定レイヤーなし。レイヤーを足すか塗るまで、全部が自由になる。"
+
+#. Key:	CopySwingSection
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2332)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2332)
+msgctxt "ChiffonSettingEditor,CopySwingSection"
+msgid "Copy"
+msgstr "コピー"
+
+#. Key:	SwingDuplicate
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2333)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2333)
+msgctxt "ChiffonSettingEditor,SwingDuplicate"
+msgid "Duplicate The Selected Swing"
+msgstr "選んだ揺れを複製"
+
+#. Key:	SwingDuplicateTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2333)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2333)
+msgctxt "ChiffonSettingEditor,SwingDuplicateTip"
+msgid "Adds a copy of the selected swing."
+msgstr "選んだ揺れのコピーを足す。"
+
+#. Key:	SwingCopyFrom
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2335)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2335)
+msgctxt "ChiffonSettingEditor,SwingCopyFrom"
+msgid "Copy From Another Character"
+msgstr "ほかのキャラクターからコピー"
+
+#. Key:	SwingCopyFromTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2335)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2335)
+msgctxt "ChiffonSettingEditor,SwingCopyFromTip"
+msgid "Adds copies of all swings of another Chiffon asset. Remove the ones you do not need."
+msgstr "ほかの Chiffon アセットの揺れを、すべてコピーして足す。いらないものは削除する。"
+
+#. Key:	CopySwings
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2349)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2349)
+msgctxt "ChiffonSettingEditor,CopySwings"
+msgid "Copy Chiffon Swings"
+msgstr "Chiffon の揺れをコピー"
+
+#. Key:	SwingsHeading
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2392)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2392)
+msgctxt "ChiffonSettingEditor,SwingsHeading"
+msgid "Swings"
+msgstr "揺れ"
+
+#. Key:	AddSwingButton
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2397)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2397)
+msgctxt "ChiffonSettingEditor,AddSwingButton"
+msgid "Add"
+msgstr "追加"
+
+#. Key:	SwingsHint
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2408)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2408)
+msgctxt "ChiffonSettingEditor,SwingsHint"
+msgid "One swing per part that moves by itself (skirt, ribbon, sleeves). Select one to edit it on the right."
+msgstr "別々に動く部分（スカート、リボン、袖）ごとに揺れを 1 つ作る。選ぶと右側で編集できる。"
+
+#. Key:	CharacterHeading
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2410)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2410)
+msgctxt "ChiffonSettingEditor,CharacterHeading"
+msgid "Character"
+msgstr "キャラクター"
+
+#. Key:	CollideWithSwings
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2427)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2427)
+msgctxt "ChiffonSettingEditor,CollideWithSwings"
+msgid "Collide with these swings"
+msgstr "衝突する揺れ"
+
+#. Key:	CollideWithSwingsTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2428)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2428)
+msgctxt "ChiffonSettingEditor,CollideWithSwingsTip"
+msgid "This swing is pushed out of the triangles of the checked swings (for example an apron over a skirt)."
+msgstr "チェックした揺れの三角形から、この揺れを押し出す（例: スカートの上のエプロン）。"
+
+#. Key:	SetCollideWith
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2446)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2446)
+msgctxt "ChiffonSettingEditor,SetCollideWith"
+msgid "Change Chiffon Swing Collision"
+msgstr "Chiffon の揺れの衝突相手を変更"
+
+#. Key:	LayersHeading
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2496)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2496)
+msgctxt "ChiffonSettingEditor,LayersHeading"
+msgid "Pin Layers"
+msgstr "固定レイヤー"
+
+#. Key:	TemplateButtonTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2501)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2501)
+msgctxt "ChiffonSettingEditor,TemplateButtonTip"
+msgid "Replaces the start value and all preset layers with a template. Painted layers are kept, except that a Replace painted layer is reset to neutral. Ctrl+Z undoes it."
+msgstr "開始値とすべてのプリセットレイヤーを、テンプレートで置き換える。手塗りレイヤーは残るが、「置き換え」の手塗りレイヤーは効果なしの値に戻す。Ctrl+Z で元に戻せる。"
+
+#. Key:	TemplateButton
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2502)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2502)
+msgctxt "ChiffonSettingEditor,TemplateButton"
+msgid "Reset To Template"
+msgstr "テンプレートでリセット"
+
+#. Key:	AddLayerButton
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2509)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2509)
+msgctxt "ChiffonSettingEditor,AddLayerButton"
+msgid "Add Layer"
+msgstr "レイヤーを追加"
+
+#. Key:	LayerOrderHint
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2520)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2520)
+msgctxt "ChiffonSettingEditor,LayerOrderHint"
+msgid "Layers combine from top to bottom, starting from the start value. Painted layers always come after the others. 0 = pinned, 1 = free."
+msgstr "レイヤーは開始値から始めて、上から順に重ねる。手塗りレイヤーは、いつもほかのレイヤーの後になる。0 = 固定、1 = 自由。"
+
+#. Key:	TabRange
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2568)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2568)
+msgctxt "ChiffonSettingEditor,TabRange"
+msgid "1 Range"
+msgstr "1 範囲"
+
+#. Key:	TabRangeTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2569)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2569)
+msgctxt "ChiffonSettingEditor,TabRangeTip"
+msgid "Which vertices swing."
+msgstr "どの頂点を揺らすか。"
+
+#. Key:	TabPin
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2570)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2570)
+msgctxt "ChiffonSettingEditor,TabPin"
+msgid "2 Pin"
+msgstr "2 固定"
+
+#. Key:	TabPinTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2571)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2571)
+msgctxt "ChiffonSettingEditor,TabPinTip"
+msgid "Where the cloth is pinned to the skin and where it is free: layers and painting."
+msgstr "布をどこでスキンに固定し、どこを自由にするか。レイヤーと手塗りで決める。"
+
+#. Key:	TabMotion
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2572)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2572)
+msgctxt "ChiffonSettingEditor,TabMotion"
+msgid "3 Motion"
+msgstr "3 動き"
+
+#. Key:	TabMotionTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2573)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2573)
+msgctxt "ChiffonSettingEditor,TabMotionTip"
+msgid "How the cloth moves: softness, swing distance, damping."
+msgstr "布の動き方。やわらかさ、揺れ幅、減衰。"
+
+#. Key:	TabCollision
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2574)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2574)
+msgctxt "ChiffonSettingEditor,TabCollision"
+msgid "4 Collision"
+msgstr "4 衝突"
+
+#. Key:	TabCollisionTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2575)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2575)
+msgctxt "ChiffonSettingEditor,TabCollisionTip"
+msgid "What the cloth collides with. The preview shows the collision capsules."
+msgstr "布が何と衝突するか。プレビューに衝突用のカプセルが出る。"
+
+#. Key:	ViewFinal
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2584)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2584)
+msgctxt "ChiffonSettingEditor,ViewFinal"
+msgid "Final Mask"
+msgstr "最終マスク"
+
+#. Key:	ViewFinalTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2585)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2585)
+msgctxt "ChiffonSettingEditor,ViewFinalTip"
+msgid "Pin mask after all layers. This is what the simulation uses."
+msgstr "全レイヤーを合成したピン留めマスク。シミュレーションが使う値です。"
+
+#. Key:	ViewPreset
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2586)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2586)
+msgctxt "ChiffonSettingEditor,ViewPreset"
+msgid "Presets Only"
+msgstr "プリセットのみ"
+
+#. Key:	ViewPresetTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2587)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2587)
+msgctxt "ChiffonSettingEditor,ViewPresetTip"
+msgid "Pin mask from the non-painted layers only."
+msgstr "塗った値以外のレイヤーだけで作ったマスク。"
+
+#. Key:	ViewLayer
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2588)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2588)
+msgctxt "ChiffonSettingEditor,ViewLayer"
+msgid "Selected Layer"
+msgstr "選んだレイヤー"
+
+#. Key:	ViewLayerTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2589)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2589)
+msgctxt "ChiffonSettingEditor,ViewLayerTip"
+msgid "The value of one layer alone, before it is combined. The eye button of a layer chooses it."
+msgstr "レイヤー 1 つだけの値（重ねる前）。レイヤーの目のボタンで選ぶ。"
+
+#. Key:	ViewSelection
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2590)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2590)
+msgctxt "ChiffonSettingEditor,ViewSelection"
+msgid "Simulated"
+msgstr "揺らす頂点"
+
+#. Key:	ViewSelectionTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2591)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2591)
+msgctxt "ChiffonSettingEditor,ViewSelectionTip"
+msgid "Which vertices this setting simulates."
+msgstr "この設定が揺らす頂点。"
+
+#. Key:	ViewWeight
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2592)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2592)
+msgctxt "ChiffonSettingEditor,ViewWeight"
+msgid "Skin Weight"
+msgstr "スキンウェイト"
+
+#. Key:	ViewWeightTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2593)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2593)
+msgctxt "ChiffonSettingEditor,ViewWeightTip"
+msgid "Summed skin weight of the bones of the first Skin Weight layer, or of Only Vertices Weighted To."
+msgstr "最初の「スキンウェイト」レイヤー、または「このボーンにウェイトがある頂点だけ」のボーンのウェイト合計。"
+
+#. Key:	ViewModel
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2594)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2594)
+msgctxt "ChiffonSettingEditor,ViewModel"
+msgid "Model"
+msgstr "モデル"
+
+#. Key:	ViewModelTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2595)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2595)
+msgctxt "ChiffonSettingEditor,ViewModelTip"
+msgid "The mesh with its own materials."
+msgstr "メッシュを本来のマテリアルで表示します。"
+
+#. Key:	Pause
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2652)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2652)
+msgctxt "ChiffonSettingEditor,Pause"
+msgid "Pause"
+msgstr "一時停止"
+
+#. Key:	Play
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2652)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2652)
+msgctxt "ChiffonSettingEditor,Play"
+msgid "Play"
+msgstr "再生"
+
+#. Key:	Restart
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2657)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2657)
+msgctxt "ChiffonSettingEditor,Restart"
+msgid "Restart"
+msgstr "最初から"
+
+#. Key:	RestartTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2658)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2658)
+msgctxt "ChiffonSettingEditor,RestartTip"
+msgid "Starts the animation and the simulation again from the beginning."
+msgstr "アニメーションとシミュレーションを最初からやり直す。"
+
+#. Key:	StopMotion
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2664)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2664)
+msgctxt "ChiffonSettingEditor,StopMotion"
+msgid "Reference Pose"
+msgstr "参照ポーズに戻す"
+
+#. Key:	StopMotionTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2665)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2665)
+msgctxt "ChiffonSettingEditor,StopMotionTip"
+msgid "Stops the animation, sway and simulation, and shows the mask colors again."
+msgstr "アニメーション・揺さぶり・シミュレーションを止めて、マスクの色表示に戻す。"
+
+#. Key:	AnimationTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2672)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2672)
+msgctxt "ChiffonSettingEditor,AnimationTip"
+msgid "Animation played in the preview. Only animations of the target mesh's skeleton are listed."
+msgstr "プレビューで再生するアニメーション。対象メッシュのスケルトンのアニメーションだけが表示される。"
+
+#. Key:	AnimationSpeedShort
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2694)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2694)
+msgctxt "ChiffonSettingEditor,AnimationSpeedShort"
+msgid "Speed"
+msgstr "速度"
+
+#. Key:	AnimationSpeedTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2695)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2695)
+msgctxt "ChiffonSettingEditor,AnimationSpeedTip"
+msgid "Play rate of the preview animation. 1 = normal, 0.5 = half speed. The cloth still simulates in real time, so slower playback means gentler motion."
+msgstr "プレビューのアニメーションの再生速度。1 = 通常、0.5 = 半分の速さ。布のシミュレーションは実時間のままなので、遅くすると動きもおだやかになる。"
+
+#. Key:	SwayAmplitude
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2697)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2697)
+msgctxt "ChiffonSettingEditor,SwayAmplitude"
+msgid "Sway (cm)"
+msgstr "左右の揺さぶり（cm）"
+
+#. Key:	SwayAmplitudeTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2698)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2698)
+msgctxt "ChiffonSettingEditor,SwayAmplitudeTip"
+msgid "Moves the preview from side to side so the cloth swings without an animation. 0 = off."
+msgstr "プレビューを左右に動かして、アニメーションなしでも布を揺らす。0 = オフ。"
+
+#. Key:	SwayPeriod
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2699)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2699)
+msgctxt "ChiffonSettingEditor,SwayPeriod"
+msgid "Sway Period (s)"
+msgstr "揺さぶりの周期（秒）"
+
+#. Key:	SwayPeriodTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2700)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2700)
+msgctxt "ChiffonSettingEditor,SwayPeriodTip"
+msgid "Time of one sway back and forth."
+msgstr "左右に 1 往復する時間。"
+
+#. Key:	WithClothTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2704)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2704)
+msgctxt "ChiffonSettingEditor,WithClothTip"
+msgid "Runs the cloth simulation with the settings of the cook cache. Off: plain skinning, as without the deformer. Side By Side always simulates the right model."
+msgstr "クックキャッシュの設定で揺れを計算する。オフにすると、デフォーマーなしと同じ通常のスキニングになる。「並べて比較」では、右のモデルが常に揺れる。"
+
+#. Key:	ClothOn
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2717)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2717)
+msgctxt "ChiffonSettingEditor,ClothOn"
+msgid "With Cloth"
+msgstr "揺れあり"
+
+#. Key:	ViewNormal
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2730)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2730)
+msgctxt "ChiffonSettingEditor,ViewNormal"
+msgid "Normal"
+msgstr "通常"
+
+#. Key:	ViewNormalTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2731)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2731)
+msgctxt "ChiffonSettingEditor,ViewNormalTip"
+msgid "One model. Turn on With Cloth to simulate it."
+msgstr "モデルを 1 体だけ表示する。「揺れあり」をオンにすると揺らす。"
+
+#. Key:	ClothCompare
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2732)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2732)
+msgctxt "ChiffonSettingEditor,ClothCompare"
+msgid "Side By Side"
+msgstr "並べて比較"
+
+#. Key:	ClothCompareTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2733)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2733)
+msgctxt "ChiffonSettingEditor,ClothCompareTip"
+msgid "Normal skinning on the left, simulated on the right, in the same pose."
+msgstr "同じポーズで、左に通常のスキニング、右に揺れありを並べる。"
+
+#. Key:	IssueSummary
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2795)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2795)
+msgctxt "ChiffonSettingEditor,IssueSummary"
+msgid "{0} of {1} vertices simulated: {2} pinned, {3} in between, {4} free. Pieces: {5}."
+msgstr "{1} 頂点中 {0} 頂点を揺らす: 固定 {2}、途中 {3}、自由 {4}。パーツ: {5}。"
+
+#. Key:	IssueNone
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2803)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2803)
+msgctxt "ChiffonSettingEditor,IssueNone"
+msgid "No problems"
+msgstr "問題なし"
+
+#. Key:	IssueNothingSelected
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2809)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2809)
+msgctxt "ChiffonSettingEditor,IssueNothingSelected"
+msgid "No vertex is simulated. Check the Range step."
+msgstr "揺らす頂点がありません。「範囲」ステップを確認してください。"
+
+#. Key:	UnpinnedWarning
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2814)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2814)
+msgctxt "ChiffonSettingEditor,UnpinnedWarning"
+msgid "{0} of {1} pieces have no pinned vertex (mask 0). They hang only from Max Swing Distance, so they sink and stretch when it is large. They are red in the Simulated view."
+msgstr "{1} 個中 {0} 個のパーツに、固定された頂点（マスク 0）がありません。最大の揺れ幅だけでぶら下がるので、揺れ幅が大きいとずり落ちて伸びます。「揺らす範囲」の表示で赤く出ます。"
+
+#. Key:	FixUnpinned
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2818)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2818)
+msgctxt "ChiffonSettingEditor,FixUnpinned"
+msgid "Pin Each Piece At Its Root"
+msgstr "各パーツを付け根で固定"
+
+#. Key:	FixUnpinnedTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2819)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2819)
+msgctxt "ChiffonSettingEditor,FixUnpinnedTip"
+msgid "Adds a Distance From Piece Root layer (Minimum, pinned at 0 cm, free at 3 cm), or turns the existing one fully on. Choose how the root is found under the layer. Ctrl+Z undoes it."
+msgstr "「パーツの付け根からの距離」レイヤーを追加する（最小、0 cm で固定、3 cm で自由）。すでにあれば完全に有効にする。付け根の決め方はレイヤーの下で選ぶ。Ctrl+Z で元に戻せる。"
+
+#. Key:	IssueRebuild
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2822)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2822)
+msgctxt "ChiffonSettingEditor,IssueRebuild"
+msgid "Rebuild"
+msgstr "再ビルド"
+
+#. Key:	RebuildNowTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2822)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2822)
+msgctxt "ChiffonSettingEditor,RebuildNowTip"
+msgid "Rebuilds the cook cache used by the preview now."
+msgstr "プレビューで使っているクックキャッシュを、今すぐ再ビルドする。"
+
+#. Key:	IssueNoPhysicsAssetSet
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2827)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2827)
+msgctxt "ChiffonSettingEditor,IssueNoPhysicsAssetSet"
+msgid "The mesh has no physics asset, so the preview has no capsules to collide with. Set Physics Asset (Character, on the left), or the character's own is used in the level."
+msgstr "メッシュに Physics Asset がないので、プレビューに衝突するカプセルがありません。Physics Asset（左の「キャラクター」）を設定してください。設定しない場合、レベルではキャラクター自身のものが使われます。"
+
+#. Key:	IssueParticles
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2832)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2832)
+msgctxt "ChiffonSettingEditor,IssueParticles"
+msgid "{0} particles are simulated on this mesh. The target is about 10,000."
+msgstr "このメッシュで {0} 個の粒子を揺らしています。目安は約 10,000 個です。"
+
+#. Key:	IssueTopology
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2837)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2837)
+msgctxt "ChiffonSettingEditor,IssueTopology"
+msgid "The simulated part has {0} non-manifold edges and {1} degenerate triangles. Bending is skipped there."
+msgstr "揺らす部分に、非多様体の辺が {0} 本、つぶれた三角形が {1} 個あります。そこでは曲げを計算しません。"
+
+#. Key:	LayerCategory
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(328)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(328)
+msgctxt "ChiffonSettingEditor,LayerCategory"
+msgid "Selected Layer"
+msgstr "選んだレイヤー"
+
+#. Key:	EditorName
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(491)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(491)
+msgctxt "ChiffonSettingEditor,EditorName"
+msgid "Chiffon Editor"
+msgstr "Chiffon エディタ"
+
+#. Key:	WorkspaceMenuName
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(506)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(506)
+msgctxt "ChiffonSettingEditor,WorkspaceMenuName"
+msgid "Chiffon"
+msgstr "Chiffon"
 
 #. Key:	ViewportTab
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(460)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(460)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(509)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(509)
 msgctxt "ChiffonSettingEditor,ViewportTab"
 msgid "Preview"
 msgstr "プレビュー"
 
-#. Key:	MaskTab
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(463)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(463)
-msgctxt "ChiffonSettingEditor,MaskTab"
-msgid "Mask"
-msgstr "マスク"
+#. Key:	SwingsTab
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(512)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(512)
+msgctxt "ChiffonSettingEditor,SwingsTab"
+msgid "Swings"
+msgstr "揺れ"
 
-#. Key:	MotionTab
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(466)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(466)
-msgctxt "ChiffonSettingEditor,MotionTab"
-msgid "Motion"
-msgstr "動き"
+#. Key:	InspectorTab
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(515)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(515)
+msgctxt "ChiffonSettingEditor,InspectorTab"
+msgid "Swing"
+msgstr "揺れ"
 
-#. Key:	PaintTabLabel
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(469)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(469)
-msgctxt "ChiffonSettingEditor,PaintTabLabel"
-msgid "Paint"
-msgstr "手塗り"
-
-#. Key:	DetailsTab
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(472)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(472)
-msgctxt "ChiffonSettingEditor,DetailsTab"
-msgid "Details"
-msgstr "詳細"
-
-#. Key:	NoTarget
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(594)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(594)
-msgctxt "ChiffonSettingEditor,NoTarget"
-msgid "Set Target Mesh (Target category) to preview and paint this setting."
-msgstr "プレビューして塗るには、「対象」カテゴリで「対象メッシュ」を設定してください。"
+#. Key:	NoMesh
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(599)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(599)
+msgctxt "ChiffonSettingEditor,NoMesh"
+msgid "Set the character's mesh (Character, on the left)."
+msgstr "キャラクターのメッシュを設定してください（左の「キャラクター」）。"
 
 #. Key:	ReadFailed
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(600)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(600)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(605)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(605)
 msgctxt "ChiffonSettingEditor,ReadFailed"
 msgid "Cannot read {0} LOD {1}: {2}"
 msgstr "{0} の LOD {1} を読めません: {2}"
 
+#. Key:	NoSwing
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(676)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(676)
+msgctxt "ChiffonSettingEditor,NoSwing"
+msgid "Add a swing (Swings, on the left)."
+msgstr "揺れを追加してください（左の「揺れ」）。"
+
 #. Key:	Summary
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(724)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(724)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(696)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(696)
 msgctxt "ChiffonSettingEditor,Summary"
 msgid "{0} of {1} vertices are simulated."
 msgstr "{1} 頂点のうち {0} 頂点を揺らします。"
 
 #. Key:	PreviewFailed
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(728)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(728)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(700)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(700)
 msgctxt "ChiffonSettingEditor,PreviewFailed"
 msgid "Mask preview failed: {0}"
 msgstr "マスクのプレビューに失敗しました: {0}"
 
-#. Key:	MotionNoCache
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(984)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(984)
-msgctxt "ChiffonSettingEditor,MotionNoCache"
-msgid "Cannot simulate: no cook cache is built for this mesh and LOD. Rebuild a cache that uses this setting."
-msgstr "シミュレーションできません。このメッシュと LOD のクックキャッシュがまだありません。この設定を使うキャッシュを再ビルドしてください。"
+#. Key:	HoverVertex
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(977)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(977)
+msgctxt "ChiffonSettingEditor,HoverVertex"
+msgid "Vertex {0}: {1}"
+msgstr "頂点 {0}: {1}"
 
-#. Key:	MotionNotInCache
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(991)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(991)
-msgctxt "ChiffonSettingEditor,MotionNotInCache"
-msgid "{0} does not include this setting yet. Rebuild it to see this setting move."
-msgstr "{0} にはまだこの設定が含まれていません。この設定の揺れを見るには、再ビルドしてください。"
+#. Key:	NotSimulated
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(978)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(978)
+msgctxt "ChiffonSettingEditor,NotSimulated"
+msgid "not simulated"
+msgstr "揺らさない"
+
+#. Key:	Simulated
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(978)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(978)
+msgctxt "ChiffonSettingEditor,Simulated"
+msgid "simulated"
+msgstr "揺らす"
+
+#. Key:	HoverMaskValues
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(979)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(979)
+msgctxt "ChiffonSettingEditor,HoverMaskValues"
+msgid "Final {0}   Presets {1}"
+msgstr "最終 {0}   プリセット {1}"
+
+#. Key:	HoverLayer
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(983)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(983)
+msgctxt "ChiffonSettingEditor,HoverLayer"
+msgid "Selected layer {0}"
+msgstr "選んだレイヤー {0}"
+
+#. Key:	HoverWeight
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(987)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(987)
+msgctxt "ChiffonSettingEditor,HoverWeight"
+msgid "Skin weight {0} ({1})"
+msgstr "スキンウェイト {0}（{1}）"
+
+#. Key:	HudSideBySide
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(992)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(992)
+msgctxt "ChiffonSettingEditor,HudSideBySide"
+msgid "Left: normal skinning   Right: simulated"
+msgstr "左: 通常のスキニング   右: 揺れあり"
+
+#. Key:	PaintHelp
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(996)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(996)
+msgctxt "ChiffonSettingEditor,PaintHelp"
+msgid "Left drag: paint   Shift: opposite value   [ ]: brush size   Alt + drag / right drag: camera"
+msgstr "左ドラッグ: 塗る   Shift: 反対の値   [ ]: ブラシの大きさ   Alt + ドラッグ / 右ドラッグ: カメラ"
 
