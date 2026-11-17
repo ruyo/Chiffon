@@ -1,0 +1,317 @@
+#include "ChiffonSimulation.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "RenderGraphBuilder.h"
+#include "RenderGraphUtils.h"
+#include "RenderingThread.h"
+#include "RHICommandList.h"
+
+namespace
+{
+constexpr int32 ShapeRows = 7;
+constexpr int32 ShapeVertices = ShapeRows * 2;
+constexpr int32 ShapeFrames = 90;
+
+struct FShapeResult
+{
+	TArray<TArray<FVector4f>> Frames;
+	TArray<TArray<FVector3f>> RenderFrames, ExpectedSkin;
+	TArray<float> Shapes;
+	bool bReadbackOK = true;
+};
+
+struct FShapeStripOptions
+{
+	float MaxDistance = 10000;
+	int32 FrameCount = ShapeFrames;
+	bool bCaptureMotion = false;
+	FVector3f Gravity = FVector3f::ZeroVector;
+	float DeltaSeconds = 1.f / 60.f;
+	bool bStressSkinning = false;
+	bool bEndpointTransition = false;
+};
+
+// A narrow strip with two pinned root vertices. Test the production GPU pipeline,
+// with gravity, bend stiffness, tethers and contacts disabled to isolate local shape.
+FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPinned = true, float Damping = 0.02f, const FShapeStripOptions& Options = {})
+{
+	FShapeResult Result;
+	ENQUEUE_RENDER_COMMAND(ChiffonShapeStrip)([&](FRHICommandListImmediate& RHICmdList)
+	{
+		auto Data = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>();
+		Data->Name = TEXT("ShapeStrip");
+		Data->Groups = { FVector4f(Options.Gravity, Damping), FVector4f(1, 0, Options.MaxDistance, float(Substeps)) };
+		TArray<FVector4f> Skin;
+		for (int32 Row = 0; Row < ShapeRows; ++Row)
+		{
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				const uint32 V = Skin.Num();
+				const FVector3f Position(0, Side * 2.f, -Row * 5.f);
+				Skin.Emplace(Position, 1);
+				Data->RestPositions.Add(Position);
+				Data->RenderToParticle.Add(V);
+				const float Mask = bPinned && Row == 0 ? 0.f : 1.f;
+				uint32 Bits; FMemory::Memcpy(&Bits, &Mask, sizeof(Bits));
+				Data->Particles.Add({ V, 0, Bits, Bits });
+				Data->Tethers.Emplace(-1, 0);
+			}
+		}
+		if (Options.bStressSkinning)
+		{
+			// A welded render duplicate whose skin target differs from its representative.
+			Skin.Add(FVector4f(Skin[0]));
+			Data->RenderToParticle.Add(0);
+		}
+		const int32 RenderVertices = Skin.Num();
+		TArray<FIntPoint> Edges;
+		for (int32 Row = 0; Row < ShapeRows; ++Row)
+		{
+			const int32 A = Row * 2;
+			Edges.Emplace(A, A + 1);
+			if (Row + 1 < ShapeRows) { Edges.Emplace(A, A + 2); Edges.Emplace(A + 1, A + 3); Edges.Emplace(A + 1, A + 2); }
+		}
+		while (!Edges.IsEmpty())
+		{
+			TSet<int32> Used;
+			const int32 Start = Data->Constraints.Num();
+			for (int32 E = 0; E < Edges.Num();)
+			{
+				const FIntPoint Pair = Edges[E];
+				if (Used.Contains(Pair.X) || Used.Contains(Pair.Y)) { ++E; continue; }
+				Used.Add(Pair.X); Used.Add(Pair.Y);
+				const float Length = FVector3f(Skin[Pair.X] - Skin[Pair.Y]).Size();
+				Data->Constraints.Add({ { uint32(Pair.X), uint32(Pair.Y), 0, 0 }, FVector4f(Length, 0, 0, 0) });
+				Edges.RemoveAt(E);
+			}
+			Data->ColorRanges.Emplace(Start, Data->Constraints.Num() - Start);
+		}
+		Data->NumDistanceColors = Data->ColorRanges.Num();
+		for (int32 V = 0; V < ShapeVertices; ++V)
+		{
+			const uint32 Start = Data->Adjacency.Num();
+			for (int32 C = 0; C < Data->Constraints.Num(); ++C)
+			{
+				if (Data->Constraints[C].Indices.X == uint32(V)) Data->Adjacency.Add(C * 4);
+				if (Data->Constraints[C].Indices.Y == uint32(V)) Data->Adjacency.Add(C * 4 + 1);
+			}
+			Data->AdjacencyRanges.Add({ Start, uint32(Data->Adjacency.Num()) - Start, 0, 0 });
+		}
+		FChiffonFrame Frame;
+		Frame.Iterations = 4; Frame.bColored = bColored;
+		Frame.SolverGroups = Data->Groups;
+		Frame.MotionGroups = { FVector4f(1, 0, 0, 0) };
+		Frame.ShapeStiffness = { Shape }; Frame.TetherSlack = { -1.f };
+		Frame.CollisionRules = { 0, 0, 0 };
+		if (Options.bStressSkinning)
+		{
+			Frame.SolverGroups[0].Z = -980;
+			Frame.MotionGroups[0].W = 1;
+			Frame.Capsules = { FVector4f(0, 0, -15, 50), FVector4f(0, 0, -15, 0) };
+		}
+		FChiffonSimulationState State;
+		TArray<TUniquePtr<FRHIGPUBufferReadback>> Readbacks, RenderReadbacks;
+		for (int32 Tick = 0; Tick <= Options.FrameCount; ++Tick)
+		{
+			// Translate the animated pose; the root moves 5 cm and then holds.
+			float Translation = Tick == 0 ? 0.f : 5.f;
+			if (Options.bCaptureMotion)
+			{
+				const float Time = Tick * Options.DeltaSeconds;
+				auto Ease = [](float Value) { Value = FMath::Clamp(Value, 0.f, 1.f); return Value * Value * (3 - 2 * Value); };
+				Translation = 5 * Ease((Time - 0.5f) / 0.1f) - 10 * Ease((Time - 2.f) / 0.2f) + 5 * Ease((Time - 3.6f) / 0.1f);
+			}
+			for (FVector4f& V : Skin) V.X = Translation;
+			if (Options.bStressSkinning)
+			{
+				for (int32 V = 0; V < ShapeVertices; ++V)
+				{
+					Skin[V].X += FMath::Sin(Tick * 0.2f + V * 0.1f);
+					Skin[V].Z = Data->RestPositions[V].Z * (1 + 0.2f * FMath::Sin(Tick * 0.1f));
+				}
+				Skin.Last() = Skin[0] + FVector4f(0.3f, 0.2f, 0.1f, 0);
+			}
+			if (Options.bEndpointTransition) Frame.ShapeStiffness[0] = Tick >= 13 && Tick < 31 ? 1.f : 0.5f;
+			Result.Shapes.Add(Frame.ShapeStiffness[0]);
+			auto& Expected = Result.ExpectedSkin.AddDefaulted_GetRef();
+			for (const FVector4f& V : Skin) Expected.Add(FVector3f(V));
+			FRDGBuilder GraphBuilder(RHICmdList);
+			auto* Targets = CreateStructuredBuffer(GraphBuilder, TEXT("ShapeTest.Skin"), sizeof(FVector4f), Skin.Num(), Skin.GetData(), Skin.Num() * sizeof(FVector4f));
+			auto* Output = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(sizeof(float), RenderVertices * 3), TEXT("ShapeTest.Output"));
+			auto* Tangents = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(8, RenderVertices * 2), TEXT("ShapeTest.Tangents"));
+			// Each graph is an independent simulated frame within this automation tick.
+			State.LastFrame = MAX_uint64;
+			AddChiffonSimulationPasses(GraphBuilder, ERHIFeatureLevel::SM6, State, Data, Targets, Output, Tangents, nullptr, Options.DeltaSeconds, Tick == 0, Frame);
+			auto Readback = MakeUnique<FRHIGPUBufferReadback>(TEXT("ShapeTest.Readback"));
+			AddEnqueueCopyPass(GraphBuilder, Readback.Get(), GraphBuilder.RegisterExternalBuffer(State.Positions), ShapeVertices * sizeof(FVector4f));
+			auto RenderReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("ShapeTest.RenderReadback"));
+			AddEnqueueCopyPass(GraphBuilder, RenderReadback.Get(), Output, RenderVertices * 3 * sizeof(float));
+			GraphBuilder.Execute();
+			RenderReadbacks.Add(MoveTemp(RenderReadback));
+			Readbacks.Add(MoveTemp(Readback));
+		}
+		RHICmdList.SubmitAndBlockUntilGPUIdle();
+		for (const auto& Readback : Readbacks)
+		{
+			if (!Readback->IsReady()) { Result.bReadbackOK = false; break; }
+			const auto* Positions = static_cast<const FVector4f*>(Readback->Lock(ShapeVertices * sizeof(FVector4f)));
+			Result.Frames.AddDefaulted_GetRef().Append(Positions, ShapeVertices);
+			Readback->Unlock();
+		}
+		for (const auto& Readback : RenderReadbacks)
+		{
+			if (!Readback->IsReady()) { Result.bReadbackOK = false; break; }
+			const auto* Positions = static_cast<const float*>(Readback->Lock(RenderVertices * 3 * sizeof(float)));
+			auto& RenderFrame = Result.RenderFrames.AddDefaulted_GetRef();
+			for (int32 V = 0; V < RenderVertices; ++V) RenderFrame.Emplace(Positions[3 * V], Positions[3 * V + 1], Positions[3 * V + 2]);
+			Readback->Unlock();
+		}
+	});
+	FlushRenderingCommands();
+	return Result;
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonLocalShapeTest, "Chiffon.Solver.LocalShape", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonLocalShapeTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6))
+	{
+		AddError(TEXT("Local shape requires an SM6 GPU; run with D3D12, not NullRHI."));
+		return false;
+	}
+	auto Check = [&](const FShapeResult& Result, const FString& Name)
+	{
+		if (!TestTrue(Name + TEXT(" readback"), Result.bReadbackOK && Result.Frames.Num() == ShapeFrames + 1 && Result.RenderFrames.Num() == ShapeFrames + 1)) return false;
+		for (const auto& Frame : Result.Frames)
+			for (const FVector4f& P : Frame)
+				if (!FMath::IsFinite(P.X) || !FMath::IsFinite(P.Y) || !FMath::IsFinite(P.Z)) { AddError(Name + TEXT(" non-finite position")); return false; }
+		return true;
+	};
+	const auto Free = RunShapeStrip(0, 4, true, false);
+	if (Check(Free, TEXT("Unpinned")))
+		for (const auto& Frame : Free.Frames)
+			for (const auto& P : Frame) TestTrue(TEXT("Unpinned shape never attracts the strip to skin position"), FMath::Abs(P.X) < 0.001f);
+	const auto Off = RunShapeStrip(0, 4, true);
+	if (Check(Off, TEXT("Off"))) TestTrue(TEXT("Shape zero does not inject transverse motion into the tip immediately"), FMath::Abs(Off.Frames[1].Last().X) < 0.01f);
+	TArray<FShapeResult> Results;
+	for (int32 Steps : { 2, 4, 8 })
+	{
+		auto Result = RunShapeStrip(0.5f, Steps, true);
+		if (!Check(Result, FString::Printf(TEXT("Substeps %d"), Steps))) return false;
+		TestTrue(TEXT("Roots follow the pose"), FMath::Abs(Result.Frames[1][0].X - 5) < 0.001f);
+		TestTrue(TEXT("Tip lags behind the root"), Result.Frames[1].Last().X < 1);
+		TestTrue(TEXT("Motion first reaches the vertices near the root"), Result.Frames[1][2].X > Result.Frames[1].Last().X + 0.01f);
+		float MaxTip = 0;
+		for (const auto& Frame : Result.Frames) MaxTip = FMath::Max(MaxTip, Frame.Last().X);
+		TestTrue(TEXT("Zero-gravity shape transmits root motion to the tip"), MaxTip > 3);
+		TestTrue(TEXT("Shape retains an inertial swing past the resting position"), MaxTip > 5.1f);
+		AddInfo(FString::Printf(TEXT("Shape=0.5 steps=%d firstNear=%.4f firstTip=%.4f tipAt0.25s=%.4f peakTip=%.4f"), Steps, Result.Frames[1][2].X, Result.Frames[1].Last().X, Result.Frames[15].Last().X, MaxTip));
+		Results.Add(MoveTemp(Result));
+	}
+	// XPBD is not exactly step-count independent; a change in substeps must not lock the tip.
+	TestTrue(TEXT("Substep changes preserve the same broad response"), FMath::Abs(Results[0].Frames[15].Last().X - Results[2].Frames[15].Last().X) < 2);
+	auto CheckSkinning = [&](const FShapeResult& Result, const FString& Name)
+	{
+		if (!Check(Result, Name)) return;
+		float WorstError = 0;
+		for (int32 Tick = 0; Tick < Result.RenderFrames.Num(); ++Tick)
+			if (Result.Shapes[Tick] == 1)
+				for (int32 V = 0; V < Result.RenderFrames[Tick].Num(); ++V)
+					WorstError = FMath::Max(WorstError, (Result.RenderFrames[Tick][V] - Result.ExpectedSkin[Tick][V]).Size());
+		TestTrue(Name + TEXT(" renders exact skinning, including welded duplicates"), WorstError < 1.e-5f);
+		AddInfo(FString::Printf(TEXT("%s skinning error=%.8f cm"), *Name, WorstError));
+	};
+	FShapeStripOptions Endpoint;
+	Endpoint.bStressSkinning = true;
+	CheckSkinning(RunShapeStrip(1, 4, true, false, 0.02f, Endpoint), TEXT("Shape=1 with gravity, contacts and animated stretch"));
+	Endpoint.MaxDistance = 10;
+	const auto NearEndpoint = RunShapeStrip(0.999f, 4, true, false, 0.02f, Endpoint);
+	if (Check(NearEndpoint, TEXT("Near endpoint with split skin targets")))
+	{
+		float WorstError = 0;
+		for (int32 Tick = 0; Tick < NearEndpoint.RenderFrames.Num(); ++Tick)
+			for (int32 V = 0; V < NearEndpoint.RenderFrames[Tick].Num(); ++V)
+				WorstError = FMath::Max(WorstError, (NearEndpoint.RenderFrames[Tick][V] - NearEndpoint.ExpectedSkin[Tick][V]).Size());
+		TestTrue(TEXT("Split skin targets also approach skin continuously"), WorstError < 0.011f);
+		AddInfo(FString::Printf(TEXT("Shape=0.999 split-target error=%.8f cm"), WorstError));
+	}
+	Endpoint.bEndpointTransition = true;
+	Endpoint.DeltaSeconds = 1.f / 240.f;
+	CheckSkinning(RunShapeStrip(0.5f, 4, false, true, 0.02f, Endpoint), TEXT("Switch to 1 on a frame without a solver tick"));
+	FShapeStripOptions Loaded;
+	Loaded.Gravity = FVector3f(500, 0, 0);
+	float PreviousError = MAX_flt;
+	for (float Shape : { 0.f, 0.3f, 0.6f, 0.8f, 0.9f, 0.99f, 1.f })
+	{
+		// Same generous motion limit for every value: only spring stiffness changes.
+		const auto Result = RunShapeStrip(Shape, 4, true, true, 0.3f, Loaded);
+		if (!Check(Result, TEXT("Increasing stiffness under constant load"))) return false;
+		float MaxOffset = 0;
+		for (int32 V = 0; V < ShapeVertices; ++V)
+			MaxOffset = FMath::Max(MaxOffset, (Result.RenderFrames.Last()[V] - Result.ExpectedSkin.Last()[V]).Size());
+		TestTrue(TEXT("Increasing stiffness reduces deformation without reducing the motion limit"), MaxOffset < PreviousError);
+		if (Shape == 0.6f) TestTrue(TEXT("Middle of the range still flexes under load"), MaxOffset > 1.f);
+		if (Shape == 0.8f) TestTrue(TEXT("Upper middle has not become rigid yet"), MaxOffset > 0.15f);
+		PreviousError = MaxOffset;
+		AddInfo(FString::Printf(TEXT("Shape=%.2f settled deformation under 500 cm/s^2=%.6f cm"), Shape, MaxOffset));
+	}
+	const auto Damped = RunShapeStrip(0.5f, 4, true, true, 0.3f);
+	if (Check(Damped, TEXT("Damping")))
+	{
+		float LowDampingPeak = 0, HighDampingPeak = 0;
+		for (const auto& Frame : Results[1].Frames) LowDampingPeak = FMath::Max(LowDampingPeak, Frame.Last().X);
+		for (const auto& Frame : Damped.Frames) HighDampingPeak = FMath::Max(HighDampingPeak, Frame.Last().X);
+		TestTrue(TEXT("Existing damping independently reduces rebound"), HighDampingPeak < LowDampingPeak - 0.5f);
+		AddInfo(FString::Printf(TEXT("Damping=0.02 peak=%.4f; damping=0.3 peak=%.4f"), LowDampingPeak, HighDampingPeak));
+	}
+	const auto Jacobi = RunShapeStrip(0.5f, 4, false);
+	if (Check(Jacobi, TEXT("Jacobi")))
+	{
+		TestTrue(TEXT("Jacobi preserves root-to-tip lag"), Jacobi.Frames[1][2].X > Jacobi.Frames[1].Last().X + 0.01f);
+		float MaxTip = 0;
+		for (const auto& Frame : Jacobi.Frames) MaxTip = FMath::Max(MaxTip, Frame.Last().X);
+		TestTrue(TEXT("Jacobi transmits motion without gravity"), MaxTip > 3);
+	}
+	return !HasAnyErrors();
+}
+// Optional export of production GPU output for a comparison movie. No assets are changed.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonShapeMotionCapture, "Chiffon.Solver.ShapeMotionCapture", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonShapeMotionCapture::RunTest(const FString& Parameters)
+{
+	FString Path;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("ChiffonShapeCapture="), Path))
+	{
+		AddInfo(TEXT("Pass -ChiffonShapeCapture=<absolute CSV path> to export a motion capture."));
+		return true;
+	}
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6))
+	{
+		AddError(TEXT("Shape motion capture requires an SM6 GPU."));
+		return false;
+	}
+	FShapeStripOptions Options;
+	Options.bCaptureMotion = true;
+	Options.FrameCount = 330;
+	FString Csv = TEXT("shape,frame,time,vertex,x,y,z,skin_x,skin_y,skin_z\n");
+	for (float Shape : { 0.f, 0.2f, 0.5f, 0.8f, 1.f })
+	{
+		const auto Result = RunShapeStrip(Shape, 4, true, true, 0.02f, Options);
+		if (!TestTrue(TEXT("Capture GPU readback"), Result.bReadbackOK && Result.RenderFrames.Num() == Options.FrameCount + 1)) return false;
+		for (int32 Frame = 0; Frame < Result.RenderFrames.Num(); ++Frame)
+		{
+			for (int32 V = 0; V < ShapeVertices; ++V)
+			{
+				const FVector3f P = Result.RenderFrames[Frame][V], Skin = Result.ExpectedSkin[Frame][V];
+				if (P.ContainsNaN()) { AddError(TEXT("Non-finite capture position")); return false; }
+				Csv += FString::Printf(TEXT("%.2f,%d,%.6f,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n"), Shape, Frame, Frame * Options.DeltaSeconds, V, P.X, P.Y, P.Z, Skin.X, Skin.Y, Skin.Z);
+			}
+		}
+	}
+	return TestTrue(TEXT("Save GPU capture CSV"), FFileHelper::SaveStringToFile(Csv, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
+}
+#endif

@@ -224,7 +224,7 @@ public:
 	float BendStiffness = 0.35f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1",
-		ToolTip="Pulls the cloth back toward its skinned (modeled) shape like a spring. Fraction of the gap closed per 1/60 s. 0 = off, 0.01 = soft, 0.1 = firm, 1 = follows the skin."))
+		ToolTip="Stiffens local shape springs and the spring toward the animated pose. Soft through the middle of the range, then stiffens rapidly near 1. 0 = off; intermediate values bend and rebound; 1 = exact skinning, including normals. Does not change Max Swing Distance. Works with zero gravity. Use Damping to control settling."))
 	float ShapeStiffness = 0.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Damping", ClampMin="0", ClampMax="1", ToolTip="Velocity lost per 1/60 s. Higher = settles faster."))

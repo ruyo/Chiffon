@@ -15,7 +15,7 @@
 #define CHIFFON_PASS_STATS(X) \
 	X(0, Targets) X(1, Verlet) X(2, Jacobi) X(3, Gather) X(4, Colored) X(5, PinAndCapsule) \
 	X(6, Output) X(7, StoreTargets) X(8, ResetLambda) X(9, Tangents) X(10, Hash) \
-	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact)
+	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact) X(21, ShapeJacobi) X(22, ShapeColored) X(23, ShapePose)
 #define DECLARE_CJ_STAT(Index, Name) DECLARE_GPU_STAT_NAMED(Chiffon##Name, TEXT("Chiffon." #Name));
 CHIFFON_PASS_STATS(DECLARE_CJ_STAT)
 #undef DECLARE_CJ_STAT
@@ -258,7 +258,7 @@ class FChiffonSimulationCS : public FGlobalShader
 	DECLARE_GLOBAL_SHADER(FChiffonSimulationCS);
 	SHADER_USE_PARAMETER_STRUCT(FChiffonSimulationCS, FGlobalShader);
 public:
-	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 21);
+	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 24);
 	using FPermutationDomain = TShaderPermutationDomain<FPass>;
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER(uint32, NumParticles)
@@ -330,6 +330,7 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, LastTargets)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, Targets)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float>, Lambdas)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, ShapeLambdas)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, Corrections)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float>, OutputPositions)
 	END_SHADER_PARAMETER_STRUCT()
@@ -673,6 +674,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	FRDGBufferRef Position = GraphBuilder.RegisterExternalBuffer(State.Positions);
 	Common.Positions = GraphBuilder.CreateUAV(Position); Common.PreviousPositions = GraphBuilder.CreateUAV(GraphBuilder.RegisterExternalBuffer(State.PreviousPositions));
 	Common.LastTargets = GraphBuilder.CreateUAV(GraphBuilder.RegisterExternalBuffer(State.LastTargets)); Common.Targets = GraphBuilder.CreateUAV(Targets);
+	Common.ShapeLambdas = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), FMath::Max(1u, ConstraintCount + ParticleCount)), TEXT("Chiffon.ShapeLambda")));
 	Common.Lambdas = GraphBuilder.CreateUAV(Lambda); Common.Corrections = GraphBuilder.CreateUAV(Correction); Common.OutputPositions = GraphBuilder.CreateUAV(OutputPositions, PF_R32_FLOAT);
 	Common.OutputTangents = GraphBuilder.CreateUAV(OutputTangents, PF_R16G16B16A16_SNORM);
 	Common.UV = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->UV));
@@ -786,6 +788,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	Common.ClothReach = bClothContacts && CVarClothContacts.GetValueOnRenderThread() >= 2 ? Common.MaxThickness : 0.0f;
 	Common.HashPad = Common.MaxThickness + Common.ClothReach;
 	const bool bClothEdges = bClothContacts && CVarClothEdgeContacts.GetValueOnRenderThread() != 0 && Frame.EdgeContacts.Contains(1u);
+	const bool bShapeEnabled = Frame.ShapeStiffness.ContainsByPredicate([](float Value) { return Value > 0 && Value < 1; });
 	int32 MaxSubsteps = 1;
 	for (int32 I = 1; I < Frame.SolverGroups.Num(); I += 2) MaxSubsteps = FMath::Max(MaxSubsteps, int32(Frame.SolverGroups[I].W));
 	// Where each tick ends between the previous frame's pose (0) and this frame's pose (1). Using this
@@ -823,6 +826,15 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			const int32 NumIterations = IterationOverride > 0 ? FMath::Min(IterationOverride, 32) : Frame.Iterations;
 			for (int32 Iteration = 0; Iteration < NumIterations; ++Iteration)
 			{
+				if (bShapeEnabled)
+				{
+					if (bColored)
+					{
+						for (int32 Color = 0; Color < Data->NumDistanceColors; ++Color)
+							Pass(22, Data->ColorRanges[Color].Y, Data->ColorRanges[Color].X);
+					}
+					else if (ConstraintCount) { Pass(21, ConstraintCount); Pass(3, ParticleCount); }
+				}
 				if (bColored) { for (const FIntPoint& Range : Data->ColorRanges) Pass(4, Range.Y, Range.X); }
 				else if (ConstraintCount) { Pass(2, ConstraintCount); Pass(3, ParticleCount); }
 				Pass(5, ParticleCount);
@@ -842,6 +854,8 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 						for (int32 Color = 0; Color < Data->NumDistanceColors; ++Color) Pass(20, Data->ColorRanges[Color].Y, Data->ColorRanges[Color].X);
 					}
 				}
+				// A very stiff pose spring wins over contact at the skinning endpoint.
+				if (bShapeEnabled) Pass(23, ParticleCount);
 			}
 		}
 	}

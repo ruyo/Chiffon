@@ -72,7 +72,7 @@ struct FChiffonFrame
 	TArray<uint32> EdgeContacts;
 	/** Per group allowed stretch of the tethers; negative = tethers off. */
 	TArray<float> TetherSlack;
-	/** Per group pull toward the skinned shape (fraction per 1/60 s). */
+	/** Local and pose spring stiffness; compliance tends to zero at 1 (exact skinning). */
 	TArray<float> ShapeStiffness;
 	/** Render ref-to-local rows per reference bone (3 per bone). GPU section bone buffers overwrite skinned bones. */
 	TArray<FVector4f> BoneRows;

@@ -71,13 +71,33 @@ RWStructuredBuffer<float4> LastTargets;
 RWStructuredBuffer<float4> FrameTargets;
 RWStructuredBuffer<float4> Targets;
 RWStructuredBuffer<float> Lambdas;
+RWStructuredBuffer<float4> ShapeLambdas;
 RWStructuredBuffer<float4> Corrections;
 RWBuffer<float> OutputPositions;
 
 float4 GroupParams(uint P) { return Groups[Meta[P].y * 2 + 1]; }
 float Mask(uint P) { return asfloat(Meta[P].z); }
-float InvMass(uint P) { return Mask(P) > 0 && GroupParams(P).z > 0 ? 1 : 0; }
+// Shape = 1 is kinematic. Below 1, compliant springs stiffen toward the skin pose.
+bool FollowsSkin(uint P) { return ShapeStiffness[Meta[P].y] >= 1; }
+float PinRadius(uint P) { return Mask(P) * GroupParams(P).z; }
+float InvMass(uint P) { return Mask(P) > 0 && GroupParams(P).z > 0 && !FollowsSkin(P) ? 1 : 0; }
 bool Active(uint P) { return Substep < (uint)GroupParams(P).w; }
+// Reserve most of the control range for flexible motion. Recover full stiffness
+// smoothly near 1, without changing damping, motion limits or the exact endpoint.
+float ShapeStiffnessScale(float Shape)
+{
+	float Shape2 = Shape * Shape;
+	float Shape4 = Shape2 * Shape2;
+	float Shape8 = Shape4 * Shape4;
+	return 0.0625 + 0.9375 * Shape8 * Shape8;
+}
+float PoseCompliance(uint P)
+{
+	float Shape = saturate(ShapeStiffness[Meta[P].y]);
+	float Shape2 = Shape * Shape;
+	float Shape4 = Shape2 * Shape2;
+	return (1 - Shape) * (1 - Shape) / max(1000.0 * Shape4 * Shape4 * ShapeStiffnessScale(Shape), 1.e-12);
+}
 // Skin pose at the start of the current tick: the last tick's end pose, or a point inside this frame.
 float3 TickStartTarget(uint P)
 {
@@ -91,7 +111,7 @@ float3 Anchor(uint P)
 }
 float3 ProjectPin(uint P, float3 X, float3 Center)
 {
-	float Radius = Mask(P) * GroupParams(P).z;
+	float Radius = PinRadius(P);
 	float3 Delta = X - Center;
 	float Length = length(Delta);
 	return Center + Delta * min(1.0, Radius / max(Length, 1.e-8));
@@ -130,15 +150,15 @@ float3 PushCapsules(uint P, float3 X, float3 AnchorPosition, float Time)
 			float3 Fallback = AnchorPosition - (A.xyz + T * Axis);
 			float3 Normal = D > 1.e-6 ? Delta / D : (length(Fallback) > 1.e-6 ? normalize(Fallback) : float3(1, 0, 0));
 			float3 Candidate = X + (A.w - D + 1.e-4) * Normal;
-			float PinRadius = Mask(P) * GroupParams(P).z;
-			if (length(Candidate-AnchorPosition) > PinRadius)
+			float AllowedRadius = PinRadius(P);
+			if (length(Candidate-AnchorPosition) > AllowedRadius)
 			{
 				float At=saturate(dot(AnchorPosition-A.xyz,Axis)/max(dot(Axis,Axis),1.e-10));
 				float3 Radial=AnchorPosition-(A.xyz+At*Axis);
 				float Rd=length(Radial);
 				float3 Out=Rd>1.e-6 ? Radial/Rd : Normal;
 				// Pick the closest contact to the pin center when the first projection leaves its sphere.
-				Candidate=AnchorPosition+Out*clamp(A.w-Rd+1.e-4,0.,PinRadius);
+				Candidate=AnchorPosition+Out*clamp(A.w-Rd+1.e-4,0.,AllowedRadius);
 			}
 			X=Candidate;
 		}
@@ -191,16 +211,17 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	if (I >= NumParticles) return;
 	float4 Target = SkinPositions[Meta[I].x];
 	Targets[I] = Target;
+	// Also runs on frames with no fixed tick: switching to 1 clears old motion immediately.
+	if (FollowsSkin(I)) { Positions[I] = Target; PreviousPositions[I] = Target; PreviousOffsets[I] = 0; LastTargets[I] = Target; }
 	if (ResetState != 0) { Positions[I] = Target; PreviousPositions[I] = Target; LastTargets[I] = Target; FrameTargets[I] = Target; PreviousOffsets[I] = 0; }
 #elif CJ_PASS == 1 // Fixed-step Verlet
 	if (I >= NumParticles || !Active(I)) return;
+	ShapeLambdas[NumConstraints + I] = 0; // Pose spring multiplier, reset once per substep.
 	float4 G = Groups[Meta[I].y * 2];
 	float Dt = FrameStep / GroupParams(I).w;
 	float3 X = Positions[I].xyz;
 	float3 Next = InvMass(I) == 0 ? Anchor(I) : X + (X - PreviousPositions[I].xyz) * pow(saturate(1 - G.w), Dt * 60) + G.xyz * Dt * Dt;
-	// Shape spring: close a fixed fraction of the gap to the skinned shape per 1/60 s, independent of the substep count.
-	float Shape = ShapeStiffness[Meta[I].y];
-	if (InvMass(I) > 0 && Shape > 0) Next = lerp(Next, Anchor(I), 1 - pow(saturate(1 - Shape), Dt * 60));
+	// Shape is solved between neighboring particles below; free tips keep their inertia.
 	float Limit = MotionGroups[Meta[I].y].y * Dt;
 	if (InvMass(I) > 0 && Limit > 0)
 	{
@@ -263,6 +284,56 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		Positions[Id[K]] = float4(X[K] + Delta, 1);
 #endif
 	}
+#elif CJ_PASS == 21 || CJ_PASS == 22 // Local shape: compliant edge vectors, with no absolute-position attraction.
+	if (I >= RangeCount) return;
+	uint CI = RangeStart + I;
+#if CJ_PASS == 21
+	[unroll] for (uint K = 0; K < 4; ++K) Corrections[CI * 4 + K] = 0;
+#endif
+	FConstraint C = Constraints[CI];
+	if (C.Rest.y > 0 || !Active(C.Indices.x)) return;
+	uint A = C.Indices.x, B = C.Indices.y;
+	float Shape = ShapeStiffness[Meta[A].y];
+	float WA = InvMass(A), WB = InvMass(B);
+	if (Shape <= 0 || WA + WB == 0) return;
+	float3 TargetEdge = Anchor(A) - Anchor(B);
+	float TargetLength = length(TargetEdge);
+	if (TargetLength < 1.e-8) return;
+	// Preserve modeled edge lengths while following the animated local direction.
+	// Equal-and-opposite corrections transmit root motion through the mesh; an unpinned
+	// piece may translate within its pin radius. Shape = 1 is kinematic instead.
+	TargetEdge *= C.Rest.x / TargetLength;
+	float Dt = FrameStep / GroupParams(A).w;
+	float Shape2 = Shape * Shape;
+	float Shape4 = Shape2 * Shape2;
+	// Keep the soft/middle response, then harden smoothly toward the skinning endpoint.
+	float Compliance = (1 - Shape4 * Shape4) / max(100000.0 * Shape2 * ShapeStiffnessScale(Shape), 1.e-8);
+	float Alpha = Compliance / (Dt * Dt);
+	float3 Value = Positions[A].xyz - Positions[B].xyz - TargetEdge;
+	float3 DLambda = (-Value - Alpha * ShapeLambdas[CI].xyz) / (WA + WB + Alpha);
+	ShapeLambdas[CI] += float4(DLambda, 0);
+#if CJ_PASS == 21
+	Corrections[CI * 4] = float4(WA * DLambda, 1);
+	Corrections[CI * 4 + 1] = float4(-WB * DLambda, 1);
+#else
+	Positions[A] += float4(WA * DLambda, 0);
+	Positions[B] -= float4(WB * DLambda, 0);
+#endif
+#elif CJ_PASS == 23 // Compliant pose spring: remove the translation null mode as stiffness approaches 1.
+	if (I >= NumParticles || !Active(I) || InvMass(I) == 0) return;
+	float Shape = ShapeStiffness[Meta[I].y];
+	if (Shape <= 0) return;
+	// Soft over the lower/middle range so local edges carry root motion. Near 1,
+	// compliance tends continuously to zero, restoring the full animated pose.
+	float Compliance = PoseCompliance(I);
+	float Dt = FrameStep / GroupParams(I).w;
+	float Alpha = Compliance / (Dt * Dt);
+	uint LI = NumConstraints + I;
+	float3 Center = Anchor(I);
+	float3 Value = Positions[I].xyz - Center;
+	float3 DLambda = (-Value - Alpha * ShapeLambdas[LI].xyz) / (1 + Alpha);
+	ShapeLambdas[LI] += float4(DLambda, 0);
+	Positions[I] = float4(ProjectPin(I, Positions[I].xyz + DLambda, Center), 1);
 #elif CJ_PASS == 3 // Jacobi gather: one thread writes each particle, no floating-point atomics.
 	if (I >= NumParticles || !Active(I)) return;
 	uint4 R = Ranges[I]; float3 Sum = 0; float Count = 0;
@@ -277,14 +348,27 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #elif CJ_PASS == 6 // Welded particles -> every render vertex. Unselected vertices retain LBS.
 	if (I >= NumVertices) return;
 	int P = Mapping[I]; if (P < 0) return;
-	float3 Center = Targets[P].xyz;
+	if (FollowsSkin(P))
+	{
+		// Use this render vertex, not its welded representative: even split skin weights match.
+		float3 Skin = SkinPositions[I].xyz;
+		OutputPositions[I * 3] = Skin.x; OutputPositions[I * 3 + 1] = Skin.y; OutputPositions[I * 3 + 2] = Skin.z;
+		return;
+	}
+	// Split render vertices approach their own skin target continuously as Shape approaches 1.
+	float3 Center = lerp(Targets[P].xyz, SkinPositions[I].xyz, saturate(ShapeStiffness[Meta[P].y]));
 	// Interpolate the offset from the skin between the previous and latest fixed ticks, then
 	// apply it to this frame's skin so pinned regions track the animation at render rate.
 	float3 Offset = lerp(PreviousOffsets[P].xyz, Positions[P].xyz - LastTargets[P].xyz, InterpolationAlpha);
 	float3 X = ProjectPin(P, Center + Offset, Center);
 	if (ResetState == 0 && InvMass(P) > 0)
 	{
-		X = ProjectPin(P, PushCapsules(P, X, Center, 1.0), Center);
+		float3 Contact = ProjectPin(P, PushCapsules(P, X, Center, 1.0), Center);
+		// Match the solver's pose spring response: render-only capsule projection must
+		// not undo a near-rigid pose constraint and create a discontinuity at Shape = 1.
+		float Compliance = PoseCompliance(P);
+		float Dt = FrameStep / GroupParams(P).w;
+		X = lerp(X, Contact, Compliance / (Compliance + Dt * Dt));
 	}
 	OutputPositions[I * 3] = X.x; OutputPositions[I * 3 + 1] = X.y; OutputPositions[I * 3 + 2] = X.z;
 #elif CJ_PASS == 7
@@ -294,8 +378,10 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #elif CJ_PASS == 8
 	if (I >= NumConstraints) return;
 	Lambdas[I] = 0;
+	ShapeLambdas[I] = 0;
 #elif CJ_PASS == 9 // Normals gather over welded vertices (smooth across UV seams); tangents stay per render vertex (UV-dependent).
 	if (I >= NumVertices || Mapping[I] < 0) return;
+	if (FollowsSkin(Mapping[I])) return; // Keep the original skinned normals and tangents too.
 	float3 X = RenderPosition(I), N = 0, T = 0;
 	float4 OldN = SourceTangents[2*I+1], OldT = SourceTangents[2*I];
 	int2 Welded = MemberRanges[Mapping[I]];
