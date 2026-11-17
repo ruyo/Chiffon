@@ -30,7 +30,7 @@ public:
 	TObjectPtr<UPhysicsAsset> PhysicsAsset;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", AdvancedDisplay, meta=(DisplayName="Weld Tolerance (cm)", ClampMin="0",
-		ToolTip="0 = weld only vertices at exactly the same position. Larger values also weld nearby vertices."))
+		ToolTip="Maximum gap between matching seam endpoints. 0 = exact positions. Ambiguous or invalid connections stay separate."))
 	float WeldTolerance = 0;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", meta=(DisplayName="Body Mesh", ToolTip="Optional separate body mesh used as a collision surface and by Distance From Body layers."))

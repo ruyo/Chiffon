@@ -240,7 +240,7 @@ private:
 	int32 PartialCount = 0;
 	int32 FreeCount = 0;
 
-	/** Representative vertex of each exact-position weld group, and the group members. */
+	/** Representative vertex of each topology-safe seam group, and the group members. */
 	TArray<int32> WeldRoot;
 	TMap<int32, TArray<int32>> WeldMembers;
 	TArray<TArray<int32>> Neighbors;

@@ -82,7 +82,7 @@ class CHIFFON_API UChiffonCookCache : public UObject
 	GENERATED_BODY()
 public:
 	/** Caches built with any other version are rejected and must be rebuilt. */
-	static constexpr int32 CurrentFormatVersion = 7;
+	static constexpr int32 CurrentFormatVersion = 8;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Cloth Mesh", ToolTip="Skeletal mesh this cache is built for."))
 	TObjectPtr<USkeletalMesh> Mesh;
@@ -96,7 +96,7 @@ public:
 	TArray<FName> BodyMaterialSlots;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", meta=(DisplayName="Body To Cloth", ToolTip="Transform from the body reference pose to the cloth reference pose."))
 	FTransform BodyToCloth = FTransform::Identity;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Weld Tolerance (cm)", ClampMin="0", ToolTip="0 = weld only vertices at exactly the same position. Larger values also weld nearby vertices."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Weld Tolerance (cm)", ClampMin="0", ToolTip="Maximum gap between matching seam endpoints. 0 = exact positions. Ambiguous or invalid connections stay separate."))
 	float WeldTolerance = 0;
 	UPROPERTY(BlueprintReadOnly, Category="Cook") FChiffonCookedData Data;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook", AdvancedDisplay, meta=(DisplayName="Fingerprint"))

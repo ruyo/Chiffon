@@ -4,6 +4,8 @@
 #include "Engine/SkeletalMesh.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/Parse.h"
+#include "Misc/FileHelper.h"
 #include "HAL/FileManager.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -173,7 +175,34 @@ int32 UChiffonValidateCommandlet::Main(const FString& Params)
 	Mesh.Triangles.Add(FIntVector(1,2,6));
 	Test(!Cook(), TEXT("non-manifold shared edge is rejected"));
 	Mesh = SeamMesh; Mesh.Triangles[1] = FIntVector(3,5,4);
-	Test(!Cook(), TEXT("inconsistent face winding is rejected"));
+	Test(Cook() && Data.Particles.Num() == 6 && Data.Bends.IsEmpty(), TEXT("same-direction seam stays separate instead of creating a winding error"));
+	Mesh = SeamMesh; Mesh.Triangles[1] = FIntVector(1,2,5);
+	Test(!Cook(), TEXT("inconsistent winding already present in source indices is still rejected"));
+	Mesh = SeamMesh; Mesh.Triangles[1] = FIntVector(2,1,5);
+	Mesh.Vertices.Add(Extra); Mesh.Triangles.Add(FIntVector(1,2,6));
+	Test(!Cook(), TEXT("non-manifold edge already present in source indices is still rejected"));
+	Mesh = SeamMesh; Mesh.Vertices.Add(Extra); Mesh.Triangles.Add(FIntVector(2,1,6));
+	Test(Cook() && Data.Particles.Num() == 7 && Data.NonManifoldEdges == 0 && Data.Triangles.Num() == 3,
+		TEXT("ambiguous three-sided positional edge is not welded or discarded"));
+	Mesh = SeamMesh;
+	for (int32 I = 0; I < 3; ++I) Mesh.Vertices[I+3] = Mesh.Vertices[I];
+	Mesh.Triangles[1] = FIntVector(5,4,3);
+	Test(Cook() && Data.Particles.Num() == 6 && Data.Triangles.Num() == 2 && Data.Bends.IsEmpty(),
+		TEXT("coincident opposite-facing sheets retain their own vertices and faces"));
+	Mesh = SeamMesh; Mesh.Vertices[3].Position = Mesh.Vertices[0].Position;
+	Mesh.Vertices[4].Position = FVector3f(-1,0,0); Mesh.Vertices[5].Position = FVector3f(0,0,-1);
+	Test(Cook() && Data.Particles.Num() == 6 && Data.RenderToParticle[0] != Data.RenderToParticle[3],
+		TEXT("pieces touching only at one vertex are not welded"));
+	Mesh = SeamMesh;
+	Mesh.Vertices[3].Position = FVector3f(1,0,0.01f);
+	Mesh.Vertices[4].Position = FVector3f(0,0,0.01f);
+	Mesh.Vertices[5].Position = FVector3f(0.5f,0,0);
+	Test(FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0.02f, Data, Error) && Data.Particles.Num() == 6 && Data.Triangles.Num() == 2,
+		TEXT("tolerance seam weld rolls back both ends when it would flatten a face"));
+	Mesh = SeamMesh;
+	TArray<int32> Roots;
+	Test(FChiffonCooker::BuildWeldMap(Mesh, 0, Roots, Error) && Cook() && Roots[1] == Roots[4] && Roots[2] == Roots[3],
+		TEXT("editor and cooker share the safe UV seam map"));
 	Mesh = SeamMesh;
 	const int32 Base = Mesh.Vertices.Num();
 	for (int32 I = 0; I < 3; ++I) { auto V = Mesh.Vertices[I]; V.Position.X += 10; Mesh.Vertices.Add(V); }
@@ -183,6 +212,53 @@ int32 UChiffonValidateCommandlet::Main(const FString& Params)
 	Setting->Selection = EChiffonSelection::MaterialSections;
 	Mesh = SeamMesh; Mesh.Triangles.Add(FIntVector(0,1,2)); Test(Cook() && Data.DegenerateTriangles == 1, TEXT("duplicate face is removed before hinge construction"));
 	Mesh.Triangles.Add(FIntVector(99,0,1)); Test(!Cook(), TEXT("invalid topology rejected before access"));
+	if (Failures) return 1;
+
+	FString FixturePath;
+	if (FParse::Value(*Params, TEXT("WeldFixture="), FixturePath))
+	{
+		FString Text;
+		Test(FFileHelper::LoadFileToString(Text, *FixturePath), TEXT("read captured weld regression fixture"));
+		FChiffonCookMesh Captured;
+		UChiffonSetting* Selection = NewObject<UChiffonSetting>();
+		Selection->Selection = EChiffonSelection::ManualVertices;
+		Selection->StitchDistance = 0;
+		TArray<FString> Lines;
+		Text.ParseIntoArrayLines(Lines);
+		for (const FString& Line : Lines)
+		{
+			TArray<FString> Fields;
+			Line.ParseIntoArray(Fields, TEXT(","));
+			if (Fields.Num() == 5 && Fields[0] == TEXT("v"))
+			{
+				FChiffonCookVertex V;
+				V.Position = FVector3f(FCString::Atof(*Fields[1]), FCString::Atof(*Fields[2]), FCString::Atof(*Fields[3]));
+				const int32 I = Captured.Vertices.Add(V);
+				if (Fields[4] == TEXT("1")) Selection->SelectedVertices.Add(I);
+			}
+			else if (Fields.Num() == 4 && Fields[0] == TEXT("t"))
+			{
+				Captured.Triangles.Emplace(FCString::Atoi(*Fields[1]), FCString::Atoi(*Fields[2]), FCString::Atoi(*Fields[3]));
+			}
+			else Test(false, TEXT("fixture row has a known format"));
+		}
+		Test(!Captured.Vertices.IsEmpty() && !Captured.Triangles.IsEmpty(), TEXT("fixture contains geometry"));
+		const bool bOK = FChiffonCooker::Cook(Captured, nullptr, {Selection}, 0, Data, Error);
+		Test(bOK, TEXT("captured live selection cooks with safe welding"));
+		if (!bOK) UE_LOG(LogChiffonValidation, Error, TEXT("Fixture cook: %s"), *Error);
+		Test(bOK && Data.NonManifoldEdges == 0 && Data.GroupVertexCounts[0] == Selection->SelectedVertices.Num(),
+			TEXT("fixture keeps every selected vertex without non-manifold edges"));
+		UE_LOG(LogChiffonValidation, Display, TEXT("WELD_FIXTURE vertices=%d selected=%d particles=%d triangles=%d nonManifold=%d"),
+			Captured.Vertices.Num(), Selection->SelectedVertices.Num(), Data.Particles.Num(), Data.Triangles.Num(), Data.NonManifoldEdges);
+		Again = Data;
+		Test(bOK && FChiffonCooker::Cook(Captured, nullptr, {Selection}, 0, Data, Error)
+			&& FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Again, &Data, 0), TEXT("captured fixture cooks deterministically"));
+	}
+	if (FParse::Param(*Params, TEXT("TopologyOnly")))
+	{
+		UE_LOG(LogChiffonValidation, Display, TEXT("TOPOLOGY_VALIDATION checks=%d failures=%d"), Checks, Failures);
+		return Failures ? 1 : 0;
+	}
 	if (Failures) return 1;
 
 	// Integration: real render buffers, named material/bone mapping and serialized cache assets.

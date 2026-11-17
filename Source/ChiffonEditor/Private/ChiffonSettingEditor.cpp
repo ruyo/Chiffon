@@ -613,22 +613,15 @@ void FChiffonSettingEditor::LoadMesh()
 	bMeshValid = true;
 
 	const int32 NumVertices = CookMesh.Vertices.Num();
-	TMap<FVector3f, int32> FirstAtPosition;
-	WeldRoot.SetNum(NumVertices);
+	if (!FChiffonCooker::BuildWeldMap(CookMesh, WeldTolerance, WeldRoot, Error))
+	{
+		bMeshValid = false;
+		Status = FText::FromString(Error);
+		return;
+	}
 	WeldMembers.Reset();
 	for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
 	{
-		FVector3f Position = CookMesh.Vertices[Vertex].Position;
-		for (int32 Axis = 0; Axis < 3; ++Axis)
-		{
-			if (Position[Axis] == 0.0f) Position[Axis] = 0.0f;
-		}
-		const int32* Root = FirstAtPosition.Find(Position);
-		WeldRoot[Vertex] = Root ? *Root : Vertex;
-		if (!Root)
-		{
-			FirstAtPosition.Add(Position, Vertex);
-		}
 		WeldMembers.FindOrAdd(WeldRoot[Vertex]).Add(Vertex);
 	}
 	Neighbors.Reset();

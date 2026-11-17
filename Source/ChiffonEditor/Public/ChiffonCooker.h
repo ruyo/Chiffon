@@ -58,6 +58,8 @@ struct FChiffonMaskPreview
 class CHIFFONEDITOR_API FChiffonCooker
 {
 public:
+	/** Topology-safe seam map, shared by the cooker and paint/normal preview. */
+	static bool BuildWeldMap(const FChiffonCookMesh& Mesh, float Tolerance, TArray<int32>& Roots, FString& Error);
 	static bool ReadMesh(USkeletalMesh* Mesh, int32 LOD, FChiffonCookMesh& Out, FString& Error);
 	/** bPreview tolerates non-manifold/inconsistent topology and skips coloring and validation. */
 	static bool Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body,

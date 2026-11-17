@@ -56,43 +56,6 @@ uint64 EdgeKey(int32 A, int32 B)
 
 bool Matches(FName Slot, const TArray<FName>& Slots) { return Slots.IsEmpty() || Slots.Contains(Slot); }
 
-// Exact positional welding is the default. Tolerance mode searches neighboring cells,
-// then unions every matching pair, so cell boundaries and input order cannot lose a seam.
-bool Weld(const FChiffonCookMesh& Mesh, float Tolerance, FUnionFind& Sets, FString& Error)
-{
-	if (!FMath::IsFinite(Tolerance) || Tolerance < 0) { Error = TEXT("Invalid weld tolerance"); return false; }
-	if (Tolerance == 0)
-	{
-		TMap<FVector3f, int32> First;
-		for (int32 I = 0; I < Mesh.Vertices.Num(); ++I)
-		{
-			FVector3f P = Mesh.Vertices[I].Position;
-			// IEEE -0 compares equal to +0 but may hash differently.
-			for (int32 Axis = 0; Axis < 3; ++Axis) if (P[Axis] == 0) P[Axis] = 0.0f;
-			if (P.ContainsNaN()) { Error = TEXT("Non-finite vertex"); return false; }
-			if (const int32* Previous = First.Find(P)) Sets.Join(I, *Previous);
-			else First.Add(P, I);
-		}
-		return true;
-	}
-	TMap<FIntVector, TArray<int32>> Cells;
-	for (int32 I = 0; I < Mesh.Vertices.Num(); ++I)
-	{
-		const FVector3f P = Mesh.Vertices[I].Position;
-		const FVector3d Scaled = FVector3d(P) / double(Tolerance);
-		if (P.ContainsNaN() || Scaled.GetAbsMax() > double(MAX_int32 - 2))
-		{ Error = TEXT("Weld tolerance too small for coordinate range"); return false; }
-		const FIntVector Cell(FMath::FloorToInt(Scaled.X), FMath::FloorToInt(Scaled.Y), FMath::FloorToInt(Scaled.Z));
-		for (int32 X = -1; X <= 1; ++X) for (int32 Y = -1; Y <= 1; ++Y) for (int32 Z = -1; Z <= 1; ++Z)
-		{
-			if (const TArray<int32>* Neighbors = Cells.Find(Cell + FIntVector(X, Y, Z)))
-				for (int32 J : *Neighbors) if ((FVector3d(P) - FVector3d(Mesh.Vertices[J].Position)).SizeSquared() <= double(Tolerance) * Tolerance) Sets.Join(I, J);
-		}
-		Cells.FindOrAdd(Cell).Add(I);
-	}
-	return true;
-}
-
 // Closest-point regions for a nondegenerate triangle. Degenerates are filtered when building the BVH.
 float TriangleDistanceSquared(const FVector3f& P, const FVector3f& A, const FVector3f& B, const FVector3f& C)
 {
@@ -265,7 +228,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	if (Mesh.BoneNames.Num() != Mesh.BonePositions.Num()) { Error = TEXT("Bone name/position count mismatch"); return false; }
 	for (const FIntVector& T : Mesh.Triangles) for (int32 K = 0; K < 3; ++K)
 		if (!Mesh.Vertices.IsValidIndex(T[K])) { Error = TEXT("Triangle vertex outside mesh"); return false; }
-	FUnionFind Geometry(N); if (!Weld(Mesh, WeldTolerance, Geometry, Error)) return false;
+	FUnionFind Geometry(N); if (!BuildWeldMap(Mesh, WeldTolerance, Geometry.Parent, Error)) return false;
 	TArray<int32> Groups; Groups.Init(INDEX_NONE, N);
 	Out.GroupVertexCounts.Init(0, Settings.Num()); Out.GroupParticleCounts.Init(0, Settings.Num());
 	TUniquePtr<FBodyTree> BodyTree;
