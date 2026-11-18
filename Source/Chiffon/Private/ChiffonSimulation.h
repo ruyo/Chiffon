@@ -85,9 +85,25 @@ struct FChiffonInstanceData
 	TMap<int32, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe>> LODs;
 };
 
+/** Cached dispatch indices. IDs and color ordering of the original topology stay intact. */
+struct FChiffonCollisionWork
+{
+	TArray<uint32> Key, Indices;
+	FIntPoint HashFaces = FIntPoint::ZeroValue, MovingFaces = FIntPoint::ZeroValue, Particles = FIntPoint::ZeroValue;
+	TArray<FIntPoint> EdgeRanges;
+	TRefCountPtr<FRDGPooledBuffer> Buffer;
+	uint32 Rebuilds = 0;
+	bool bValid = false;
+};
+
+/** Call again after a collision/mobility change; invalidate bValid when topology changes. */
+bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiffonFrame& Frame, FChiffonCollisionWork& Work);
+
 struct FChiffonSimulationState
 {
 	TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data;
+	FChiffonCollisionWork CollisionWork;
+	int32 CollisionWorkStatsRequest = 0;
 	TRefCountPtr<FRDGPooledBuffer> Positions, PreviousPositions, LastTargets;
 	/** Particle offset from its skin target one fixed tick before the latest one, for render interpolation. */
 	TRefCountPtr<FRDGPooledBuffer> PreviousOffsets;
@@ -122,7 +138,8 @@ struct FChiffonSimulationState
 TSharedPtr<const FChiffonInstanceData, ESPMode::ThreadSafe> BuildChiffonInstanceData(
 	const UChiffonDeformer* Deformer, const USkinnedMeshComponent* Component);
 
+/** Returns whether a teleport reset occurred. Optional diagnostic output is 12 uint counters (contacts then candidate-cache work). */
 bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel,
 	FChiffonSimulationState& State, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
 	FRDGBufferRef SkinPositions, FRDGBufferRef OutputPositions, FRDGBufferRef OutputTangents, FRDGBufferRef BoneRows,
-	float DeltaSeconds, bool bReset, const FChiffonFrame& Frame);
+	float DeltaSeconds, bool bReset, const FChiffonFrame& Frame, FRDGBufferRef* OutContactCounters = nullptr);

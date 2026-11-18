@@ -7,6 +7,7 @@ uint NumVertices;
 uint NumConstraints;
 uint RangeStart;
 uint RangeCount;
+StructuredBuffer<uint> CollisionWork;
 uint Substep;
 uint TickIndex;
 uint NumTicks;
@@ -26,6 +27,13 @@ RWStructuredBuffer<float4> BodySkinned;
 uint GroupCount;
 uint HashMask;
 uint CountContacts;
+uint ContactIteration;
+uint CandidateCapacity;
+RWStructuredBuffer<uint> CandidateFaces;
+RWStructuredBuffer<float4> CandidateBounds;
+RWStructuredBuffer<uint> CandidateMotion;
+float CandidateMargin;
+RWStructuredBuffer<float4> CandidateQueries;
 RWStructuredBuffer<uint> ContactTotals;
 float MaxThickness;
 float HashPad;
@@ -207,6 +215,12 @@ float3 ClosestTriangle(float3 X, float3 A, float3 B, float3 C)
 void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 {
 	uint I = ThreadId.x;
+#if CJ_PASS == 10 || CJ_PASS == 11 || CJ_PASS == 19 || CJ_PASS == 20
+	if (I >= RangeCount) return;
+	#if CJ_COMPACT_COLLISION
+	I = CollisionWork[RangeStart + I];
+#endif
+#endif
 #if CJ_PASS == 0 // Gather representative skin targets. Initialize Verlet history once.
 	if (I >= NumParticles) return;
 	float4 Target = SkinPositions[Meta[I].x];
@@ -412,12 +426,17 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	OutputTangents[2*I]=float4(normalize(T),OldT.w);
 	OutputTangents[2*I+1]=float4(N,OldN.w);
 #elif CJ_PASS == 10 // Up to eight cells per triangle at its chosen grid level.
-	if (I>=RangeCount) return;
 	uint4 F=Faces[I];
+#if !CJ_COMPACT_COLLISION
 	bool Needed=false;
 	for(uint G=0; G<GroupCount; ++G) Needed |= CollisionRules[G*(GroupCount+2)+F.w]!=0;
 	if(!Needed) return;
+#endif
 	float3 A=SimPosition(F.x), B=SimPosition(F.y), C=SimPosition(F.z);
+#if CJ_CANDIDATE_CACHE
+	CandidateBounds[2 * I] = float4(min(A, min(B, C)), 0);
+	CandidateBounds[2 * I + 1] = float4(max(A, max(B, C)), 0);
+#endif
 	float3 Lo=min(A,min(B,C))-HashPad, Hi=max(A,max(B,C))+HashPad;
 	float3 Extent=Hi-Lo;
 	uint Level=(uint)clamp(ceil(log2(max(1.,max(Extent.x,max(Extent.y,Extent.z))/1.))),0.,15.);
@@ -442,100 +461,171 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float3 X=Positions[I].xyz, Correction=0;
 	float3 XPrevious=PreviousPositions[I].xyz, ClothSum=0;
 	float ClothCount=0;
-	for(uint Levels=~Heads[HashMask+1]; Levels!=0; Levels &= Levels-1)
+	uint Levels = ~Heads[HashMask+1];
+#if CJ_CANDIDATE_CACHE
+	// Keep a conservative neighborhood, not just currently touching faces.
+	// RefreshFaces invalidates all lists before use if a target leaves its
+	// reference box plus half the margin. The query gets the other half.
+	// Hash membership stays immutable within this substep.
+	bool CanCache = CandidateMotion[0] == 0;
+	bool SameCells = ContactIteration != 0 && CanCache;
+	uint CachedCount = 0;
+	if (SameCells)
 	{
-		uint L=firstbitlow(Levels);
-		uint Node=Heads[CellHash(int3(floor(X/(1.*(1u<<L)))),L)];
-		while(Node!=0xffffffffu)
+		float4 Query = CandidateQueries[I];
+		CachedCount = asuint(Query.w);
+		SameCells = all(abs(X - Query.xyz) <= CandidateMargin * 0.5);
+		for (uint CheckLevels = Levels; CheckLevels != 0; CheckLevels &= CheckLevels - 1)
 		{
-			uint Face=Node/8; Node=Links[Node];
-			uint4 F=Faces[Face];
-			if(!CollisionRules[G*(GroupCount+2)+F.w] || (F.x<NumVertices && (Mapping[F.x]==int(I) || Mapping[F.y]==int(I) || Mapping[F.z]==int(I)))) continue;
-			float3 A=FacePositions[3*Face].xyz,B=FacePositions[3*Face+1].xyz,C=FacePositions[3*Face+2].xyz;
-			if (ClothContacts != 0 && ClothFace(F))
+			float CellSize = 1. * (1u << firstbitlow(CheckLevels));
+			SameCells = SameCells && all(int3(floor(X / CellSize)) == int3(floor(Query.xyz / CellSize)));
+		}
+	}
+	bool ReadCache = SameCells && CachedCount <= CandidateCapacity;
+	bool WriteCache = !SameCells && CanCache;
+	uint CacheCursor = 0, Written = 0;
+	if (CountContacts)
+	{
+		if (ReadCache) InterlockedAdd(ContactTotals[4], 1);
+		else if (WriteCache) InterlockedAdd(ContactTotals[5], 1);
+		else InterlockedAdd(ContactTotals[6], 1);
+		if (!CanCache) InterlockedAdd(ContactTotals[8], 1);
+		if (CanCache && !SameCells && ContactIteration != 0) InterlockedAdd(ContactTotals[9], 1);
+		if (SameCells && CachedCount > CandidateCapacity) InterlockedAdd(ContactTotals[10], 1);
+	}
+#endif
+	uint Node = 0xffffffffu;
+	while (true)
+	{
+		uint Face;
+#if CJ_CANDIDATE_CACHE
+		if (ReadCache)
+		{
+			if (CacheCursor >= CachedCount) break;
+			Face = CandidateFaces[(CacheCursor++) * NumParticles + I];
+		}
+		else
+#endif
+		{
+			while (Node == 0xffffffffu && Levels != 0)
 			{
-				// Cloth against cloth (this swing or another one). Unlike skinned surfaces, both sides move, the
-				// skin pose says little about which side is right, and a fast fold can pass through in one substep.
-				float Reach=Radius+ClothReach;
-				if(any(X < min(A,min(B,C))-Reach) || any(X > max(A,max(B,C))+Reach)) continue;
-				float3 N=cross(B-A,C-A);
-				float NL=length(N);
-				if(NL<1.e-10) continue;
-				N/=NL;
-				float S=dot(X-A,N);
-				float3 Q=ClosestTriangle(X,A,B,C);
-				float3 Delta=X-Q;
-				float D=length(Delta);
-				// Most candidates end here: too far for a contact, and too far to have passed through.
-				bool bOverFace=D<=abs(S)+1.e-5;
-				if(D>=(bOverFace ? Reach : Radius)) continue;
-				uint PA=uint(Mapping[F.x]), PB=uint(Mapping[F.y]), PC=uint(Mapping[F.z]);
-				float3 RestX=RestPositions[I], RA=RestPositions[PA], RB=RestPositions[PB], RC=RestPositions[PC];
-				float3 Sep=RestX-ClosestTriangle(RestX,RA,RB,RC);
-				float SepLength=length(Sep);
-				// Modeled closer than the thickness (neighbors, the root of a pleat): never a contact.
-				if(F.w==G+1 && SepLength<Radius) continue;
-				// The side of the triangle this particle belongs on: +1 / -1 along N, 0 = unknown.
-				float Side=0;
-				float3 RN=cross(RB-RA,RC-RA);
-				float RS=dot(Sep,RN)*rsqrt(max(dot(RN,RN),1.e-16));
-				if(SepLength<4*Radius && abs(RS)>0.5*SepLength)
-				{
-					// Layers modeled close together keep their modeled order; this also untangles them.
-					Side=RS>0 ? 1 : -1;
-				}
-				else
-				{
-					// Otherwise the side it was on before this substep, when it was over the triangle then.
-					float3 OA=FacePrevious[3*Face].xyz, OB=FacePrevious[3*Face+1].xyz, OC=FacePrevious[3*Face+2].xyz;
-					float3 ON=cross(OB-OA,OC-OA);
-					float OL=length(ON);
-					if(OL>1.e-10)
-					{
-						float OS=dot(XPrevious-OA,ON)/OL;
-						if(abs(OS)>1.e-4 && length(XPrevious-ClosestTriangle(XPrevious,OA,OB,OC))<=abs(OS)+1.e-4) Side=OS>0 ? 1 : -1;
-					}
-				}
-				float3 Push=0;
-				if(bOverFace)
-				{
-					// Over the face: keep the thickness on the right side, also after passing through it.
-					float Wanted=Side!=0 ? Side : (S>=0 ? 1 : -1);
-					float Depth=Radius-S*Wanted;
-					if(Depth<=0) continue;
-					Push=N*(Wanted*Depth);
-				}
-				else
-				{
-					// Beside the triangle: keep the thickness from its edge or corner.
-					if(D>=Radius) continue;
-					Push=(D>1.e-6 ? Delta/D : N*(Side!=0 ? Side : 1))*(Radius-D);
-				}
-				// The triangle's own vertices are pushed the other way by their contacts: share the gap.
-				ClothSum+=Push*(InvMass(PA)+InvMass(PB)+InvMass(PC)>0 ? 0.5 : 1.0);
-				ClothCount+=1;
-				ClothSource=max(ClothSource, F.w==G+1 ? 2u : 1u);
-				continue;
+				uint L = firstbitlow(Levels); Levels &= Levels - 1;
+				Node = Heads[CellHash(int3(floor(X / (1. * (1u << L)))), L)];
 			}
-			if(any(X < min(A,min(B,C))-Radius) || any(X > max(A,max(B,C))+Radius)) continue;
+			if (Node == 0xffffffffu) break;
+			Face = Node / 8; Node = Links[Node];
+#if CJ_CANDIDATE_CACHE
+			if (CountContacts) InterlockedAdd(ContactTotals[7], 1);
+#endif
+		}
+		uint4 F = Faces[Face];
+#if CJ_CANDIDATE_CACHE
+		if (!ReadCache)
+#endif
+		{
+			if (!CollisionRules[G*(GroupCount+2)+F.w] || (F.x<NumVertices && (Mapping[F.x]==int(I) || Mapping[F.y]==int(I) || Mapping[F.z]==int(I)))) continue;
+#if CJ_CANDIDATE_CACHE
+			if (WriteCache)
+			{
+				// The reference face box stays fixed for this substep. Faces and the
+				// query may each move half the margin; anything farther cannot contact.
+				float Reach = Radius + ClothReach + CandidateMargin;
+				bool Near = all(X >= CandidateBounds[2 * Face].xyz - Reach) && all(X <= CandidateBounds[2 * Face + 1].xyz + Reach);
+				if (Near)
+				{
+					if (Written < CandidateCapacity) CandidateFaces[Written * NumParticles + I] = Face;
+					++Written; // Preserve duplicates and traversal order; never truncate on overflow.
+				}
+			}
+#endif
+		}
+		float3 A=FacePositions[3*Face].xyz,B=FacePositions[3*Face+1].xyz,C=FacePositions[3*Face+2].xyz;
+		if (ClothContacts != 0 && ClothFace(F))
+		{
+			// Cloth against cloth (this swing or another one). Unlike skinned surfaces, both sides move, the
+			// skin pose says little about which side is right, and a fast fold can pass through in one substep.
+			float Reach=Radius+ClothReach;
+			if(any(X < min(A,min(B,C))-Reach) || any(X > max(A,max(B,C))+Reach)) continue;
+			float3 N=cross(B-A,C-A);
+			float NL=length(N);
+			if(NL<1.e-10) continue;
+			N/=NL;
+			float S=dot(X-A,N);
 			float3 Q=ClosestTriangle(X,A,B,C);
 			float3 Delta=X-Q;
 			float D=length(Delta);
-			if(D>=Radius || Radius-D<=Best) continue;
-			float3 Ref=SkinPositions[Meta[I].x].xyz;
-			float3 RestOffset=F.x>=NumVertices ? Ref-ClosestTriangle(Ref,A,B,C) : Ref-ClosestTriangle(Ref,SkinPositions[F.x].xyz,SkinPositions[F.y].xyz,SkinPositions[F.z].xyz);
-			if (F.w==G+1)
+			// Most candidates end here: too far for a contact, and too far to have passed through.
+			bool bOverFace=D<=abs(S)+1.e-5;
+			if(D>=(bOverFace ? Reach : Radius)) continue;
+			uint PA=uint(Mapping[F.x]), PB=uint(Mapping[F.y]), PC=uint(Mapping[F.z]);
+			float3 RestX=RestPositions[I], RA=RestPositions[PA], RB=RestPositions[PB], RC=RestPositions[PC];
+			float3 Sep=RestX-ClosestTriangle(RestX,RA,RB,RC);
+			float SepLength=length(Sep);
+			// Modeled closer than the thickness (neighbors, the root of a pleat): never a contact.
+			if(F.w==G+1 && SepLength<Radius) continue;
+			// The side of the triangle this particle belongs on: +1 / -1 along N, 0 = unknown.
+			float Side=0;
+			float3 RN=cross(RB-RA,RC-RA);
+			float RS=dot(Sep,RN)*rsqrt(max(dot(RN,RN),1.e-16));
+			if(SepLength<4*Radius && abs(RS)>0.5*SepLength)
 			{
-				float3 Rest=RestPositions[I];
-				float3 Sep=Rest-ClosestTriangle(Rest,RestPositions[Mapping[F.x]],RestPositions[Mapping[F.y]],RestPositions[Mapping[F.z]]);
-				if(dot(Sep,Sep)<Radius*Radius) continue;
+				// Layers modeled close together keep their modeled order; this also untangles them.
+				Side=RS>0 ? 1 : -1;
 			}
-			float3 Dir=D>1.e-6 ? Delta/D : RestOffset/max(length(RestOffset),1.e-6);
-			if(dot(Dir,RestOffset)<0) Dir=-Dir;
-			Source=F.x>=NumVertices ? 3 : (F.w==0 ? 0 : (F.w==G+1 ? 2 : 1));
-			Best=Radius-D; Correction=(Q+Dir*Radius)-X;
+			else
+			{
+				// Otherwise the side it was on before this substep, when it was over the triangle then.
+				float3 OA=FacePrevious[3*Face].xyz, OB=FacePrevious[3*Face+1].xyz, OC=FacePrevious[3*Face+2].xyz;
+				float3 ON=cross(OB-OA,OC-OA);
+				float OL=length(ON);
+				if(OL>1.e-10)
+				{
+					float OS=dot(XPrevious-OA,ON)/OL;
+					if(abs(OS)>1.e-4 && length(XPrevious-ClosestTriangle(XPrevious,OA,OB,OC))<=abs(OS)+1.e-4) Side=OS>0 ? 1 : -1;
+				}
+			}
+			float3 Push=0;
+			if(bOverFace)
+			{
+				// Over the face: keep the thickness on the right side, also after passing through it.
+				float Wanted=Side!=0 ? Side : (S>=0 ? 1 : -1);
+				float Depth=Radius-S*Wanted;
+				if(Depth<=0) continue;
+				Push=N*(Wanted*Depth);
+			}
+			else
+			{
+				// Beside the triangle: keep the thickness from its edge or corner.
+				if(D>=Radius) continue;
+				Push=(D>1.e-6 ? Delta/D : N*(Side!=0 ? Side : 1))*(Radius-D);
+			}
+			// The triangle's own vertices are pushed the other way by their contacts: share the gap.
+			ClothSum+=Push*(InvMass(PA)+InvMass(PB)+InvMass(PC)>0 ? 0.5 : 1.0);
+			ClothCount+=1;
+			ClothSource=max(ClothSource, F.w==G+1 ? 2u : 1u);
+			continue;
 		}
+		if(any(X < min(A,min(B,C))-Radius) || any(X > max(A,max(B,C))+Radius)) continue;
+		float3 Q=ClosestTriangle(X,A,B,C);
+		float3 Delta=X-Q;
+		float D=length(Delta);
+		if(D>=Radius || Radius-D<=Best) continue;
+		float3 Ref=SkinPositions[Meta[I].x].xyz;
+		float3 RestOffset=F.x>=NumVertices ? Ref-ClosestTriangle(Ref,A,B,C) : Ref-ClosestTriangle(Ref,SkinPositions[F.x].xyz,SkinPositions[F.y].xyz,SkinPositions[F.z].xyz);
+		if (F.w==G+1)
+		{
+			float3 Rest=RestPositions[I];
+			float3 Sep=Rest-ClosestTriangle(Rest,RestPositions[Mapping[F.x]],RestPositions[Mapping[F.y]],RestPositions[Mapping[F.z]]);
+			if(dot(Sep,Sep)<Radius*Radius) continue;
+		}
+		float3 Dir=D>1.e-6 ? Delta/D : RestOffset/max(length(RestOffset),1.e-6);
+		if(dot(Dir,RestOffset)<0) Dir=-Dir;
+		Source=F.x>=NumVertices ? 3 : (F.w==0 ? 0 : (F.w==G+1 ? 2 : 1));
+		Best=Radius-D; Correction=(Q+Dir*Radius)-X;
 	}
+#if CJ_CANDIDATE_CACHE
+	if (WriteCache) CandidateQueries[I] = float4(X, asfloat(min(Written, CandidateCapacity + 1)));
+#endif
 	// Several cloth contacts (a point resting on neighboring triangles of one sheet) average instead of adding up.
 	if(ClothCount>0) Correction+=ClothSum/ClothCount;
 	if(CountContacts && (Best>0 || ClothCount>0)) InterlockedAdd(ContactTotals[Best>0 ? Source : ClothSource],1);
@@ -587,16 +677,31 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	if (WA > 0) { float3 Center = Anchor(A); Positions[A] = float4(ProjectPin(A, PushCapsules(A, XA - WA * Delta, Center, Time), Center), 1); }
 	if (WB > 0) { float3 Center = Anchor(B); Positions[B] = float4(ProjectPin(B, PushCapsules(B, XB + WB * Delta, Center, Time), Center), 1); }
 #elif CJ_PASS == 19 // Cloth triangles follow their particles between iterations. The hash cells of the substep stay; they are padded.
-	if (I >= RangeCount) return;
 	uint4 F = Faces[I];
 	if (!ClothFace(F)) return;
+#if CJ_CANDIDATE_CACHE
+	bool Needed = false;
+	for (uint G = 0; G < GroupCount; ++G) Needed |= CollisionRules[G * (GroupCount + 2) + F.w] != 0;
+	if (!Needed) return;
+	float3 A = Positions[Mapping[F.x]].xyz, B = Positions[Mapping[F.y]].xyz, C = Positions[Mapping[F.z]].xyz;
+	float3 Lo = min(A, min(B, C)), Hi = max(A, max(B, C));
+	if (ContactIteration == 0)
+	{
+		CandidateBounds[2 * I] = float4(Lo, 0);
+		CandidateBounds[2 * I + 1] = float4(Hi, 0);
+	}
+	else if (any(Lo < CandidateBounds[2 * I].xyz - CandidateMargin * 0.5) ||
+		any(Hi > CandidateBounds[2 * I + 1].xyz + CandidateMargin * 0.5))
+	{
+		InterlockedOr(CandidateMotion[0], 1u);
+	}
+#endif
 	FacePositions[3*I] = float4(Positions[Mapping[F.x]].xyz, 0);
 	FacePositions[3*I+1] = float4(Positions[Mapping[F.y]].xyz, 0);
 	FacePositions[3*I+2] = float4(Positions[Mapping[F.z]].xyz, 0);
 #elif CJ_PASS == 20 // Cloth edge against cloth edge, one color of distance constraints (no particle is in two edges of a color).
 	// Particles against triangles miss two edges that cross away from their ends; coarse meshes pass through there.
-	if (I >= RangeCount) return;
-	FConstraint C = Constraints[RangeStart + I];
+	FConstraint C = Constraints[CJ_COMPACT_COLLISION ? I : RangeStart + I];
 	uint PA = C.Indices.x, PB = C.Indices.y;
 	if (!Active(PA)) return;
 	float WA = InvMass(PA), WB = InvMass(PB);
