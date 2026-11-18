@@ -31,6 +31,9 @@ public:
 	/** Runs a mask action on the selected swing: Template (Arg = template index), PresetOn / PresetOff (Arg = mask source), Neutral, FromPresets, FixUnpinned, AddLayer (Arg = mask source), SelectLayer / Solo / RemoveLayer (Arg = layer index), MoveLayer (Arg = from * 100 + insert before), Fill (Arg = value * 100). */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool RunMaskAction(UChiffonDeformer* Deformer, const FString& Action, int32 Arg);
+	/** Bone picking of the selected swing: PickMode (Arg = 0 / 1), Hover (Arg = vertex under the mouse, -1 = none), Click / ShiftClick (on the hovered vertex), ShowAll (Arg = 0 / 1), Menu (fills the bone list). Returns the state as text, empty on failure. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
+	static FString RunBoneAction(UChiffonDeformer* Deformer, const FString& Action, int32 Arg);
 	/** Lets the editor keep its full frame rate while its window is in the background, for this run only (not saved). */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static void SetBackgroundThrottle(bool bThrottle);

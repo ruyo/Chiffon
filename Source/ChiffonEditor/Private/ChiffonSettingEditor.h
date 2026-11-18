@@ -95,6 +95,10 @@ public:
 	void EndStroke();
 	bool IsStroking() const { return bStroking; }
 	void ScaleBrush(float Factor);
+	/** Step 1 with Pick in Preview on: a click adds or removes the bone under the mouse. */
+	bool IsBonePickEnabled() const;
+	/** Adds the bone that moves the vertex under the mouse most to Only Vertices Weighted To, or removes it when it is listed. False when the mouse is not over the mesh. */
+	bool PickHoverBone(bool bWithChildren);
 	/** Diagnostics for automated checks: saves the preview viewport as PNG and describes the editor state. */
 	bool SavePreviewImage(const FString& Path, FString& OutInfo);
 	/** Diagnostics: saves the whole editor window as PNG, so panels can be checked as images. */
@@ -184,6 +188,22 @@ private:
 	void ApplySwingOrder(const TArray<UChiffonSetting*>& NewSettings);
 	/** After the swing list changed: caches, list, selection. */
 	void SwingsChanged();
+	/** Bone of the preview mesh with the largest weight at Vertex, or INDEX_NONE. */
+	int32 FindDominantBone(int32 Vertex) const;
+	/** Bone and all bones below it. */
+	TArray<int32> GetBoneWithChildren(int32 Bone) const;
+	/** Per bone of the preview mesh: vertices of the swing's material slots it has a weight on. */
+	TArray<int32> CountBoneVertices() const;
+	/** Adds or removes a bone (and, if asked, the bones below it) of Only Vertices Weighted To. */
+	void ChangeSelectionBones(int32 Bone, bool bWithChildren, bool bAdd);
+	void SetSelectionBones(const TArray<FName>& Bones);
+	/** Step 1: the rows of Only Vertices Weighted To. */
+	void RebuildSelectionBones();
+	TSharedRef<SWidget> BuildSelectionBonesPanel();
+	TSharedRef<SWidget> BuildBoneMenu();
+	void RefreshBoneMenu();
+	/** Highlights the vertices of the bone under the mouse while picking. */
+	void UpdateBoneHighlight();
 	/** Step 4: one checkbox per other swing this swing collides with. */
 	void RebuildCollisionGroups();
 	/** Right-hand side: the four steps of one swing (Range, Pin, Motion, Collision) and the view buttons. */
@@ -268,6 +288,17 @@ private:
 	TSharedPtr<SListView<TSharedPtr<int32>>> SwingList;
 	TSharedPtr<IDetailsView> CharacterDetails;
 	TSharedPtr<class SVerticalBox> CollisionGroupsBox;
+	TSharedPtr<class SVerticalBox> SelectionBonesBox;
+	/** Add Bones menu: the listed bones (indices into the preview mesh's bones) in hierarchy order, their depth and vertex counts. */
+	TArray<TSharedPtr<int32>> BoneMenuItems;
+	TSharedPtr<SListView<TSharedPtr<int32>>> BoneMenuList;
+	TArray<int32> BoneMenuCounts;
+	TArray<int32> BoneMenuDepths;
+	FString BoneMenuFilter;
+	bool bShowAllBones = false;
+	bool bPickBones = false;
+	/** Bone whose vertices are highlighted (the bone under the mouse while picking), or INDEX_NONE. */
+	int32 HighlightBone = INDEX_NONE;
 	int32 SelectedSwing = INDEX_NONE;
 	/** Pin layer list: one item per layer (its index), the layer whose details are shown, and the layer shown alone. */
 	TArray<TSharedPtr<int32>> LayerItems;

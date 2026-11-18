@@ -1,4 +1,5 @@
 #include "ChiffonEditorTestLibrary.h"
+#include "Widgets/SBoxPanel.h"
 
 #include "Animation/AnimationAsset.h"
 #include "ChiffonDeformer.h"
@@ -90,6 +91,35 @@ bool UChiffonEditorTestLibrary::RunSwingAction(UChiffonDeformer* Deformer, const
 	else if (Action == TEXT("Rebuild")) { Editor->RebuildPreviewCache(); }
 	else { return false; }
 	return true;
+}
+
+FString UChiffonEditorTestLibrary::RunBoneAction(UChiffonDeformer* Deformer, const FString& Action, int32 Arg)
+{
+	FChiffonSettingEditor* Editor = FindEditor(Deformer);
+	if (!Editor || !Editor->Setting)
+	{
+		return FString();
+	}
+	bool bClicked = false;
+	if (Action == TEXT("PickMode")) { Editor->bPickBones = Arg != 0; Editor->UpdateBoneHighlight(); }
+	else if (Action == TEXT("Hover"))
+	{
+		Editor->bHover = Editor->CookMesh.Vertices.IsValidIndex(Arg);
+		Editor->HoverVertex = Editor->bHover ? Arg : INDEX_NONE;
+		if (Editor->bHover) { Editor->HoverPoint = FVector(Editor->CookMesh.Vertices[Arg].Position); }
+		Editor->UpdateBoneHighlight();
+	}
+	else if (Action == TEXT("Click")) { bClicked = Editor->IsBonePickEnabled() && Editor->PickHoverBone(false); }
+	else if (Action == TEXT("ShiftClick")) { bClicked = Editor->IsBonePickEnabled() && Editor->PickHoverBone(true); }
+	else if (Action == TEXT("ShowAll")) { Editor->bShowAllBones = Arg != 0; Editor->RefreshBoneMenu(); }
+	else if (Action == TEXT("Menu")) { Editor->RefreshBoneMenu(); }
+	else { return FString(); }
+	const int32 Bone = Editor->HighlightBone;
+	return FString::Printf(TEXT("pick=%d clicked=%d hoverBone=%s listed=%d candidates=%d bones=%d rows=%d selected=%d"),
+		Editor->IsBonePickEnabled() ? 1 : 0, bClicked ? 1 : 0,
+		Editor->CookMesh.BoneNames.IsValidIndex(Bone) ? *Editor->CookMesh.BoneNames[Bone].ToString() : TEXT("-"),
+		Editor->Setting->SelectionBones.Num(), Editor->BoneMenuItems.Num(), Editor->CookMesh.BoneNames.Num(),
+		Editor->SelectionBonesBox ? Editor->SelectionBonesBox->NumSlots() : -1, Editor->SelectedCount);
 }
 
 void UChiffonEditorTestLibrary::SetBackgroundThrottle(bool bThrottle)

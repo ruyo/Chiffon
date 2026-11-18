@@ -172,7 +172,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Material Slots", ToolTip="Only vertices of these material slots are simulated. Empty = all slots."))
 	TArray<FName> MaterialSlots;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Only Vertices Weighted To", ToolTip="If set, only vertices skinned to these bones are simulated (for example the skirt bones)."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Only Vertices Weighted To", ToolTip="If set, only vertices skinned to these bones are simulated (for example the skirt bones). In the editor, pick them in the preview or from the list of bones."))
 	TArray<FName> SelectionBones;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Minimum Bone Weight", ClampMin="0", ClampMax="1",
