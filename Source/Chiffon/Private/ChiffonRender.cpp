@@ -93,6 +93,7 @@ namespace
 {
 constexpr uint32 ThreadGroupSize = 64;
 #if !UE_BUILD_SHIPPING
+TAutoConsoleVariable<int32> CVarProfileGPU(TEXT("chiffon.ProfileGPU"), 0, TEXT("Increment to measure 120 frames of full Chiffon skinning, solver and output; logs GPU median/p95 without waiting."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarValidateReadback(TEXT("chiffon.ValidateReadback"), 0,
 	TEXT("Increment to read back M1 current/previous particle positions once per instance."), ECVF_RenderThreadSafe);
 #endif
@@ -226,6 +227,46 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 	}
 	FRDGBuilder& GraphBuilder = Context.GraphBuilder;
 	RDG_EVENT_SCOPE_STAT(GraphBuilder, Chiffon, "Chiffon");
+#if !UE_BUILD_SHIPPING
+	constexpr int32 ProfileFrames=120;
+	if (State.ProfileQueries.Num()==ProfileFrames*3)
+	{
+		uint64 Last=0;
+		if (RHIGetRenderQueryResult(State.ProfileQueries.Last().GetQuery(),Last,false))
+		{
+			TArray<double> SkinTimes,SolverTimes,TotalTimes; double DeltaSum=0; bool Ready=true;
+			for (int32 F=0; F<ProfileFrames; ++F)
+			{
+				uint64 T[3];
+				for (int32 K=0; K<3; ++K) Ready &= RHIGetRenderQueryResult(State.ProfileQueries[F*3+K].GetQuery(),T[K],false);
+				if (!Ready) break;
+				if (F<24) continue;
+				SkinTimes.Add(double(T[1]-T[0])/1000.0); SolverTimes.Add(double(T[2]-T[1])/1000.0); TotalTimes.Add(double(T[2]-T[0])/1000.0);
+				DeltaSum+=State.ProfileDeltas[F]*1000.0;
+			}
+			if (Ready)
+			{
+				SkinTimes.Sort(); SolverTimes.Sort(); TotalTimes.Sort(); const int32 Mid=TotalTimes.Num()/2,P95=FMath::FloorToInt(TotalTimes.Num()*0.95);
+				UE_LOG(LogChiffon,Display,TEXT("Full GPU profile request=%d vertices=%u samples=%d frameDeltaMs=%.3f skinMedianMs=%.4f solverOutputMedianMs=%.4f totalMedianMs=%.4f totalP95Ms=%.4f"),State.ProfileRequest,VertexCount,TotalTimes.Num(),DeltaSum/TotalTimes.Num(),SkinTimes[Mid],SolverTimes[Mid],TotalTimes[Mid],TotalTimes[P95]);
+				State.ProfileQueries.Reset(); State.ProfileDeltas.Reset(); State.ProfilePool.SafeRelease();
+			}
+		}
+	}
+	const int32 ProfileRequest=CVarProfileGPU.GetValueOnRenderThread();
+	if (ProfileRequest>0 && ProfileRequest!=State.ProfileRequest && State.ProfileQueries.IsEmpty() && GSupportsTimestampRenderQueries)
+	{
+		State.ProfileRequest=ProfileRequest; State.ProfilePool=RHICreateRenderQueryPool(RQT_AbsoluteTime,ProfileFrames*3);
+	}
+	FRHIRenderQuery* ProfileMiddle=nullptr; FRHIRenderQuery* ProfileEnd=nullptr;
+	if (State.ProfilePool && State.ProfileQueries.Num()<ProfileFrames*3)
+	{
+		const int32 Base=State.ProfileQueries.Num();
+		for (int32 K=0; K<3; ++K) State.ProfileQueries.Add(State.ProfilePool->AllocateQuery());
+		State.ProfileDeltas.Add(Work.DeltaSeconds);
+		FRHIRenderQuery* Begin=State.ProfileQueries[Base].GetQuery(); ProfileMiddle=State.ProfileQueries[Base+1].GetQuery(); ProfileEnd=State.ProfileQueries[Base+2].GetQuery();
+		GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileBegin"),ERDGPassFlags::None,[Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
+	}
+#endif
 	const bool bReset = State.VertexCount != VertexCount || State.LODIndex != LODIndex
 		|| State.MeshIdentity != Mesh || !State.ParticlePositions.IsValid();
 	if (bReset)
@@ -299,6 +340,9 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 		AddEnqueueCopyPass(GraphBuilder, State.PreviousReadback.Get(), PreviousParticles, VertexCount * sizeof(FVector4f));
 	}
 #endif
+#if !UE_BUILD_SHIPPING
+	if (ProfileMiddle) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileSkinEnd"),ERDGPassFlags::None,[ProfileMiddle](FRHICommandList& Cmd) { Cmd.EndRenderQuery(ProfileMiddle); });
+#endif
 	bool bTeleport = false;
 	if (State.Input)
 	{
@@ -323,6 +367,9 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 	const bool bHistoryGap = State.LastFrame != MAX_uint64 && GFrameCounterRenderThread > State.LastFrame + 1;
 	FSkeletalMeshDeformerHelpers::UpdateVertexFactoryBufferOverrides(GraphBuilder, Mesh, LODIndex, bReset || bHistoryGap || bTeleport);
 	ExternalAccessQueue.Submit(GraphBuilder);
+#if !UE_BUILD_SHIPPING
+	if (ProfileEnd) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileEnd"),ERDGPassFlags::None,[ProfileEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(ProfileEnd); });
+#endif
 	State.LastFrame = GFrameCounterRenderThread;
 	return true;
 }

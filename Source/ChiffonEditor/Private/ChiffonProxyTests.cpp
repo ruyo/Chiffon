@@ -39,6 +39,7 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 		{
 			const auto& P=Reduced.Particles[Reduced.RenderToParticle[V]];
 			TestEqual(TEXT("Pinned mask retained"),P.Mask,0.f);
+			TestEqual(TEXT("Pinned clearance retained"),P.PinDistance,0.f);
 			TestTrue(TEXT("Pinned location retained"),P.Position.Equals(Full.Particles[Old].Position,1.e-6f));
 		}
 	}

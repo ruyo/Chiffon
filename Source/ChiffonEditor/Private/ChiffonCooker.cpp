@@ -737,6 +737,22 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		// The preview only needs selection and masks; skip tethers, coloring and validation.
 		return true;
 	}
+	// Contact clearance tapers over the surface near exact pins, independently of soft tether anchors.
+	{
+		std::priority_queue<FQueueEntry,std::vector<FQueueEntry>,std::greater<FQueueEntry>> Front;
+		for (int32 P=0; P<Out.Particles.Num(); ++P) if (Out.Particles[P].Mask==0)
+		{ Out.Particles[P].PinDistance=0; Front.emplace(0.f,P); }
+		while (!Front.empty())
+		{
+			const auto [Distance,I]=Front.top(); Front.pop();
+			if (Distance>Out.Particles[I].PinDistance) continue;
+			for (const auto& Neighbor:Neighbors[I]) if (Distance+Neighbor.Value<Out.Particles[Neighbor.Key].PinDistance)
+			{
+				Out.Particles[Neighbor.Key].PinDistance=Distance+Neighbor.Value;
+				Front.emplace(Distance+Neighbor.Value,Neighbor.Key);
+			}
+		}
+	}
 	// Tethers (long range attachments): every particle may not get farther from its nearest anchor than
 	// the reference-pose surface distance. Anchors are the most pinned particles of each connected island
 	// (separate pieces such as frills get their own anchors).
@@ -839,7 +855,7 @@ bool FChiffonCooker::Validate(const FChiffonCookedData& Data, FString& Error)
 			{ Error=TEXT("Invalid proxy binding particle/group"); return false; }
 		}
 	}
-	for (const auto& P : Data.Particles) if (P.Position.ContainsNaN() || !FMath::IsFinite(P.Mask) || P.Mask < 0 || P.Mask > 1 || !Data.GroupParticleCounts.IsValidIndex(P.Group))
+	for (const auto& P : Data.Particles) if (P.Position.ContainsNaN() || !FMath::IsFinite(P.PinDistance) || P.PinDistance<0 || !FMath::IsFinite(P.Mask) || P.Mask < 0 || P.Mask > 1 || !Data.GroupParticleCounts.IsValidIndex(P.Group))
 	{ Error = TEXT("Invalid particle/mask/group"); return false; }
 	for (const auto& P : Data.Particles)
 	{

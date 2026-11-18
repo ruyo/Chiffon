@@ -19,7 +19,7 @@ struct FChiffonStaticBuffers
 {
 	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
 	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, FaceEdges, UV, Corners, CornerRanges;
-	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights;
+	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
 };
 
 /** Immutable CPU snapshot: no UObject access by the render thread. */
@@ -52,6 +52,7 @@ struct FChiffonSimulationData
 	TArray<FIntPoint> MemberRanges;
 	/** Per particle: tether anchor particle (-1 = none) and float bits of the rest surface distance. */
 	TArray<FIntPoint> Tethers;
+	TArray<float> PinDistances;
 	int32 MaxSubsteps = 1;
 	int32 Iterations = 8;
 	bool bColored = false;
@@ -122,7 +123,7 @@ struct FChiffonSimulationState
 	uint64 LastFrame = MAX_uint64;
 	uint64 TickCount = 0;
 #if !UE_BUILD_SHIPPING
-	TUniquePtr<FRHIGPUBufferReadback> PositionReadback, TargetReadback, RenderReadback, ContactReadback, TangentReadback;
+	TUniquePtr<FRHIGPUBufferReadback> PositionReadback, TargetReadback, SkinReadback, RenderReadback, ContactReadback, TangentReadback;
 	/** chiffon.LogTiming 2: rendered positions of a few vertices per frame (ring of readbacks). */
 	static constexpr int32 NumTrackSlots = 8;
 	TUniquePtr<FRHIGPUBufferReadback> TrackReadback[NumTrackSlots];

@@ -117,7 +117,7 @@ struct FCollisionRun
 };
 
 FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
-	int32 Side, int32 Mode, bool bCompact, bool bAnimateRules, int32 Frames, bool bCache = false, int32 Capacity = 64, bool bCounters = false, bool bFastMotion = false, float Margin = 1.f, int32 Iterations = 4, bool bStable = false, bool bFreeContact = false, float Thickness = 0.5f)
+	int32 Side, int32 Mode, bool bCompact, bool bAnimateRules, int32 Frames, bool bCache = false, int32 Capacity = 64, bool bCounters = false, bool bFastMotion = false, float Margin = 1.f, int32 Iterations = 4, bool bStable = false, bool bFreeContact = false, float Thickness = 0.5f, float GravityZ = 0.f, bool bCapsuleFixture = false, float StretchSlack = -1.f, bool bJacobi = false)
 {
 	IConsoleVariable* ContactSolver = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.ContactSolver"));
 	const FName TestTag(TEXT("ChiffonCollisionTest"));
@@ -136,6 +136,7 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 	{
 		FChiffonFrame Frame = MakeCollisionFrame(*Data, Mode);
 		Frame.Iterations = Iterations;
+		Frame.bColored = !bJacobi; Frame.TetherSlack={StretchSlack,StretchSlack};
 		Frame.Thickness = { Thickness, Thickness };
 		if (bFreeContact)
 		{
@@ -143,6 +144,8 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 			Frame.SolverGroups[0] = FVector4f(0, 0, 0, 0);
 			Frame.SolverGroups[1].Z = 1000;
 		}
+		if (GravityZ!=0) Frame.SolverGroups[0].Z=GravityZ;
+		if (bCapsuleFixture) { Frame.Capsules={FVector4f(0,0,0,2.5f),FVector4f(0,0,0,0)}; Frame.MotionGroups[0].W=1; }
 		FChiffonSimulationState State;
 		const uint32 Count = Data->Particles.Num();
 		auto Pool = RHICreateRenderQueryPool(RQT_AbsoluteTime, Frames * 2);
@@ -423,10 +426,10 @@ bool FChiffonContactTest::RunTest(const FString& Parameters)
 		if (!bPinnedFace) TestTrue(TEXT("Bilateral contact conserves center of mass"),FMath::Abs(SumFirst-SumLast)<0.01f);
 		else TestTrue(TEXT("Point separated from fixed face"),Last[1].Z>0.48f);
 	}
-	for (float Thickness : { 0.5f, 2.f })
+	for (float Thickness : { 0.5f, 2.f }) for (int32 Mode : {1,2})
 	{
 		const auto Data=MakeCollisionSheets(12);
-		const auto Run=RunCollisionSheets(Data,12,1,false,true,40,false,64,true,true,1,4,true,false,Thickness);
+		const auto Run=RunCollisionSheets(Data,12,Mode,false,true,40,false,64,true,true,1,4,true,false,Thickness);
 		if (!TestTrue(TEXT("Dense/moving contact readback"),Run.bOK)) return false;
 		for (const auto& Frame : Run.Positions) for (int32 I=0; I<Frame.Num(); ++I)
 		{
@@ -438,6 +441,94 @@ bool FChiffonContactTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonContinuousContactTest, "Chiffon.Solver.ContinuousContacts", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonContinuousContactTest::RunTest(const FString& Parameters)
+{
+	for (int32 Layers : {1,3})
+	{
+		auto Data=MakeShared<FChiffonSimulationData,ESPMode::ThreadSafe>();
+		Data->Name=TEXT("FastLayerContact");
+		Data->Groups={FVector4f(0,0,0,0),FVector4f(0,0,1000,4),FVector4f(0,0,0,0),FVector4f(0,0,1000,4)};
+		Data->RestPositions.Add(FVector3f(0.3f,0.3f,2));
+		for (int32 Layer=0; Layer<Layers; ++Layer)
+		{
+			const uint32 A=Data->RestPositions.Num(); const float Z=-Layer;
+			Data->RestPositions.Append({FVector3f(-2,-2,Z),FVector3f(4,-2,Z),FVector3f(-2,4,Z)});
+			Data->Faces.Add({A,A+1,A+2,1}); Data->FaceEdges.Add(7);
+		}
+		for (uint32 P=0; P<uint32(Data->RestPositions.Num()); ++P)
+		{
+			const float Mask=P==0?1.f:0.f; uint32 Bits; FMemory::Memcpy(&Bits,&Mask,4);
+			Data->Particles.Add({P,0,Bits,Bits}); Data->RenderToParticle.Add(P); Data->AdjacencyRanges.Add({0,0,0,0}); Data->Tethers.Emplace(-1,0);
+		}
+		const auto Run=RunCollisionSheets(Data,-1,1,false,false,5,false,64,true,false,1,4,true,true,0.5f,-1000000.f);
+		if (!TestTrue(TEXT("Continuous contact readback"),Run.bOK)) return false;
+		float MinZ=FLT_MAX;
+		for (const auto& Frame:Run.Positions) MinZ=FMath::Min(MinZ,Frame[0].Z);
+		AddInfo(FString::Printf(TEXT("Fast point crosses %d layers per substep: minZ=%.6f"),Layers,MinZ));
+		TestTrue(TEXT("Fast point stays on the original side of the first layer"),MinZ>=0.48f);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonPinMarginTest,"Chiffon.Solver.PinMargin",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FChiffonPinMarginTest::RunTest(const FString& Parameters)
+{
+	auto Data=MakeShared<FChiffonSimulationData,ESPMode::ThreadSafe>();
+	Data->Name=TEXT("PinnedCapsuleMargin"); Data->Groups={FVector4f(0,0,0,0),FVector4f(0,0,1000,4),FVector4f(0,0,0,0),FVector4f(0,0,1000,4)};
+	Data->RestPositions={FVector3f(0.5f,0,0),FVector3f(0.6f,0,0)}; Data->PinDistances={0.f,0.1f};
+	for (uint32 P=0; P<2; ++P) { float Mask=P?1.f:0.f; uint32 Bits; FMemory::Memcpy(&Bits,&Mask,4); Data->Particles.Add({P,0,Bits,Bits}); Data->RenderToParticle.Add(P); Data->AdjacencyRanges.Add({0,0,0,0}); Data->Tethers.Emplace(-1,0); }
+	const auto R=RunCollisionSheets(Data,-1,0,false,false,8,false,64,false,false,1,4,true,true,2.f,0.f,true);
+	if (!TestTrue(TEXT("Pin margin readback"),R.bOK)) return false;
+	for (const auto& F:R.Positions) { TestTrue(TEXT("Taper avoids forcing two centimeters of stretch beside pin"),F[1].X<0.75f); TestTrue(TEXT("Solid capsule is still respected"),F[1].X>=0.5f); }
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonParallelStrainTest,"Chiffon.Solver.ParallelStrain",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FChiffonParallelStrainTest::RunTest(const FString& Parameters)
+{
+	const auto Data=MakeCollisionSheets(8);
+	float Peaks[2]={0,0};
+	for (int32 Limited=0; Limited<2; ++Limited)
+	{
+		const auto Run=RunCollisionSheets(Data,-1,0,false,false,40,false,64,false,false,1,4,true,true,0.5f,-980.f,false,Limited?0.05f:-1.f,true);
+		if (!TestTrue(TEXT("Parallel strain readback"),Run.bOK)) return false;
+		for (const auto& F:Run.Positions) for (const auto& C:Data->Constraints)
+		{
+			if (!TestFalse(TEXT("Finite strain output"),F[C.Indices.X].ContainsNaN())) return false;
+			const float Strain=FVector3f(F[C.Indices.X]-F[C.Indices.Y]).Size()/C.Rest.X-1;
+			Peaks[Limited]=FMath::Max(Peaks[Limited],Strain);
+		}
+	}
+	AddInfo(FString::Printf(TEXT("Free falling pinned sheets strain: off=%.4f parallel=%.4f"),Peaks[0],Peaks[1]));
+	TestTrue(TEXT("Parallel strain substantially limits stretching under gravity"),Peaks[1]<0.5f && Peaks[1]<Peaks[0]*0.25f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonDensityBenchmark,"Chiffon.Solver.DensityBenchmark",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FChiffonDensityBenchmark::RunTest(const FString& Parameters)
+{
+	FString Path;
+	if (!FParse::Value(FCommandLine::Get(),TEXT("ChiffonDensityCSV="),Path)) return true;
+	const auto Data=MakeCollisionSheets(71);
+	FString CSV=TEXT("edge,frame,gpu_ms\n");
+	for (int32 Mode : {1,2})
+	{
+		const auto Run=RunCollisionSheets(Data,71,Mode,true,false,64,false,64,false,true,1,4,true,false,0.5f,0.f,false,0.05f,true);
+		if (!TestTrue(TEXT("10k active cloth benchmark readback"),Run.bOK)) return false;
+		TArray<double> Times;
+		for (int32 T=24; T<Run.Positions.Num(); ++T)
+		{
+			for (const auto& X:Run.Positions[T]) if (!TestFalse(TEXT("10k output finite"),X.ContainsNaN())) return false;
+			Times.Add(Run.Milliseconds[T]);
+			CSV+=FString::Printf(TEXT("%d,%d,%.6f\n"),Mode==2,T,Run.Milliseconds[T]);
+		}
+		Times.Sort();
+		AddInfo(FString::Printf(TEXT("10k cloth benchmark edge=%d simulatedGroupParticles=10082 totalParticles=%d medianMs=%.4f p95Ms=%.4f"),Mode==2,Data->Particles.Num(),Times[Times.Num()/2],Times[FMath::FloorToInt(Times.Num()*0.95f)]));
+	}
+	return TestTrue(TEXT("10k benchmark CSV saved"),FFileHelper::SaveStringToFile(CSV,*Path));
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonContactAssetTest, "Chiffon.Solver.ContactAsset", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonContactAssetTest::RunTest(const FString& Parameters)

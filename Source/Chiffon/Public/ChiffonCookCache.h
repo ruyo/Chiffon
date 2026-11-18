@@ -20,6 +20,8 @@ struct CHIFFON_API FChiffonParticle
 	UPROPERTY() int32 TetherAnchor = INDEX_NONE;
 	/** Reference-pose distance along the surface to the tether anchor (cm). */
 	UPROPERTY() float TetherLength = 0;
+	/** Surface distance to a strictly pinned vertex; tapers contact margins near attachments. */
+	UPROPERTY() float PinDistance = 1.e20f;
 };
 
 USTRUCT(BlueprintType)
@@ -88,7 +90,7 @@ class CHIFFON_API UChiffonCookCache : public UObject
 	GENERATED_BODY()
 public:
 	/** Caches built with any other version are rejected and must be rebuilt. */
-	static constexpr int32 CurrentFormatVersion = 9;
+	static constexpr int32 CurrentFormatVersion = 10;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Cloth Mesh", ToolTip="Skeletal mesh this cache is built for."))
 	TObjectPtr<USkeletalMesh> Mesh;

@@ -26,6 +26,11 @@ struct FChiffonRenderState
 	TUniquePtr<FRHIGPUBufferReadback> PreviousReadback;
 	uint32 ReadbackVertexCount = 0;
 	int32 ValidationRequest = 0;
+	FRenderQueryPoolRHIRef ProfilePool;
+	TArray<FRHIPooledRenderQuery> ProfileQueries;
+	TArray<float> ProfileDeltas;
+	int32 ProfileRequest = 0;
+
 #endif
 };
 
