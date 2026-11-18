@@ -28,6 +28,18 @@ uint GroupCount;
 uint HashMask;
 uint CountContacts;
 uint ContactIteration;
+uint HasRenderBindings;
+StructuredBuffer<int> NormalMapping;
+StructuredBuffer<uint4> BindingParticles;
+StructuredBuffer<float4> BindingWeights;
+uint StableContacts;
+RWStructuredBuffer<int4> HashCells;
+RWStructuredBuffer<uint> ContactFaces;
+RWStructuredBuffer<float4> ContactNormals;
+RWStructuredBuffer<float4> ContactBarycentrics;
+RWStructuredBuffer<float> ContactLambdas;
+RWStructuredBuffer<uint> ContactDegrees;
+RWStructuredBuffer<int4> ContactDeltas;
 uint CandidateCapacity;
 RWStructuredBuffer<uint> CandidateFaces;
 RWStructuredBuffer<float4> CandidateBounds;
@@ -211,6 +223,8 @@ float3 ClosestTriangle(float3 X, float3 A, float3 B, float3 C)
 	float3 Best = dot(AB-X,AB-X)<dot(BC-X,BC-X) ? AB : BC;
 	return dot(Best-X,Best-X)<dot(CA-X,CA-X) ? Best : CA;
 }
+#include "/Plugin/Chiffon/Private/ChiffonContacts.ush"
+
 [numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
 void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 {
@@ -369,6 +383,26 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		OutputPositions[I * 3] = Skin.x; OutputPositions[I * 3 + 1] = Skin.y; OutputPositions[I * 3 + 2] = Skin.z;
 		return;
 	}
+	if (HasRenderBindings != 0)
+	{
+		uint3 B=BindingParticles[I].xyz; float4 W=BindingWeights[I];
+		float3 Offset=0;
+		[unroll] for (uint K=0; K<3; ++K)
+			Offset += W[K]*lerp(PreviousOffsets[B[K]].xyz,Positions[B[K]].xyz-LastTargets[B[K]].xyz,InterpolationAlpha);
+		float3 Center=SkinPositions[I].xyz;
+		float Limit=W.w*GroupParams(P).z;
+		Offset*=min(1.,Limit/max(length(Offset),1.e-8));
+		float3 X=Center+Offset;
+		if (ResetState==0 && W.w>0 && InvMass(P)>0)
+		{
+			float3 Contact=PushCapsules(P,X,Center,1.0);
+			float Compliance=PoseCompliance(P), Dt=FrameStep/GroupParams(P).w;
+			X=lerp(X,Contact,Compliance/(Compliance+Dt*Dt));
+			float3 D=X-Center; X=Center+D*min(1.,Limit/max(length(D),1.e-8));
+		}
+		OutputPositions[I*3]=X.x; OutputPositions[I*3+1]=X.y; OutputPositions[I*3+2]=X.z;
+		return;
+	}
 	// Split render vertices approach their own skin target continuously as Shape approaches 1.
 	float3 Center = lerp(Targets[P].xyz, SkinPositions[I].xyz, saturate(ShapeStiffness[Meta[P].y]));
 	// Interpolate the offset from the skin between the previous and latest fixed ticks, then
@@ -398,7 +432,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	if (FollowsSkin(Mapping[I])) return; // Keep the original skinned normals and tangents too.
 	float3 X = RenderPosition(I), N = 0, T = 0;
 	float4 OldN = SourceTangents[2*I+1], OldT = SourceTangents[2*I];
-	int2 Welded = MemberRanges[Mapping[I]];
+	int2 Welded = MemberRanges[NormalMapping[I]];
 	for (int M=0; M<Welded.y; ++M)
 	{
 		uint V = Members[Welded.x+M];
@@ -452,6 +486,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		uint Node=I*8+K, Prev;
 		InterlockedExchange(Heads[CellHash(Cell,Level)],Node,Prev);
 		Links[Node]=Prev;
+		HashCells[Node] = int4(Cell, Level);
 	}
 #elif CJ_PASS == 11
 	if(I>=NumParticles || !Active(I) || InvMass(I)==0) return;
@@ -519,6 +554,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #endif
 		}
 		uint4 F = Faces[Face];
+		if (StableContacts != 0 && ClothFace(F)) continue;
 #if CJ_CANDIDATE_CACHE
 		if (!ReadCache)
 #endif
@@ -781,6 +817,12 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float Scale = 1 / max((1 - S) * (1 - S) * WA + S * S * WB, 1.e-6);
 	if (WA > 0) Positions[PA] = float4(ProjectPin(PA, XA + Push * ((1 - S) * WA * Scale), Anchor(PA)), 1);
 	if (WB > 0) Positions[PB] = float4(ProjectPin(PB, XB + Push * (S * WB * Scale), Anchor(PB)), 1);
+#elif CJ_PASS == 24
+	BuildClothContacts(I);
+#elif CJ_PASS == 25
+	SolveClothContact(I);
+#elif CJ_PASS == 26
+	ApplyClothContacts(I);
 #elif CJ_PASS == 16 // This frame's collision surface vertices become the next frame's interpolation start.
 	if (I >= RangeCount) return;
 	FrameSkin[I] = I < NumVertices ? SkinPositions[I] : BodySkinned[I - NumVertices];

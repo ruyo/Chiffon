@@ -2823,6 +2823,16 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildIssuesBar()
 				.Text(LOCTEXT("IssueNone", "No problems"))
 			]
 		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(Line)
+		[
+			SNew(STextBlock).Text_Lambda([this]()
+			{
+				if (!Cache || Cache->Data.OriginalParticleCount<=0) return FText::GetEmpty();
+				return FText::Format(LOCTEXT("ProxyParticleSummary", "Simulation particles: {0} / {1} ({2}% reduction)."),
+					FText::AsNumber(Cache->Data.Particles.Num()), FText::AsNumber(Cache->Data.OriginalParticleCount),
+					FText::AsNumber(FMath::RoundToInt(100.f*(1.f-float(Cache->Data.Particles.Num())/Cache->Data.OriginalParticleCount))));
+			})
+		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]() { return !bMeshValid || !bPreviewValid ? Status : FText::GetEmpty(); })]
 		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()
 		{

@@ -247,6 +247,10 @@ public:
 		ToolTip="How far a fully free vertex (mask 1) may move away from its skinned position. Mask 0.5 allows half of it."))
 	float MaxDistance = 10;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Simulation Vertex Spacing (cm)", ClampMin="0", ClampMax="50", CookInput,
+		ToolTip="0 keeps the original welded simulation mesh. Larger values reduce interior vertices; pinned vertices, boundaries and narrow features are protected. Render detail is retained using cached surface bindings."))
+	float SimulationVertexSpacing = 0;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Physics Asset", ToolTip="Push the cloth out of the spheres and capsules of the component's physics asset."))
 	bool bPhysicsAssetCollision = true;
 

@@ -33,6 +33,7 @@ struct FShapeStripOptions
 	float DeltaSeconds = 1.f / 60.f;
 	bool bStressSkinning = false;
 	bool bEndpointTransition = false;
+	bool bProxy = false;
 };
 
 // A narrow strip with two pinned root vertices. Test the production GPU pipeline,
@@ -66,6 +67,22 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 			// A welded render duplicate whose skin target differs from its representative.
 			Skin.Add(FVector4f(Skin[0]));
 			Data->RenderToParticle.Add(0);
+		}
+		if (Options.bProxy)
+		{
+			for (int32 P=0; P<ShapeVertices; ++P)
+			{
+				Data->BindingParticles.Add({uint32(P),uint32(P),uint32(P),0});
+				Data->BindingWeights.Emplace(1,0,0,P<2?0.f:1.f);
+			}
+			for (int32 V=0; V<3; ++V)
+			{
+				const int32 A=V==2?0:ShapeVertices-3, B=V==2?1:ShapeVertices-2;
+				Skin.Add((Skin[A]+Skin[B])*0.5f+FVector4f(0,0.1f,0.2f,0));
+				Data->RenderToParticle.Add(A);
+				Data->BindingParticles.Add({uint32(A),uint32(B),uint32(B),0});
+				Data->BindingWeights.Emplace(0.5f,0.5f,0,V==2?0.f:1.f);
+			}
 		}
 		const int32 RenderVertices = Skin.Num();
 		TArray<FIntPoint> Edges;
@@ -314,4 +331,26 @@ bool FChiffonShapeMotionCapture::RunTest(const FString& Parameters)
 	}
 	return TestTrue(TEXT("Save GPU capture CSV"), FFileHelper::SaveStringToFile(Csv, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonProxyOutputTest, "Chiffon.Solver.ProxyOutput", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonProxyOutputTest::RunTest(const FString& Parameters)
+{
+	FShapeStripOptions Options; Options.bProxy=true; Options.FrameCount=12;
+	for (float Shape : {0.f,0.5f,1.f})
+	{
+		const auto R=RunShapeStrip(Shape,4,true,true,0.02f,Options);
+		if (!TestTrue(TEXT("Proxy output GPU readback"),R.bReadbackOK && R.RenderFrames.Num()==13)) return false;
+		for (int32 T=0; T<R.RenderFrames.Num(); ++T)
+		{
+			const auto& X=R.RenderFrames[T]; const auto& S=R.ExpectedSkin[T];
+			const FVector3f Expected=S[ShapeVertices]+((X[ShapeVertices-3]-S[ShapeVertices-3])+(X[ShapeVertices-2]-S[ShapeVertices-2]))*0.5f;
+			if (!TestTrue(TEXT("Barycentric displacement preserves render detail"),X[ShapeVertices].Equals(Expected,0.001f))) return false;
+			TestTrue(TEXT("Welded render copies stay together"),X[ShapeVertices].Equals(X[ShapeVertices+1],0.001f));
+			TestTrue(TEXT("Pinned render binding follows skin"),X.Last().Equals(S.Last(),0.001f));
+			if (T==0 || Shape==1.f) for (int32 V=0; V<X.Num(); ++V)
+				if (!TestTrue(TEXT("Rest and shape-one endpoints retain original skin"),X[V].Equals(S[V],0.001f))) return false;
+		}
+	}
+	return true;
+}
+
 #endif

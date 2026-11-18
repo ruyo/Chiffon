@@ -1,4 +1,9 @@
 #include "ChiffonSimulation.h"
+#include "ChiffonDeformer.h"
+#include "ChiffonSetting.h"
+#include "ChiffonCookCache.h"
+#include "AssetCompilingManager.h"
+#include "Components/SkeletalMeshComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "HAL/IConsoleManager.h"
@@ -112,25 +117,32 @@ struct FCollisionRun
 };
 
 FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
-	int32 Side, int32 Mode, bool bCompact, bool bAnimateRules, int32 Frames, bool bCache = false, int32 Capacity = 64, bool bCounters = false, bool bFastMotion = false, float Margin = 1.f, int32 Iterations = 4)
+	int32 Side, int32 Mode, bool bCompact, bool bAnimateRules, int32 Frames, bool bCache = false, int32 Capacity = 64, bool bCounters = false, bool bFastMotion = false, float Margin = 1.f, int32 Iterations = 4, bool bStable = false, bool bFreeContact = false, float Thickness = 0.5f)
 {
+	IConsoleVariable* ContactSolver = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.ContactSolver"));
+	const FName TestTag(TEXT("ChiffonCollisionTest"));
+	ContactSolver->Set(bStable ? 1 : 0, ECVF_SetByConsole, TestTag);
 	FCollisionRun Result;
 	Result.Counters.Init(0, 12);
 	IConsoleVariable* CacheMargin = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CandidateMargin"));
-	const float PreviousMargin = CacheMargin->GetFloat();
-	CacheMargin->SetWithCurrentPriority(Margin);
+	CacheMargin->Set(Margin, ECVF_SetByConsole, TestTag);
 	IConsoleVariable* CacheSwitch = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CandidateCache"));
 	IConsoleVariable* CacheCapacity = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CandidateCapacity"));
-	const int32 PreviousCache = CacheSwitch->GetInt(), PreviousCapacity = CacheCapacity->GetInt();
-	CacheSwitch->SetWithCurrentPriority(bCache ? 1 : 0);
-	CacheCapacity->SetWithCurrentPriority(Capacity);
+	CacheSwitch->Set(bCache ? 1 : 0, ECVF_SetByConsole, TestTag);
+	CacheCapacity->Set(Capacity, ECVF_SetByConsole, TestTag);
 	IConsoleVariable* Switch = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CompactCollision"));
-	const int32 Previous = Switch->GetInt();
-	Switch->SetWithCurrentPriority(bCompact ? 1 : 0);
+	Switch->Set(bCompact ? 1 : 0, ECVF_SetByConsole, TestTag);
 	ENQUEUE_RENDER_COMMAND(ChiffonCollisionTest)([&](FRHICommandListImmediate& RHICmdList)
 	{
 		FChiffonFrame Frame = MakeCollisionFrame(*Data, Mode);
 		Frame.Iterations = Iterations;
+		Frame.Thickness = { Thickness, Thickness };
+		if (bFreeContact)
+		{
+			Frame.ShapeStiffness = { 0.f, 1.f };
+			Frame.SolverGroups[0] = FVector4f(0, 0, 0, 0);
+			Frame.SolverGroups[1].Z = 1000;
+		}
 		FChiffonSimulationState State;
 		const uint32 Count = Data->Particles.Num();
 		auto Pool = RHICreateRenderQueryPool(RQT_AbsoluteTime, Frames * 2);
@@ -150,12 +162,17 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 				Frame.ShapeStiffness[1] = Tick >= 12 && Tick < 16 ? 0.4f : 1.f;
 			}
 			if (bFastMotion) Frame.SolverGroups[0].X = 3000.f * FMath::Sin(Tick * 0.3f);
+			if (Side == 0)
+			{
+				Frame.ShapeStiffness[0] = 0.633065f;
+				Frame.Transform.SetLocation(FVector(21.f * FMath::Sin(Tick / 60.f * UE_TWO_PI / 1.2f),0,0));
+			}
 			TArray<FVector4f> Skin;
 			for (uint32 P = 0; P < Count; ++P)
 			{
 				FVector3f X = Data->RestPositions[P];
 				// Sheet 1 approaches sheet 0 and folds under the animated pose.
-				if (P / (Side * Side) == 1) X.Z = 0.25f + 0.1f * FMath::Sin(X.X * 0.1f + Tick * 0.1f);
+				if (Side > 0 && P / (Side * Side) == 1) X.Z = 0.25f + 0.1f * FMath::Sin(X.X * 0.1f + Tick * 0.1f);
 				X.X += 0.1f * FMath::Sin(Tick * 0.1f);
 				Skin.Emplace(X, 1);
 			}
@@ -209,10 +226,11 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 		Result.Work.Buffer.SafeRelease();
 	});
 	FlushRenderingCommands();
-	Switch->SetWithCurrentPriority(Previous);
-	CacheSwitch->SetWithCurrentPriority(PreviousCache);
-	CacheCapacity->SetWithCurrentPriority(PreviousCapacity);
-	CacheMargin->SetWithCurrentPriority(PreviousMargin);
+	ContactSolver->Unset(ECVF_SetByConsole, TestTag);
+	Switch->Unset(ECVF_SetByConsole, TestTag);
+	CacheSwitch->Unset(ECVF_SetByConsole, TestTag);
+	CacheCapacity->Unset(ECVF_SetByConsole, TestTag);
+	CacheMargin->Unset(ECVF_SetByConsole, TestTag);
 	FlushRenderingCommands();
 	return Result;
 }
@@ -370,6 +388,121 @@ bool FChiffonCandidateBenchmark::RunTest(const FString& Parameters)
 	if (!Stats.bOK) return false;
 	AddInfo(FString::Printf(TEXT("Candidate benchmark cache stats reused=%llu rebuilt=%llu fallback=%llu bucketNodes=%llu surfaceMotion=%llu queryMoved=%llu overflow=%llu"), Stats.Counters[4], Stats.Counters[5], Stats.Counters[6], Stats.Counters[7], Stats.Counters[8], Stats.Counters[9], Stats.Counters[10]));
 	return TestTrue(TEXT("Candidate benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonContactTest, "Chiffon.Solver.Contacts", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonContactTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) return false;
+	for (bool bPinnedFace : { false, true })
+	{
+		auto Data = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>();
+		Data->Name = TEXT("PointFaceContact");
+		Data->Groups = { FVector4f(0,0,0,0), FVector4f(0,0,1000,4), FVector4f(0,0,0,0), FVector4f(0,0,1000,4) };
+		Data->RestPositions = { FVector3f(0,0,0), FVector3f(0.3f,0.3f,2), FVector3f(2,0,0), FVector3f(0,2,0) };
+		for (uint32 I=0; I<4; ++I)
+		{
+			const float Mask = bPinnedFace && I!=1 ? 0.f : 1.f;
+			uint32 Bits; FMemory::Memcpy(&Bits,&Mask,sizeof(Bits));
+			Data->Particles.Add({I,0,Bits,Bits}); Data->RenderToParticle.Add(I);
+			Data->AdjacencyRanges.Add({0,0,0,0}); Data->Tethers.Emplace(-1,0);
+		}
+		Data->Faces.Add({0,2,3,1}); Data->FaceEdges.Add(7);
+		const auto Run = RunCollisionSheets(Data,1,1,false,false,12,false,64,true,false,1,4,true,true);
+		if (!TestTrue(TEXT("Contact GPU readback"), Run.bOK && Run.Positions.Num()==12)) return false;
+		TestTrue(TEXT("Active contacts generated"), Run.Counters[8]>0);
+		const auto& First=Run.Positions[0]; const auto& Last=Run.Positions.Last();
+		float SumFirst=0, SumLast=0;
+		for (int32 I=0; I<4; ++I)
+		{
+			SumFirst+=First[I].Z; SumLast+=Last[I].Z;
+			TestFalse(TEXT("Finite contact output"),Last[I].ContainsNaN());
+			if (bPinnedFace && I!=1) TestTrue(TEXT("Kinematic face stays fixed"),FMath::Abs(Last[I].Z)<1.e-5f);
+		}
+		if (!bPinnedFace) TestTrue(TEXT("Bilateral contact conserves center of mass"),FMath::Abs(SumFirst-SumLast)<0.01f);
+		else TestTrue(TEXT("Point separated from fixed face"),Last[1].Z>0.48f);
+	}
+	for (float Thickness : { 0.5f, 2.f })
+	{
+		const auto Data=MakeCollisionSheets(12);
+		const auto Run=RunCollisionSheets(Data,12,1,false,true,40,false,64,true,true,1,4,true,false,Thickness);
+		if (!TestTrue(TEXT("Dense/moving contact readback"),Run.bOK)) return false;
+		for (const auto& Frame : Run.Positions) for (int32 I=0; I<Frame.Num(); ++I)
+		{
+			if (!TestFalse(TEXT("No NaN under dense moving contact"),Frame[I].ContainsNaN())) return false;
+			if (!TestTrue(TEXT("No runaway positions"),FVector3f(Frame[I]).Size()<1000.f)) return false;
+		}
+		AddInfo(FString::Printf(TEXT("Contact manifold thickness=%.2f built=%llu solved=%llu reduced=%llu nodes=%llu"),Thickness,Run.Counters[8],Run.Counters[4],Run.Counters[6],Run.Counters[7]));
+	}
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonContactAssetTest, "Chiffon.Solver.ContactAsset", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
+{
+	FString AssetPath;
+	if (!FParse::Value(FCommandLine::Get(),TEXT("ChiffonContactAsset="),AssetPath)) return true;
+	UChiffonDeformer* Deformer=LoadObject<UChiffonDeformer>(nullptr,*AssetPath);
+	if (!TestNotNull(TEXT("Contact asset"),Deformer)) return false;
+	if (!TestTrue(TEXT("Serialized cache is present"),!Deformer->CookCaches.IsEmpty())) return false;
+	const auto* Saved=Deformer->CookCaches[0].Get();
+	if (!TestEqual(TEXT("Serialized cache format"),Saved->FormatVersion,UChiffonCookCache::CurrentFormatVersion)) return false;
+	AddInfo(FString::Printf(TEXT("Loaded cache before rebuilding: particles=%d original=%d bindings=%d fingerprint=%s"),Saved->Data.Particles.Num(),Saved->Data.OriginalParticleCount,Saved->Data.RenderBindingParticles.Num(),*Saved->Fingerprint));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	float Spacing=-1;
+	if (FParse::Value(FCommandLine::Get(),TEXT("ChiffonContactSpacing="),Spacing))
+	{
+		Deformer=DuplicateObject<UChiffonDeformer>(Deformer,GetTransientPackage());
+		for (auto& Setting:Deformer->Settings) Setting->SimulationVertexSpacing=Spacing;
+		if (!TestTrue(TEXT("Cook callback bound"),UChiffonDeformer::OnCheckCaches.IsBound())) return false;
+		FString Error=UChiffonDeformer::OnCheckCaches.Execute(Deformer,true);
+		if (Error.IsEmpty()) Error=UChiffonDeformer::OnCheckCaches.Execute(Deformer,false);
+		if (!TestTrue(TEXT("Requested density cooked"),Error.IsEmpty())) { AddError(Error); return false; }
+	}
+
+	USkeletalMeshComponent* Component=NewObject<USkeletalMeshComponent>();
+	Component->SetSkeletalMesh(Deformer->Mesh,false);
+	auto Instance=BuildChiffonInstanceData(Deformer,Component);
+	if (!TestTrue(TEXT("Cooked contact data"),Instance->LODs.Contains(0))) return false;
+	auto Data=MakeShared<FChiffonSimulationData,ESPMode::ThreadSafe>(*Instance->LODs[0]);
+	AddInfo(FString::Printf(TEXT("Measured topology particles=%d faces=%d constraints=%d"),Data->Particles.Num(),Data->Faces.Num(),Data->Constraints.Num()));
+	// Retain the exact welded solver topology, eliminating only the unrelated render vertices.
+	const auto OldMap=Data->RenderToParticle;
+	TArray<FChiffonUInt4> Faces; TArray<uint32> FaceEdges;
+	for (int32 I=0; I<Data->Faces.Num(); ++I)
+	{
+		const auto& F=Data->Faces[I]; if (F.W!=1) continue;
+		Faces.Add({uint32(OldMap[F.X]),uint32(OldMap[F.Y]),uint32(OldMap[F.Z]),1}); FaceEdges.Add(Data->FaceEdges[I]);
+	}
+	Data->Faces=MoveTemp(Faces); Data->FaceEdges=MoveTemp(FaceEdges);
+	Data->NormalMapping.Reset(); Data->BindingParticles.Reset(); Data->BindingWeights.Reset();
+	Data->UV.Reset(); Data->Corners.Reset(); Data->CornerRanges.Reset(); Data->Members.Reset(); Data->MemberRanges.Reset();
+	Data->RenderToParticle.Reset(); Data->Groups.SetNum(4);
+	Data->Groups[2]=FVector4f(0,0,0,0); Data->Groups[3]=FVector4f(0,0,1000,4);
+	for (int32 P=0; P<Data->Particles.Num(); ++P) { Data->Particles[P].X=P; Data->RenderToParticle.Add(P); }
+	FString CSV=TEXT("stable,frame,gpu_ms,mean_abs_strain,max_strain\n");
+	for (bool Stable : { false,true })
+	{
+		const auto Run=RunCollisionSheets(Data,0,1,false,false,80,true,64,FParse::Param(FCommandLine::Get(),TEXT("ChiffonContactCounters")),false,1,4,Stable,false,2.f);
+		if (!TestTrue(TEXT("Asset GPU readback"),Run.bOK)) return false;
+		for (int32 T=0; T<Run.Positions.Num(); ++T)
+		{
+			for (const auto& P:Run.Positions[T]) if (!TestTrue(TEXT("Asset positions finite and bounded"),!P.ContainsNaN() && FVector3f(P).Size()<1000)) return false;
+			double Sum=0,Max=0; int32 Count=0;
+			for (const auto& C : Data->Constraints) if (C.Rest.Y==0 && C.Rest.X>0)
+			{
+				const double Strain=FVector3f::Distance(FVector3f(Run.Positions[T][C.Indices.X]),FVector3f(Run.Positions[T][C.Indices.Y]))/C.Rest.X-1;
+				Sum+=FMath::Abs(Strain); Max=FMath::Max(Max,Strain); ++Count;
+			}
+			CSV+=FString::Printf(TEXT("%d,%d,%.6f,%.6f,%.6f\n"),Stable,T,Run.Milliseconds[T],Sum/FMath::Max(1,Count),Max);
+		}
+		AddInfo(FString::Printf(TEXT("Asset contacts stable=%d solved=%llu built=%llu reduced=%llu nodes=%llu"),Stable,Run.Counters[4],Run.Counters[8],Run.Counters[6],Run.Counters[7]));
+	}
+	FString CSVPath;
+	if (FParse::Value(FCommandLine::Get(),TEXT("ChiffonContactCSV="),CSVPath)) return FFileHelper::SaveStringToFile(CSV,*CSVPath);
+	return true;
 }
 
 #endif

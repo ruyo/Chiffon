@@ -51,6 +51,12 @@ struct CHIFFON_API FChiffonCookedData
 	GENERATED_BODY()
 	/** INDEX_NONE marks render vertices outside the selected simulation domain. */
 	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> RenderToParticle;
+	/** Optional reduced simulation bindings; empty means original vertex simulation. */
+	UPROPERTY() TArray<FIntVector> RenderBindingParticles;
+	UPROPERTY() TArray<FVector4f> RenderBindingWeights;
+	/** Original weld IDs for normal gathering; never merge normals just because the proxy is coarse. */
+	UPROPERTY() TArray<int32> RenderNormalGroups;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 OriginalParticleCount = 0;
 	UPROPERTY() TArray<FIntVector> RenderTriangles;
 	UPROPERTY() TArray<FVector2f> RenderUV;
 	UPROPERTY() TArray<FVector3f> BodyPositions;
@@ -82,7 +88,7 @@ class CHIFFON_API UChiffonCookCache : public UObject
 	GENERATED_BODY()
 public:
 	/** Caches built with any other version are rejected and must be rebuilt. */
-	static constexpr int32 CurrentFormatVersion = 8;
+	static constexpr int32 CurrentFormatVersion = 9;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Cloth Mesh", ToolTip="Skeletal mesh this cache is built for."))
 	TObjectPtr<USkeletalMesh> Mesh;

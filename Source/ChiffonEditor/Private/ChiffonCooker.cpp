@@ -1,4 +1,5 @@
 #include "ChiffonCooker.h"
+#include "ChiffonProxy.h"
 #include "ChiffonSettingEditor.h"
 #include "Editor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -804,6 +805,12 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	for (int32 I = 0; I < N; ++I) if (Groups[I] != INDEX_NONE)
 		if (Out.RenderToParticle[I] != ParticleMap[(uint64(uint32(Groups[I])) << 32) | uint32(Geometry.Find(I))])
 		{ Error = TEXT("Weld mapping invariant failed"); return false; }
+	if (!bPreview)
+	{
+		if (!BuildChiffonProxy(Out, Settings, Error)) return false;
+		ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B}; });
+		ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B, C.C, C.D}; });
+	}
 	if (!Validate(Out, Error)) return false;
 	UE_LOG(LogChiffonCook, Display, TEXT("M2 cook: render=%d particles=%d triangles=%d distances=%d bends=%d distanceColors=%d bendColors=%d degenerate=%d weldMisses=0"),
 		N, Out.Particles.Num(), Out.Triangles.Num(), Out.Distances.Num(), Out.Bends.Num(), Out.DistanceColorOffsets.Num() - 1, Out.BendColorOffsets.Num() - 1, Out.DegenerateTriangles);
@@ -819,6 +826,19 @@ bool FChiffonCooker::Validate(const FChiffonCookedData& Data, FString& Error)
 {
 	Error.Reset();
 	for (int32 P : Data.RenderToParticle) if (P != INDEX_NONE && !Data.Particles.IsValidIndex(P)) { Error = TEXT("Invalid weld map"); return false; }
+	if (!Data.RenderBindingParticles.IsEmpty())
+	{
+		if (Data.RenderBindingParticles.Num()!=Data.RenderToParticle.Num() || Data.RenderBindingWeights.Num()!=Data.RenderToParticle.Num() || Data.RenderNormalGroups.Num()!=Data.RenderToParticle.Num())
+		{ Error=TEXT("Invalid proxy binding size"); return false; }
+		for (int32 V=0; V<Data.RenderToParticle.Num(); ++V) if (Data.RenderToParticle[V]>=0)
+		{
+			const auto& B=Data.RenderBindingParticles[V]; const auto& W=Data.RenderBindingWeights[V];
+			if (Data.RenderNormalGroups[V]<0 || Data.RenderNormalGroups[V]>=Data.OriginalParticleCount || W.ContainsNaN() || W.W<0 || W.W>1 || !FMath::IsNearlyEqual(W.X+W.Y+W.Z,1.f,1.e-4f))
+			{ Error=TEXT("Invalid proxy binding weights"); return false; }
+			for (int32 K=0; K<3; ++K) if (!Data.Particles.IsValidIndex(B[K]) || W[K]<0 || Data.Particles[B[K]].Group!=Data.Particles[Data.RenderToParticle[V]].Group)
+			{ Error=TEXT("Invalid proxy binding particle/group"); return false; }
+		}
+	}
 	for (const auto& P : Data.Particles) if (P.Position.ContainsNaN() || !FMath::IsFinite(P.Mask) || P.Mask < 0 || P.Mask > 1 || !Data.GroupParticleCounts.IsValidIndex(P.Group))
 	{ Error = TEXT("Invalid particle/mask/group"); return false; }
 	for (const auto& P : Data.Particles)

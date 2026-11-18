@@ -19,7 +19,7 @@ struct FChiffonStaticBuffers
 {
 	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
 	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, FaceEdges, UV, Corners, CornerRanges;
-	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers;
+	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights;
 };
 
 /** Immutable CPU snapshot: no UObject access by the render thread. */
@@ -27,6 +27,9 @@ struct FChiffonSimulationData
 {
 	TArray<FChiffonUInt4> Particles;
 	TArray<int32> RenderToParticle;
+	TArray<int32> NormalMapping;
+	TArray<FChiffonUInt4> BindingParticles;
+	TArray<FVector4f> BindingWeights;
 	TArray<FVector3f> RestPositions;
 	TMap<FString, TArray<int32>> TransferFrom;
 	TArray<FChiffonGPUConstraint> Constraints;
