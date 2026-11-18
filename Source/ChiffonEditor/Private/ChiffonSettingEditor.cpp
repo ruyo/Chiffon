@@ -1,4 +1,5 @@
 #include "ChiffonSettingEditor.h"
+#include "ChiffonDeformerInstance.h"
 
 #include "AdvancedPreviewScene.h"
 #include "Animation/AnimSingleNodeInstance.h"
@@ -6,6 +7,7 @@
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "CanvasTypes.h"
+#include "CanvasItem.h"
 #include "ChiffonCookCache.h"
 #include "ChiffonDeformer.h"
 #include "ChiffonDeformerInstance.h"
@@ -446,6 +448,9 @@ bool FChiffonSettingEditor::SavePreviewImage(const FString& Path, FString& OutIn
 		bMeshValid, bPreviewValid, int32(View), OverlayColors.Num(), OverlayComponent && OverlayComponent->IsVisible(), PreviewComponent && PreviewComponent->IsVisible(),
 		Client ? *Client->GetViewLocation().ToString() : TEXT("none"), *Status.ToString());
 	OutInfo += TEXT(" cache=") + CacheStatus.ToString();
+	OutInfo += TEXT(" performance=") + GetPerformanceText().ToString();
+	OutInfo += FString::Printf(TEXT(" showPhysicsAsset=%d showPerformance=%d graphSamples=%d graphSpan=%.2f"), bShowPhysicsAsset, bShowPerformance,
+		PerformanceHistory.Num(), PerformanceHistory.Num() > 1 ? PerformanceHistory.Last().Time - PerformanceHistory[0].Time : 0.0);
 	OutInfo += FString::Printf(TEXT(" pieces=%d unpinned=%d"), bPreviewValid ? Preview.Pieces : -1, bPreviewValid ? Preview.UnpinnedPieces : -1);
 	if (!Target || Target->GetSizeXY().X <= 0 || Target->GetSizeXY().Y <= 0)
 	{
@@ -769,7 +774,7 @@ void FChiffonSettingEditor::RebuildOverlayColors()
 
 void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 {
-	if (ActiveTab == 3)
+	if (ActiveTab == 3 && bShowPhysicsAsset)
 	{
 		DrawCollisionShapes(PDI);
 	}
@@ -899,6 +904,11 @@ void FChiffonSettingEditor::PlaceComponents()
 
 void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 {
+	if (UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance())
+	{
+		Instance->SetCollectPreviewPerformance(bShowPerformance && ClothPreview != EChiffonClothPreview::Off);
+	}
+	UpdatePerformanceHistory();
 	if (RebuildDueTime > 0.0 && FPlatformTime::Seconds() >= RebuildDueTime && !bStroking && !bStrengthSliding && !(GEditor && GEditor->IsTransactionActive()))
 	{
 		RebuildPreviewCache();
@@ -962,6 +972,14 @@ void FChiffonSettingEditor::DrawHud(FCanvas& Canvas) const
 		Canvas.DrawShadowedString(10.0, Y, Text.ToString(), Font, FLinearColor::White);
 		Y += 16.0;
 	};
+	if (bShowPerformance)
+	{
+		TArray<FString> Lines;
+		GetPerformanceText().ToString().ParseIntoArrayLines(Lines);
+		for (const FString& Text : Lines) Line(FText::FromString(Text));
+		Y += DrawPerformanceGraph(Canvas, Y + 4.0, Font);
+		Y += 8.0;
+	}
 	if (bPreviewValid && Preview.Selected.IsValidIndex(HoverVertex))
 	{
 		FNumberFormattingOptions Format;
@@ -2633,6 +2651,26 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 			[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)[SAssignNew(CollisionGroupsBox, SVerticalBox)]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+				[
+					SNew(SCheckBox)
+					.IsChecked_Lambda([this]() { return bShowPhysicsAsset ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bShowPhysicsAsset = State == ECheckBoxState::Checked; RedrawPreview(); })
+					.ToolTipText(LOCTEXT("ShowPhysicsAssetTip", "Show the Physics Asset spheres and capsules in this preview. Visibility does not enable or disable collision."))
+					[SNew(STextBlock).Text(LOCTEXT("ShowPhysicsAsset", "Show Physics Asset"))]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+				[
+					SNew(SButton).Text(LOCTEXT("SetPhysicsAssetBones", "Set Bones From Physics Asset"))
+					.ToolTipText(LOCTEXT("SetPhysicsAssetBonesTip", "Replace Physics Bodies with the bones in the current Physics Asset that have a sphere or capsule supported by Chiffon and exist in this mesh. Empty Physics Bodies already means all bodies. Undo restores the previous list."))
+					.IsEnabled_Lambda([this]() { return Setting && !GetPhysicsAssetBones().IsEmpty(); })
+					.OnClicked_Raw(this, &FChiffonSettingEditor::SetBonesFromPhysicsAsset)
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Text(LOCTEXT("ClothTargetsHint", "Cloth CCD and Edge Contacts require Self Collision or another swing in Collide With Groups."))
+				]
 				+ SVerticalBox::Slot().AutoHeight()[TabDetails[3].ToSharedRef()]
 			]
 		]);
@@ -2751,6 +2789,23 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 				.ToolTip(LOCTEXT("ViewNormalTip", "One model. Turn on With Cloth to simulate it."))
 			+ SSegmentedControl<bool>::Slot(true).Text(LOCTEXT("ClothCompare", "Side By Side"))
 				.ToolTip(LOCTEXT("ClothCompareTip", "Normal skinning on the left, simulated on the right, in the same pose."))
+		]
+		+ SWrapBox::Slot().Padding(FMargin(12, 2, 0, 2)).VAlign(VAlign_Center)
+		[
+			SNew(SCheckBox)
+			.ToolTipText(LOCTEXT("ShowGPUTimeTip", "Shows this character's Chiffon GPU time, particle count and 10-second history inside the preview. Average and peak are sampled every half second, including all swings, skinning and output. The graph marks the 5 ms target. Off also stops GPU timing."))
+			.IsChecked_Lambda([this]() { return bShowPerformance ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+			{
+				bShowPerformance = State == ECheckBoxState::Checked;
+				if (!bShowPerformance) PerformanceHistory.Reset();
+				if (UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance())
+				{
+					Instance->SetCollectPreviewPerformance(bShowPerformance && ClothPreview != EChiffonClothPreview::Off);
+				}
+				RedrawPreview();
+			})
+			[SNew(STextBlock).Text(LOCTEXT("ShowGPUTime", "Show GPU Time"))]
 		]
 	];
 }
@@ -2913,10 +2968,133 @@ bool FChiffonSettingEditor::ShowTab(const FString& Name)
 	return true;
 }
 
+UChiffonDeformerInstance* FChiffonSettingEditor::GetPreviewDeformerInstance() const
+{
+	UMeshDeformerInstance* Instance = PreviewComponent ? PreviewComponent->GetMeshDeformerInstanceForLOD(LOD) : nullptr;
+	return Instance ? Cast<UChiffonDeformerInstance>(Instance->GetInstanceForSourceDeformer()) : nullptr;
+}
+
+void FChiffonSettingEditor::UpdatePerformanceHistory()
+{
+	if (!bShowPerformance)
+	{
+		PerformanceHistory.Reset();
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	PerformanceHistory.RemoveAll([Now](const FPerformancePoint& Point) { return Point.Time < Now - PerformanceHistorySeconds; });
+	// Parameter edits and recooks can replace or temporarily remove the instance.
+	// Keep the editor's rolling history so costs before and after remain comparable.
+	UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance();
+	if (PerformanceSource.Get() != Instance) PerformanceSource = Instance;
+	if (ClothPreview == EChiffonClothPreview::Off || !Instance) return;
+	const FChiffonPreviewPerformance Sample = Instance->GetPreviewPerformance();
+	if (!Sample.bSupported || Sample.Samples == 0 || Now - Sample.UpdatedAt > 2.0 || Sample.UpdatedAt > Now
+		|| !FMath::IsFinite(Sample.AverageMs) || !FMath::IsFinite(Sample.PeakMs)
+		|| Sample.AverageMs < 0.0 || Sample.PeakMs < Sample.AverageMs) return;
+	if (!PerformanceHistory.IsEmpty() && Sample.UpdatedAt <= PerformanceHistory.Last().Time) return;
+	// The render thread publishes at most twice a second. Keep a hard bound too.
+	if (PerformanceHistory.Num() >= MaxPerformancePoints) PerformanceHistory.RemoveAt(0);
+	PerformanceHistory.Add({Sample.UpdatedAt, Sample.AverageMs, Sample.PeakMs});
+}
+
+double FChiffonSettingEditor::DrawPerformanceGraph(FCanvas& Canvas, double Y, const UFont* Font) const
+{
+	const auto Client = Viewport ? Viewport->GetClient() : nullptr;
+	const double Width = Client && Client->Viewport ? FMath::Min(360.0, double(Client->Viewport->GetSizeXY().X) - 20.0) : 360.0;
+	if (Width < 180.0) return 0.0;
+	constexpr double Height = 140.0;
+	const double Left = 52.0, Right = Width, Top = Y + 24.0, Bottom = Y + 116.0;
+	const FLinearColor AverageColor(0.15f, 0.85f, 1.0f), PeakColor(1.0f, 0.55f, 0.15f);
+	const FLinearColor AxisColor(0.55f, 0.6f, 0.65f), TargetColor(0.9f, 0.85f, 0.35f);
+	Canvas.DrawTile(10.0, Y, Width, Height, 0, 0, 1, 1, FLinearColor(0.015f, 0.02f, 0.03f, 0.8f));
+	auto Label = [&](double X, double AtY, const FText& Text, const FLinearColor& Color)
+	{
+		Canvas.DrawShadowedString(X, AtY, Text.ToString(), Font, Color);
+	};
+	auto Segment = [&](FVector2D A, FVector2D B, const FLinearColor& Color)
+	{
+		FCanvasLineItem Item(A, B);
+		Item.SetColor(Color);
+		Canvas.DrawItem(Item);
+	};
+	Label(18.0, Y + 4.0, LOCTEXT("GraphAverage", "Average"), AverageColor);
+	Label(92.0, Y + 4.0, LOCTEXT("GraphPeak", "Peak"), PeakColor);
+	double MaxMs = 10.0;
+	for (const FPerformancePoint& Point : PerformanceHistory) MaxMs = FMath::Max(MaxMs, Point.PeakMs * 1.1);
+	MaxMs = FMath::CeilToDouble(MaxMs / 5.0) * 5.0;
+	const double Now = FPlatformTime::Seconds();
+	auto PlotY = [&](double Ms) { return Bottom - FMath::Clamp(Ms / MaxMs, 0.0, 1.0) * (Bottom - Top); };
+	auto PlotX = [&](double Time) { return Right - FMath::Clamp((Now - Time) / PerformanceHistorySeconds, 0.0, 1.0) * (Right - Left); };
+	Segment(FVector2D(Left, Top), FVector2D(Left, Bottom), AxisColor);
+	Segment(FVector2D(Left, Bottom), FVector2D(Right, Bottom), AxisColor);
+	Segment(FVector2D(Left, PlotY(5.0)), FVector2D(Right, PlotY(5.0)), TargetColor);
+	Label(14.0, Top - 6.0, FText::Format(LOCTEXT("GraphMs", "{0} ms"), FText::AsNumber(MaxMs)), AxisColor);
+	Label(14.0, PlotY(5.0) - 6.0, LOCTEXT("GraphTarget", "5 ms"), TargetColor);
+	Label(32.0, Bottom - 6.0, FText::AsNumber(0), AxisColor);
+	Label(Left, Bottom + 5.0, LOCTEXT("GraphHistory", "-10 s"), AxisColor);
+	Label(Right - 26.0, Bottom + 5.0, LOCTEXT("GraphNow", "Now"), AxisColor);
+	for (int32 Index = 0; Index < PerformanceHistory.Num(); ++Index)
+	{
+		const FPerformancePoint& Point = PerformanceHistory[Index];
+		const double X = PlotX(Point.Time);
+		Canvas.DrawTile(X - 1, PlotY(Point.AverageMs) - 1, 2, 2, 0, 0, 1, 1, AverageColor);
+		Canvas.DrawTile(X - 1, PlotY(Point.PeakMs) - 1, 2, 2, 0, 0, 1, 1, PeakColor);
+		if (Index == 0 || Point.Time - PerformanceHistory[Index - 1].Time > 1.5) continue;
+		const FPerformancePoint& Previous = PerformanceHistory[Index - 1];
+		Segment(FVector2D(PlotX(Previous.Time), PlotY(Previous.AverageMs)), FVector2D(X, PlotY(Point.AverageMs)), AverageColor);
+		Segment(FVector2D(PlotX(Previous.Time), PlotY(Previous.PeakMs)), FVector2D(X, PlotY(Point.PeakMs)), PeakColor);
+	}
+	return Height + 4.0;
+}
+
+FText FChiffonSettingEditor::GetPerformanceText() const
+{
+	if (ClothPreview == EChiffonClothPreview::Off) return LOCTEXT("GPUCostOff", "Chiffon GPU: cloth preview off");
+	const UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance();
+	if (!Instance) return LOCTEXT("GPUCostUnavailable", "Chiffon GPU: no active simulation");
+	const FChiffonPreviewPerformance Sample = Instance->GetPreviewPerformance();
+	if (!Sample.bSupported) return LOCTEXT("GPUCostUnsupported", "Chiffon GPU: timing unavailable on this device");
+	if (Sample.Samples == 0 || FPlatformTime::Seconds() - Sample.UpdatedAt > 2.0)
+		return LOCTEXT("GPUCostWaiting", "Chiffon GPU: waiting for preview frames...");
+	FNumberFormattingOptions Format;
+	Format.SetMinimumFractionalDigits(2).SetMaximumFractionalDigits(2);
+	return FText::Format(LOCTEXT("GPUCostValue", "Chiffon GPU: {0} ms average / {1} ms peak\nParticles: {2} (all swings)"),
+		FText::AsNumber(Sample.AverageMs, &Format), FText::AsNumber(Sample.PeakMs, &Format), FText::AsNumber(Sample.Particles));
+}
+
+TArray<FName> FChiffonSettingEditor::GetPhysicsAssetBones() const
+{
+	TArray<FName> Bones;
+	const UPhysicsAsset* Asset = Deformer && Deformer->PhysicsAsset ? Deformer->PhysicsAsset.Get() : PreviewComponent ? PreviewComponent->GetPhysicsAsset() : nullptr;
+	if (Asset && PreviewComponent) for (const USkeletalBodySetup* BodySetup : Asset->SkeletalBodySetups)
+	{
+		if (BodySetup && (!BodySetup->AggGeom.SphereElems.IsEmpty() || !BodySetup->AggGeom.SphylElems.IsEmpty())
+			&& PreviewComponent->GetBoneIndex(BodySetup->BoneName) != INDEX_NONE) Bones.AddUnique(BodySetup->BoneName);
+	}
+	return Bones;
+}
+
+FReply FChiffonSettingEditor::SetBonesFromPhysicsAsset()
+{
+	const TArray<FName> Bones = GetPhysicsAssetBones();
+	if (!Setting || Bones.IsEmpty() || Setting->CollisionBones == Bones) return FReply::Handled();
+	const FScopedTransaction Transaction(LOCTEXT("SetPhysicsAssetBonesTransaction", "Set Chiffon Bones From Physics Asset"));
+	Setting->Modify();
+	FProperty* Property = FindFProperty<FProperty>(UChiffonSetting::StaticClass(), GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionBones));
+	Setting->PreEditChange(Property);
+	Setting->CollisionBones = Bones;
+	FPropertyChangedEvent Event(Property, EPropertyChangeType::ValueSet);
+	Setting->PostEditChangeProperty(Event);
+	TabDetails[3]->ForceRefresh();
+	RedrawPreview();
+	return FReply::Handled();
+}
+
 void FChiffonSettingEditor::DrawCollisionShapes(FPrimitiveDrawInterface* PDI) const
 {
 	const UPhysicsAsset* Asset = Deformer && Deformer->PhysicsAsset ? Deformer->PhysicsAsset.Get() : PreviewComponent ? PreviewComponent->GetPhysicsAsset() : nullptr;
-	if (!Asset || !Setting || !Setting->bPhysicsAssetCollision)
+	if (!Asset || !Setting || !PreviewComponent)
 	{
 		return;
 	}

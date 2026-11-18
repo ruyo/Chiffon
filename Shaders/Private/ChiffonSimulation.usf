@@ -102,6 +102,7 @@ StructuredBuffer<float4> Groups;
 StructuredBuffer<uint4> Ranges;
 StructuredBuffer<uint> Adjacency;
 StructuredBuffer<float4> SkinPositions;
+StructuredBuffer<float4> StrainPositions;
 RWStructuredBuffer<float4> Positions;
 RWStructuredBuffer<float4> PreviousPositions;
 RWStructuredBuffer<float4> LastTargets;
@@ -383,6 +384,39 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float3 DLambda = (-Value - Alpha * ShapeLambdas[LI].xyz) / (1 + Alpha);
 	ShapeLambdas[LI] += float4(DLambda, 0);
 	Positions[I] = float4(ProjectPin(I, Positions[I].xyz + DLambda, Center), 1);
+#elif CJ_PASS == 37 // Same two Jacobi strain sweeps without the per-constraint correction buffer.
+	if (I >= NumParticles) return;
+	float4 Source = StrainPositions[I];
+	if (!Active(I)) { Positions[I] = Source; return; }
+	uint4 R = Ranges[I];
+	precise float3 Sum = 0;
+	float Count = 0;
+	float Weight = InvMass(I);
+	// Pinned particles are restored to their anchor below, so they need no gather.
+	if (Weight > 0)
+	for (uint K = 0; K < R.w; ++K)
+	{
+		uint Pair = Adjacency[R.z + K * 2];
+		uint Other = Pair / 2, Corner = Pair % 2;
+		uint A = Corner == 0 ? I : Other;
+		float Slack = TetherSlack[Meta[A].y];
+		if (!Active(A) || Slack < 0) continue;
+		float3 Edge = Corner == 0 ? Source.xyz - StrainPositions[Other].xyz : StrainPositions[Other].xyz - Source.xyz;
+		float Length = length(Edge);
+		float MaxLength = asfloat(Adjacency[R.z + K * 2 + 1]) * (1 + Slack);
+		if (Length <= MaxLength || Length < 1.e-8) continue;
+		float OtherWeight = InvMass(Other);
+		float3 Delta = Edge * ((Length - MaxLength) / (Length * (Weight + OtherWeight)));
+		// Match the rounded correction stored by the reference pass before accumulation.
+		precise float3 Correction = (Corner == 0 ? -Weight : Weight) * Delta;
+		Sum += Correction;
+		Count += 1;
+	}
+	float3 Center = Anchor(I);
+	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
+	float3 Gathered = Source.xyz + Sum / max(1.0, Count);
+	Gathered = InvMass(I) > 0 ? ProjectPin(I, PushCapsules(I, Gathered, Center, Time), Center) : Center;
+	Positions[I] = float4(Gathered, 1);
 #elif CJ_PASS == 3 || CJ_PASS == 30 // Jacobi gather: one thread writes each particle, no floating-point atomics.
 	if (I >= NumParticles || !Active(I)) return;
 	uint4 R = Ranges[I]; float3 Sum = 0; float Count = 0;

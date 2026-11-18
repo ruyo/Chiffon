@@ -5,6 +5,8 @@
 #include "RenderGraphResources.h"
 #include "RHIGPUReadback.h"
 #include "ChiffonSimulation.h"
+#include "ChiffonDeformerInstance.h"
+#include "HAL/CriticalSection.h"
 
 class FSceneInterface;
 
@@ -21,6 +23,21 @@ struct FChiffonRenderState
 	const void* MeshIdentity = nullptr;
 	uint64 LastFrame = MAX_uint64;
 	bool bReleased = false;
+#if WITH_EDITOR
+	// Only this mailbox crosses threads; render resources below stay render-thread owned.
+	mutable FCriticalSection PreviewPerformanceMutex;
+	FChiffonPreviewPerformance PreviewPerformance;
+	struct FPreviewQuery
+	{
+		FRHIPooledRenderQuery Begin, End;
+		bool bPending = false;
+		uint32 Particles = 0;
+	};
+	FRenderQueryPoolRHIRef PreviewQueryPool;
+	FPreviewQuery PreviewQueries[8];
+	double PreviewWindowStart = 0, PreviewSumMs = 0, PreviewPeakMs = 0;
+	uint32 PreviewSamples = 0, PreviewParticleCount = 0;
+#endif
 #if !UE_BUILD_SHIPPING
 	TUniquePtr<FRHIGPUBufferReadback> PositionReadback;
 	TUniquePtr<FRHIGPUBufferReadback> PreviousReadback;

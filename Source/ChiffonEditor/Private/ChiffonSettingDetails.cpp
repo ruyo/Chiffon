@@ -4,6 +4,7 @@
 #include "ChiffonMotionPreset.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "DetailCategoryBuilder.h"
+#include "IDetailPropertyRow.h"
 #include "DetailLayoutBuilder.h"
 #include "DetailWidgetRow.h"
 #include "IPropertyUtilities.h"
@@ -53,9 +54,9 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			{
 				const FText Distance = Preset.MaxDistance >= 0
 					? FText::Format(LOCTEXT("PresetEntryDistance", ", max swing {0} cm"), FText::AsNumber(Preset.MaxDistance)) : FText::GetEmpty();
-				const FText Tip = FText::Format(LOCTEXT("PresetEntryTooltip", "Stretch {0}, bend {1}, shape {2}, damping {3}, substeps {4}{5}"),
+				const FText Tip = FText::Format(LOCTEXT("PresetEntryTooltip", "Stretch {0}, bend {1}, shape {2}, damping {3}, substeps {4}, gravity {6}{5}"),
 					FText::AsNumber(Preset.Stiffness), FText::AsNumber(Preset.BendStiffness), FText::AsNumber(Preset.ShapeStiffness),
-					FText::AsNumber(Preset.Damping), FText::AsNumber(Preset.Substeps), Distance);
+					FText::AsNumber(Preset.Damping), FText::AsNumber(Preset.Substeps), Distance, FText::FromString(Preset.Gravity.ToString()));
 				Menu.AddMenuEntry(Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([Setting, Preset]()
 				{
 					if (Setting.IsValid()) UChiffonCookLibrary::ApplyTuningPreset(*Setting, Preset);
@@ -86,7 +87,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		.HintText(LOCTEXT("PresetNameHint", "Preset name"));
 	Basic.AddCustomRow(LOCTEXT("SavePresetRow", "Save Current As"))
 	.NameContent()[SNew(STextBlock).Text(LOCTEXT("SavePresetRow", "Save Current As")).Font(IDetailLayoutBuilder::GetDetailFont())
-		.ToolTipText(LOCTEXT("SavePresetAssetTooltip", "Saves the current motion values (including Max Swing Distance) as a motion preset asset next to this character's asset, so other characters can use it. A preset with the same name is replaced."))]
+		.ToolTipText(LOCTEXT("SavePresetAssetTooltip", "Saves the current motion values (including gravity and Max Swing Distance) as a motion preset asset next to this character's asset, so other characters can use it. A preset with the same name is replaced."))]
 	.ValueContent().MinDesiredWidth(180)
 	[
 		SNew(SHorizontalBox)
@@ -113,11 +114,12 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationVertexSpacing));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationVertexSpacing), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity), EPropertyLocation::Advanced);
+
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Inertia), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxSpeed), EPropertyLocation::Advanced);
 
@@ -125,7 +127,17 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Layout.EditCategory("Swing", LOCTEXT("SwingCategory", "Swing"));
 	Layout.EditCategory("Selection", LOCTEXT("SelectionCategory", "Simulated Vertices"));
 	Layout.EditCategory("Mask", LOCTEXT("MaskCategory", "Pin Mask"));
-	Layout.EditCategory("Collision", LOCTEXT("CollisionCategory", "Collision")).InitiallyCollapsed(true);
+	auto& Collision = Layout.EditCategory("Collision", LOCTEXT("CollisionCategory", "Collision")).InitiallyCollapsed(true);
+	const TAttribute<bool> HasClothTargets = TAttribute<bool>::CreateLambda([Setting]()
+	{
+		return Setting.IsValid() && (Setting->bSelfCollision || !Setting->CollisionGroups.IsEmpty());
+	});
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bPhysicsAssetCollision));
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionThickness));
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections));
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollision));
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bContinuousCollisionDetection)).IsEnabled(HasClothTargets);
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeCollision)).IsEnabled(HasClothTargets);
 }
 
 #undef LOCTEXT_NAMESPACE

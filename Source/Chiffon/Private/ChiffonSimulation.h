@@ -65,6 +65,9 @@ struct FChiffonSimulationData
 
 struct FChiffonFrame
 {
+#if WITH_EDITOR
+	bool bCollectPreviewPerformance = false;
+#endif
 	TWeakObjectPtr<UWorld> World;
 	FTransform Transform = FTransform::Identity;
 	float TeleportDistance = 0;

@@ -19,6 +19,10 @@ DECLARE_GPU_STAT_NAMED(Chiffon, TEXT("Chiffon"));
 #include "SkeletalMeshUpdater.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogChiffon, Log, All);
+#if WITH_EDITOR
+static TAutoConsoleVariable<int32> CVarPreviewTiming(TEXT("chiffon.PreviewTiming"), 1,
+	TEXT("Measure preview Chiffon GPU cost. 0 disables the editor monitor for overhead comparisons."), ECVF_RenderThreadSafe);
+#endif
 
 class FChiffonSkinningCS : public FGlobalShader
 {
@@ -227,6 +231,69 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 	}
 	FRDGBuilder& GraphBuilder = Context.GraphBuilder;
 	RDG_EVENT_SCOPE_STAT(GraphBuilder, Chiffon, "Chiffon");
+#if WITH_EDITOR
+	FRHIRenderQuery* PreviewEnd = nullptr;
+	const double PreviewNow = FPlatformTime::Seconds();
+	for (auto& Query : State.PreviewQueries)
+	{
+		uint64 Begin = 0, End = 0;
+		if (Query.bPending && RHIGetRenderQueryResult(Query.End.GetQuery(), End, false)
+			&& RHIGetRenderQueryResult(Query.Begin.GetQuery(), Begin, false))
+		{
+			Query.bPending = false;
+			if (End >= Begin)
+			{
+				const double Ms = double(End - Begin) / 1000.0;
+				State.PreviewSumMs += Ms;
+				State.PreviewPeakMs = FMath::Max(State.PreviewPeakMs, Ms);
+				State.PreviewParticleCount = Query.Particles;
+				++State.PreviewSamples;
+			}
+		}
+	}
+	if (!Work.Frame.bCollectPreviewPerformance || CVarPreviewTiming.GetValueOnRenderThread() == 0 || !GSupportsTimestampRenderQueries)
+	{
+		State.PreviewWindowStart = 0;
+		State.PreviewSumMs = State.PreviewPeakMs = 0;
+		State.PreviewSamples = 0;
+		FScopeLock Lock(&State.PreviewPerformanceMutex);
+		State.PreviewPerformance = {};
+		State.PreviewPerformance.bSupported = GSupportsTimestampRenderQueries;
+	}
+	else
+	{
+		if (State.PreviewWindowStart == 0) State.PreviewWindowStart = PreviewNow;
+		if (PreviewNow - State.PreviewWindowStart >= 0.5 && State.PreviewSamples > 0)
+		{
+			FScopeLock Lock(&State.PreviewPerformanceMutex);
+			State.PreviewPerformance = {State.PreviewSumMs / State.PreviewSamples, State.PreviewPeakMs,
+				PreviewNow, State.PreviewParticleCount, State.PreviewSamples, true};
+			State.PreviewWindowStart = PreviewNow;
+			State.PreviewSumMs = State.PreviewPeakMs = 0;
+			State.PreviewSamples = 0;
+		}
+		if (!State.PreviewQueryPool)
+		{
+			State.PreviewQueryPool = RHICreateRenderQueryPool(RQT_AbsoluteTime, 16);
+			for (auto& Query : State.PreviewQueries)
+			{
+				Query.Begin = State.PreviewQueryPool->AllocateQuery();
+				Query.End = State.PreviewQueryPool->AllocateQuery();
+			}
+		}
+		for (auto& Query : State.PreviewQueries) if (!Query.bPending)
+		{
+			Query.bPending = true;
+			const auto* Data = State.Input ? State.Input->LODs.Find(LODIndex) : nullptr;
+			Query.Particles = Data ? (*Data)->Particles.Num() : 0;
+			FRHIRenderQuery* Begin = Query.Begin.GetQuery();
+			PreviewEnd = Query.End.GetQuery();
+			GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.PreviewTimeBegin"), ERDGPassFlags::None,
+				[Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
+			break; // A full ring skips sampling instead of waiting for the GPU.
+		}
+	}
+#endif
 #if !UE_BUILD_SHIPPING
 	constexpr int32 ProfileFrames=120;
 	if (State.ProfileQueries.Num()==ProfileFrames*3)
@@ -369,6 +436,10 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 	ExternalAccessQueue.Submit(GraphBuilder);
 #if !UE_BUILD_SHIPPING
 	if (ProfileEnd) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileEnd"),ERDGPassFlags::None,[ProfileEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(ProfileEnd); });
+#endif
+#if WITH_EDITOR
+	if (PreviewEnd) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.PreviewTimeEnd"), ERDGPassFlags::None,
+		[PreviewEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(PreviewEnd); });
 #endif
 	State.LastFrame = GFrameCounterRenderThread;
 	return true;

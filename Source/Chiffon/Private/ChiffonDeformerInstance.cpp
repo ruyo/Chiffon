@@ -1,5 +1,6 @@
 #include "ChiffonDeformerInstance.h"
 #include "ChiffonRender.h"
+#include "Misc/ScopeLock.h"
 #include "RenderingThread.h"
 #include "ChiffonSimulation.h"
 #include "Components/SkinnedMeshComponent.h"
@@ -113,7 +114,7 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 		Frame.bTriangleCollision |= bBody;
 		Frame.MotionGroups.Emplace(Setting->Inertia, Setting->MaxSpeed, Start, Frame.Capsules.Num() / 2 - Start);
 		Frame.SolverGroups.Emplace(FVector3f(Setting->Gravity), FMath::Clamp(Setting->Damping, 0.f, 1.f));
-		Frame.SolverGroups.Emplace(FMath::Clamp(Setting->Stiffness, 0.f, 1.f), FMath::Clamp(Setting->BendStiffness, 0.f, 1.f), FMath::Max(0.f, Setting->MaxDistance), FMath::Clamp(Setting->Substeps, 1, 32));
+		Frame.SolverGroups.Emplace(FMath::Clamp(Setting->Stiffness, 0.f, 1.f), FMath::Clamp(Setting->BendStiffness, 0.f, 1.f), FMath::Max(0.f, Setting->MaxDistance), FMath::Clamp(Setting->Substeps, 1, 16));
 	}
 	return Frame;
 }
@@ -131,6 +132,15 @@ UChiffonDeformer* UChiffonDeformerInstance::GetSourceDeformer() const
 {
 	return SourceDeformer.Get();
 }
+
+#if WITH_EDITOR
+FChiffonPreviewPerformance UChiffonDeformerInstance::GetPreviewPerformance() const
+{
+	if (!RenderState) return {};
+	FScopeLock Lock(&RenderState->PreviewPerformanceMutex);
+	return RenderState->PreviewPerformance;
+}
+#endif
 
 void UChiffonDeformerInstance::AllocateResources()
 {
@@ -175,6 +185,9 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 		{
 			Frame = CaptureFrame(*Component, *SourceDeformer.Get());
 		}
+#if WITH_EDITOR
+		Frame.bCollectPreviewPerformance = bCollectPreviewPerformance;
+#endif
 		// Time since the previous update of this instance. The engine does not call EnqueueWork on every
 		// frame (low frame rates, throttled viewports); using only this frame's delta would drop that time.
 		float DeltaSeconds = 0.0f;

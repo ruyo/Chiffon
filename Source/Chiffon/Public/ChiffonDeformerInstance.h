@@ -5,6 +5,17 @@
 #include "PrimitiveComponentId.h"
 #include "ChiffonDeformerInstance.generated.h"
 
+/** Most recent half-second window of this preview character's complete Chiffon GPU work. */
+struct FChiffonPreviewPerformance
+{
+	double AverageMs = 0;
+	double PeakMs = 0;
+	double UpdatedAt = 0;
+	uint32 Particles = 0;
+	uint32 Samples = 0;
+	bool bSupported = true;
+};
+
 struct FChiffonRenderState;
 struct FChiffonInstanceData;
 class USkinnedMeshComponent;
@@ -23,6 +34,10 @@ class CHIFFON_API UChiffonDeformerInstance : public UMeshDeformerInstance
 
 public:
 	void Initialize(USkinnedMeshComponent* Component, UChiffonDeformer* Deformer);
+#if WITH_EDITOR
+	void SetCollectPreviewPerformance(bool bEnabled) { bCollectPreviewPerformance = bEnabled; }
+	FChiffonPreviewPerformance GetPreviewPerformance() const;
+#endif
 	UChiffonDeformer* GetSourceDeformer() const;
 	virtual void AllocateResources() override;
 	virtual void ReleaseResources() override;
@@ -36,6 +51,9 @@ public:
 #endif
 
 private:
+#if WITH_EDITOR
+	bool bCollectPreviewPerformance = false;
+#endif
 	FPrimitiveComponentId ComponentId;
 	TWeakObjectPtr<USkinnedMeshComponent> SourceComponent;
 	TWeakObjectPtr<UChiffonDeformer> SourceDeformer;

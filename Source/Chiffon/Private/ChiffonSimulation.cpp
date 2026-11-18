@@ -17,7 +17,7 @@
 #define CHIFFON_PASS_STATS(X) \
 	X(0, Targets) X(1, Verlet) X(2, Jacobi) X(3, Gather) X(4, Colored) X(5, PinAndCapsule) \
 	X(6, Output) X(7, StoreTargets) X(8, ResetLambda) X(9, Tangents) X(10, Hash) \
-	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact) X(21, ShapeJacobi) X(22, ShapeColored) X(23, ShapePose) X(24, ContactBuild) X(25, ContactSolve) X(26, ContactApply) X(27, ContactClamp) X(28, EdgeJacobi) X(29, StrainJacobi) X(30, StrainGather) X(31, EdgeContactBuild) X(32, EdgeContactSolve) X(33, EdgeCandidates) X(34, EdgeNarrowPhase) X(35, EdgeBounds) X(36, EdgeBoundsRefit)
+	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact) X(21, ShapeJacobi) X(22, ShapeColored) X(23, ShapePose) X(24, ContactBuild) X(25, ContactSolve) X(26, ContactApply) X(27, ContactClamp) X(28, EdgeJacobi) X(29, StrainJacobi) X(30, StrainGather) X(31, EdgeContactBuild) X(32, EdgeContactSolve) X(33, EdgeCandidates) X(34, EdgeNarrowPhase) X(35, EdgeBounds) X(36, EdgeBoundsRefit) X(37, StrainParticle)
 #define DECLARE_CJ_STAT(Index, Name) DECLARE_GPU_STAT_NAMED(Chiffon##Name, TEXT("Chiffon." #Name));
 CHIFFON_PASS_STATS(DECLARE_CJ_STAT)
 #undef DECLARE_CJ_STAT
@@ -47,7 +47,7 @@ TAutoConsoleVariable<int32> CVarCompactCollision(TEXT("chiffon.CompactCollision"
 TAutoConsoleVariable<int32> CVarCollisionWorkStats(TEXT("chiffon.CollisionWorkStats"), 0, TEXT("Increment to log collision dispatch counts once per instance; GPU times are in stat GPU / Chiffon.*"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarEdgeContactSolver(TEXT("chiffon.EdgeContactSolver"), 2, TEXT("2 parallel continuous edge contacts, 1 serial continuous contacts, 0 legacy discrete edges"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarEdgeCandidateCapacity(TEXT("chiffon.EdgeCandidateCapacity"), 64, TEXT("Parallel edge candidates per edge (1-64). Overflow uses the complete serial search."), ECVF_RenderThreadSafe);
-TAutoConsoleVariable<int32> CVarParallelStrain(TEXT("chiffon.ParallelStrain"), 1, TEXT("Use two Jacobi strain sweeps for the Jacobi solver; 0 uses distance colors."), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarParallelStrain(TEXT("chiffon.ParallelStrain"), 2, TEXT("Jacobi strain: 2 fused particle sweeps, 1 separate constraint/gather reference, 0 distance colors. Both Jacobi modes use two sweeps."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarStrainLimit(TEXT("chiffon.StrainLimit"), 1, TEXT("Debug: 1 shorten over-stretched edges after the pins each iteration (settings with Limit Stretch), 0 off"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarIterations(TEXT("chiffon.Iterations"), 0, TEXT("Debug: 0 use the deformer's iterations, otherwise override (1-32)"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarSimulate(TEXT("chiffon.Simulate"), 1, TEXT("0 resets particles to skin targets; 1 runs the M3 solver"), ECVF_RenderThreadSafe);
@@ -77,7 +77,7 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 	{
 		if (!Setting || Setting->Gravity.ContainsNaN() || !FMath::IsFinite(Setting->Stiffness) || !FMath::IsFinite(Setting->BendStiffness) ||
 			!FMath::IsFinite(Setting->Damping) || !FMath::IsFinite(Setting->MaxDistance)) return nullptr;
-		const int32 Steps = FMath::Clamp(Setting->Substeps, 1, 32); Out->MaxSubsteps = FMath::Max(Out->MaxSubsteps, Steps);
+		const int32 Steps = FMath::Clamp(Setting->Substeps, 1, 16); Out->MaxSubsteps = FMath::Max(Out->MaxSubsteps, Steps);
 		Out->Groups.Emplace(FVector3f(Setting->Gravity), FMath::Clamp(Setting->Damping, 0.0f, 1.0f));
 		Out->Groups.Emplace(FMath::Clamp(Setting->Stiffness, 0.0f, 1.0f), FMath::Clamp(Setting->BendStiffness, 0.0f, 1.0f), FMath::Max(0.0f, Setting->MaxDistance), float(Steps));
 	}
@@ -297,7 +297,7 @@ class FChiffonSimulationCS : public FGlobalShader
 	DECLARE_GLOBAL_SHADER(FChiffonSimulationCS);
 	SHADER_USE_PARAMETER_STRUCT(FChiffonSimulationCS, FGlobalShader);
 public:
-	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 37);
+	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 38);
 	class FCompactCollision : SHADER_PERMUTATION_BOOL("CJ_COMPACT_COLLISION");
 	class FCandidateCache : SHADER_PERMUTATION_BOOL("CJ_CANDIDATE_CACHE");
 	using FPermutationDomain = TShaderPermutationDomain<FPass, FCompactCollision, FCandidateCache>;
@@ -316,6 +316,7 @@ public:
 		SHADER_PARAMETER(uint32, NumTicks)
 		SHADER_PARAMETER(uint32, ResetState)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int>, TransferMap)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, StrainPositions)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, OldPositions)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, OldPrevious)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, OldTargets)
@@ -803,7 +804,28 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			State.Static->PinDistances = Upload(PinDistances, TEXT("Chiffon.PinDistances"));
 			State.Static->Meta = Upload(Data->Particles, TEXT("Chiffon.Meta")); State.Static->Mapping = Upload(Data->RenderToParticle, TEXT("Chiffon.Mapping"));
 			State.Static->Constraints = Upload(Data->Constraints, TEXT("Chiffon.Constraints")); 
-			State.Static->Ranges = Upload(Data->AdjacencyRanges, TEXT("Chiffon.AdjRanges")); State.Static->Adjacency = Upload(Data->Adjacency, TEXT("Chiffon.Adjacency"));
+			// Keep distance-only neighbors alongside the general solver adjacency. Build once per
+			// shared GPU cache, so strain sweeps never walk the much larger bend adjacency.
+			TArray<FChiffonUInt4> Ranges = Data->AdjacencyRanges;
+			TArray<uint32> Adjacency = Data->Adjacency;
+			for (FChiffonUInt4& Range : Ranges)
+			{
+				Range.Z = Adjacency.Num();
+				for (uint32 K = 0; K < Range.Y; ++K)
+				{
+					const uint32 Entry = Data->Adjacency[Range.X + K];
+					const auto& Constraint = Data->Constraints[Entry / 4];
+					if (Constraint.Rest.Y == 0 && Entry % 4 < 2)
+					{
+						const uint32 Corner = Entry % 4;
+						const uint32 Other = Corner == 0 ? Constraint.Indices.Y : Constraint.Indices.X;
+						Adjacency.Add(Other * 2 + Corner);
+						Adjacency.Add(FloatBits(Constraint.Rest.X));
+					}
+				}
+				Range.W = (Adjacency.Num() - Range.Z) / 2;
+			}
+			State.Static->Ranges = Upload(Ranges, TEXT("Chiffon.AdjRanges")); State.Static->Adjacency = Upload(Adjacency, TEXT("Chiffon.Adjacency"));
 			Data->GPU = State.Static;
 		}
 		UE_LOG(LogChiffonSolver, Display, TEXT("M3 allocated: %s particles=%u constraints=%u"), *Data->Name, ParticleCount, ConstraintCount);
@@ -880,6 +902,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	Common.PinDistances = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->PinDistances));
 	TArray<float> CapsuleMargins=Frame.Thickness; if (CapsuleMargins.IsEmpty()) CapsuleMargins.Init(0.f,FMath::Max(1,Frame.MotionGroups.Num()));
 	Common.CapsuleMargins = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder,TEXT("Chiffon.CapsuleMargins"),sizeof(float),CapsuleMargins.Num(),CapsuleMargins.GetData(),CapsuleMargins.Num()*sizeof(float)));
+	bool bStrainEnabled = false;
 	{
 		TArray<float> Slack = Frame.TetherSlack;
 		Slack.SetNum(Frame.MotionGroups.Num());
@@ -889,6 +912,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			if (TetherMode == 0) Slack[Group] = -1.0f;
 			else if (TetherMode > 0 && Slack[Group] < 0.0f) Slack[Group] = 0.05f;
 		}
+		bStrainEnabled = CVarStrainLimit.GetValueOnRenderThread() != 0 && Slack.ContainsByPredicate([](float Value) { return Value >= 0; });
 		Common.TetherSlack = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.TetherSlack"), sizeof(float), FMath::Max(1, Slack.Num()),
 			Slack.IsEmpty() ? nullptr : Slack.GetData(), Slack.Num() * sizeof(float)));
 		TArray<float> Shape = Frame.ShapeStiffness;
@@ -1059,6 +1083,11 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		State.EdgeProfilePool=RHICreateRenderQueryPool(RQT_AbsoluteTime,Ticks*MaxSubsteps*(NumIterations+BuildPasses)*2);
 	}
 #endif
+	const int32 Mode = CVarSolverMode.GetValueOnRenderThread(); const bool bColored = Mode < 0 ? Frame.bColored : Mode != 0;
+	const int32 ParallelStrain = CVarParallelStrain.GetValueOnRenderThread();
+	const bool bFusedStrain = bStrainEnabled && !bColored && ParallelStrain >= 2;
+	FRDGBufferRef StrainScratch = bFusedStrain ? GraphBuilder.CreateBuffer(
+		FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), ParticleCount), TEXT("Chiffon.StrainScratch")) : nullptr;
 	auto Pass = [&](int32 Type, uint32 Count, uint32 Start = 0, int32 EdgeColor = INDEX_NONE)
 	{
 		const bool bContactPass = Type == 10 || Type == 11 || Type == 19 || Type == 20;
@@ -1123,7 +1152,6 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Pass(12, ParticleCount);
 		UE_LOG(LogChiffonSolver, Display, TEXT("LOD history transferred to %s"), *Data->Name);
 	}
-	const int32 Mode = CVarSolverMode.GetValueOnRenderThread(); const bool bColored = Mode < 0 ? Frame.bColored : Mode != 0;
 	Common.ClothContacts = bClothContacts;
 	// Mode 2 looks one more thickness around each triangle, to catch a particle that passed farther through it.
 	Common.ClothReach = bClothContacts && CVarClothContacts.GetValueOnRenderThread() >= 2 ? Common.MaxThickness : 0.0f;
@@ -1222,10 +1250,21 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 					}
 				}
 
-				// Strain limit by distance colors (no shared particles within a color), for either solver.
-				if (CVarStrainLimit.GetValueOnRenderThread() != 0 && Frame.TetherSlack.ContainsByPredicate([](float Slack) { return Slack>=0; }))
+				// Keep two Jacobi sweeps, but fuse edge corrections and gathering per particle.
+				if (bStrainEnabled)
 				{
-					if (!bColored && CVarParallelStrain.GetValueOnRenderThread()!=0)
+					if (bFusedStrain)
+					{
+						// Separate input/output buffers avoid unordered reads of neighboring particles.
+						Common.StrainPositions = GraphBuilder.CreateSRV(Position);
+						Common.Positions = GraphBuilder.CreateUAV(StrainScratch);
+						Pass(37, ParticleCount);
+						Common.StrainPositions = GraphBuilder.CreateSRV(StrainScratch);
+						Common.Positions = GraphBuilder.CreateUAV(Position);
+						Pass(37, ParticleCount);
+						Common.StrainPositions = nullptr;
+					}
+					else if (!bColored && ParallelStrain != 0)
 						for (int32 Sweep=0; Sweep<2; ++Sweep) { Pass(29,ConstraintCount); Pass(30,ParticleCount); }
 					else for (int32 Color = 0; Color < Data->NumDistanceColors; ++Color) Pass(18, Data->ColorRanges[Color].Y, Data->ColorRanges[Color].X);
 				}

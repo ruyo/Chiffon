@@ -21,6 +21,7 @@ class UAnimationAsset;
 class UChiffonDeformer;
 class FPrimitiveDrawInterface;
 class FCanvas;
+class UFont;
 
 enum class EChiffonMaskView : uint8
 {
@@ -193,6 +194,23 @@ private:
 	void SetActiveTab(int32 Tab);
 	/** Step 4: capsules and spheres of the preview's physics asset that this swing collides with. */
 	void DrawCollisionShapes(FPrimitiveDrawInterface* PDI) const;
+	TArray<FName> GetPhysicsAssetBones() const;
+	FReply SetBonesFromPhysicsAsset();
+	class UChiffonDeformerInstance* GetPreviewDeformerInstance() const;
+	FText GetPerformanceText() const;
+	bool bShowPhysicsAsset = true;
+	bool bShowPerformance = true;
+	struct FPerformancePoint
+	{
+		double Time, AverageMs, PeakMs;
+	};
+	static constexpr double PerformanceHistorySeconds = 10.0;
+	static constexpr int32 MaxPerformancePoints = 32;
+	TArray<FPerformancePoint> PerformanceHistory;
+	TWeakObjectPtr<class UChiffonDeformerInstance> PerformanceSource;
+	void UpdatePerformanceHistory();
+	/** Returns the occupied HUD height. Uses only the existing half-second samples. */
+	double DrawPerformanceGraph(FCanvas& Canvas, double Y, const UFont* Font) const;
 	/** Under the preview: play controls, animation, sway, and the cloth view mode. */
 	TSharedRef<SWidget> BuildPlaybackBar();
 	/** Under the playback bar: counts of the pin mask and one line per problem, with a fix button where there is one. */

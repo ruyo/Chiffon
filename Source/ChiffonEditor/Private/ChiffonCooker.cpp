@@ -1233,14 +1233,16 @@ const TArray<TPair<FText, FChiffonTuningPreset>>& UChiffonCookLibrary::GetBuiltI
 {
 	static const TArray<TPair<FText, FChiffonTuningPreset>> Presets = []()
 	{
-		auto Make = [](const TCHAR* Name, float Stretch, float Bend, float Shape, float Damping, int32 Substeps)
+		auto Make = [](const TCHAR* Name, float Stretch, float Bend, float Shape, float Damping, int32 Substeps, FVector Gravity = FVector(0, 0, -980))
 		{
 			FChiffonTuningPreset Preset;
 			Preset.Name = Name; Preset.MaxDistance = -1; Preset.Stiffness = Stretch; Preset.BendStiffness = Bend;
-			Preset.ShapeStiffness = Shape; Preset.Damping = Damping; Preset.Substeps = Substeps;
+			Preset.ShapeStiffness = Shape; Preset.Damping = Damping; Preset.Substeps = Substeps; Preset.Gravity = Gravity;
 			return Preset;
 		};
 		TArray<TPair<FText, FChiffonTuningPreset>> Out;
+		Out.Emplace(LOCTEXT("PresetKeepShape1", "KeepShape1"), Make(TEXT("KeepShape1"), 1.f, 1.f, 0.6f, 0.2f, 4, FVector::ZeroVector));
+		Out.Emplace(LOCTEXT("PresetKeepShape2", "KeepShape2"), Make(TEXT("KeepShape2"), 1.f, 1.f, 0.8f, 0.2f, 4, FVector::ZeroVector));
 		Out.Emplace(LOCTEXT("PresetDefault", "Default"), Make(TEXT("Default"), 0.9f, 0.35f, 0.0f, 0.02f, 4));
 		Out.Emplace(LOCTEXT("PresetLight", "Light And Airy"), Make(TEXT("Light And Airy"), 0.85f, 0.1f, 0.0f, 0.01f, 4));
 		Out.Emplace(LOCTEXT("PresetHeavy", "Heavy Cloth"), Make(TEXT("Heavy Cloth"), 0.95f, 0.4f, 0.0f, 0.08f, 6));
@@ -1269,7 +1271,8 @@ void UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting& Setting, const FChi
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness), Setting.BendStiffness, FMath::Clamp(Preset.BendStiffness, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness), Setting.ShapeStiffness, FMath::Clamp(Preset.ShapeStiffness, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping), Setting.Damping, FMath::Clamp(Preset.Damping, 0.f, 1.f));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), Setting.Substeps, FMath::Clamp(Preset.Substeps, 1, 32));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), Setting.Substeps, FMath::Clamp(Preset.Substeps, 1, 16));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity), Setting.Gravity, Preset.Gravity);
 }
 
 bool UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting* Setting, const FString& Name)
@@ -1310,7 +1313,7 @@ UChiffonMotionPreset* UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Set
 	}
 	Preset->Modify();
 	Preset->Values.Name = Trimmed; Preset->Values.MaxDistance = Setting->MaxDistance; Preset->Values.Stiffness = Setting->Stiffness; Preset->Values.BendStiffness = Setting->BendStiffness;
-	Preset->Values.ShapeStiffness = Setting->ShapeStiffness; Preset->Values.Damping = Setting->Damping; Preset->Values.Substeps = Setting->Substeps;
+	Preset->Values.ShapeStiffness = Setting->ShapeStiffness; Preset->Values.Damping = Setting->Damping; Preset->Values.Substeps = FMath::Clamp(Setting->Substeps, 1, 16); Preset->Values.Gravity = Setting->Gravity;
 	Preset->MarkPackageDirty();
 	return Preset;
 }
@@ -1322,7 +1325,7 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 		return (Preset.MaxDistance < 0 || FMath::IsNearlyEqual(Preset.MaxDistance, Setting.MaxDistance, 1.e-3f))
 			&& FMath::IsNearlyEqual(Preset.Stiffness, Setting.Stiffness, 1.e-4f) && FMath::IsNearlyEqual(Preset.BendStiffness, Setting.BendStiffness, 1.e-4f)
 			&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Setting.ShapeStiffness, 1.e-4f) && FMath::IsNearlyEqual(Preset.Damping, Setting.Damping, 1.e-4f)
-			&& Preset.Substeps == Setting.Substeps;
+			&& Preset.Substeps == Setting.Substeps && Preset.Gravity.Equals(Setting.Gravity, 1.e-4);
 	};
 	// Preset assets that are loaded (the Preset menu loads them all).
 	for (TObjectIterator<UChiffonMotionPreset> It; It; ++It)

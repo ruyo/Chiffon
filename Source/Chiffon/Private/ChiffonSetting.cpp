@@ -1,0 +1,29 @@
+#include "ChiffonSetting.h"
+#include "Serialization/CustomVersion.h"
+
+namespace
+{
+const FGuid ChiffonSettingVersion(0xDDAE15C3, 0x94F74481, 0xA5840239, 0x0C1A5BE7);
+FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 2, TEXT("ChiffonSetting"));
+}
+
+void UChiffonSetting::Serialize(FArchive& Ar)
+{
+	Ar.UsingCustomVersion(ChiffonSettingVersion);
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 1)
+	{
+		// Old packages omit properties equal to the old class defaults. Restore
+		// those defaults before loading their explicitly saved overrides.
+		Stiffness = 0.9f;
+		BendStiffness = 0.35f;
+		ShapeStiffness = 0.0f;
+		Damping = 0.02f;
+		Gravity = FVector(0, 0, -980);
+	}
+	else if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 2)
+	{
+		// Version 1 used 0.05 as its default and may omit that value on disk.
+		Damping = 0.05f;
+	}
+	Super::Serialize(Ar);
+}

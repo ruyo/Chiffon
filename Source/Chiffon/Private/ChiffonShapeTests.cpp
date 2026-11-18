@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -34,6 +35,8 @@ struct FShapeStripOptions
 	bool bStressSkinning = false;
 	bool bEndpointTransition = false;
 	bool bProxy = false;
+	float TetherSlack = -1.f;
+	bool bStrainCapsule = false;
 };
 
 // A narrow strip with two pinned root vertices. Test the production GPU pipeline,
@@ -122,13 +125,18 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 		Frame.Iterations = 4; Frame.bColored = bColored;
 		Frame.SolverGroups = Data->Groups;
 		Frame.MotionGroups = { FVector4f(1, 0, 0, 0) };
-		Frame.ShapeStiffness = { Shape }; Frame.TetherSlack = { -1.f };
+		Frame.ShapeStiffness = { Shape }; Frame.TetherSlack = { Options.TetherSlack };
 		Frame.CollisionRules = { 0, 0, 0 };
 		if (Options.bStressSkinning)
 		{
 			Frame.SolverGroups[0].Z = -980;
 			Frame.MotionGroups[0].W = 1;
 			Frame.Capsules = { FVector4f(0, 0, -15, 50), FVector4f(0, 0, -15, 0) };
+		}
+		if (Options.bStrainCapsule)
+		{
+			Frame.MotionGroups[0].W = 1;
+			Frame.Capsules = { FVector4f(0, 1, -14, 3), FVector4f(0, 1, -14, 0) };
 		}
 		FChiffonSimulationState State;
 		TArray<TUniquePtr<FRHIGPUBufferReadback>> Readbacks, RenderReadbacks;
@@ -351,6 +359,51 @@ bool FChiffonProxyOutputTest::RunTest(const FString& Parameters)
 		}
 	}
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonFusedStrainTest, "Chiffon.Solver.FusedStrain", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonFusedStrainTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6))
+	{
+		AddError(TEXT("Fused strain comparison requires an SM6 GPU."));
+		return false;
+	}
+	TGuardConsoleVariable<int32> Solver(TEXT("chiffon.SolverMode"), 0, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> Tethers(TEXT("chiffon.Tethers"), -1, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> Strain(TEXT("chiffon.StrainLimit"), 1, ECVF_SetByConsole);
+	float MaxDifference = 0;
+	for (int32 Steps : {1, 4}) for (float Shape : {0.f, 0.6f, 1.f})
+	{
+		FShapeStripOptions Options;
+		Options.FrameCount = 60;
+		Options.Gravity = FVector3f(0, 0, -980);
+		Options.TetherSlack = 0.05f;
+		Options.bStrainCapsule = true;
+		FShapeResult Reference, Fused;
+		{
+			TGuardConsoleVariable<int32> Mode(TEXT("chiffon.ParallelStrain"), 1, ECVF_SetByConsole);
+			Reference = RunShapeStrip(Shape, Steps, false, true, 0.02f, Options);
+		}
+		{
+			TGuardConsoleVariable<int32> Mode(TEXT("chiffon.ParallelStrain"), 2, ECVF_SetByConsole);
+			Fused = RunShapeStrip(Shape, Steps, false, true, 0.02f, Options);
+		}
+		if (!TestTrue(TEXT("Both strain paths complete GPU readback"), Reference.bReadbackOK && Fused.bReadbackOK && Reference.Frames.Num() == 61 && Fused.Frames.Num() == 61)) return false;
+		float ScenarioDifference = 0;
+		for (int32 T = 0; T < Reference.Frames.Num(); ++T) for (int32 V = 0; V < ShapeVertices; ++V)
+		{
+			const auto& A = Reference.Frames[T][V]; const auto& B = Fused.Frames[T][V];
+			if (!TestTrue(TEXT("Finite particle positions"), !A.ContainsNaN() && !B.ContainsNaN())) return false;
+			MaxDifference = FMath::Max(MaxDifference, FVector3f(A - B).Size());
+			ScenarioDifference = FMath::Max(ScenarioDifference, FVector3f(A - B).Size());
+		}
+		AddInfo(FString::Printf(TEXT("Strain comparison steps=%d shape=%.2f maximum=%.8f cm"), Steps, Shape, ScenarioDifference));
+		// Separate shaders round intermediate corrections to float; fusion can accumulate small differences.
+		TestTrue(TEXT("Motion agrees within 0.1 mm over 60 frames with gravity and contact"), ScenarioDifference < 0.01f);
+	}
+	AddInfo(FString::Printf(TEXT("Fused/reference maximum position difference: %.8f cm"), MaxDifference));
+	return !HasAnyErrors();
 }
 
 #endif

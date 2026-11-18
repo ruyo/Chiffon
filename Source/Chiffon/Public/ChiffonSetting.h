@@ -142,8 +142,11 @@ struct FChiffonTuningPreset
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Damping", ClampMin="0", ClampMax="1"))
 	float Damping = 0.02f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="32"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16"))
 	int32 Substeps = 4;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Gravity (cm/s^2)"))
+	FVector Gravity = FVector(0, 0, -980);
 };
 
 /**
@@ -155,6 +158,8 @@ class CHIFFON_API UChiffonSetting : public UObject
 {
 	GENERATED_BODY()
 public:
+	virtual void Serialize(FArchive& Ar) override;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Name", ToolTip="Name of this swing in the list (Skirt, Ribbon, ...)."))
 	FString SwingName;
 
@@ -210,7 +215,7 @@ public:
 	EChiffonWeldMask WeldMask = EChiffonWeldMask::Minimum;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to stretching. 1 = inextensible."))
-	float Stiffness = 0.9f;
+	float Stiffness = 1.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Limit Stretch",
 		ToolTip="Limits stretching to Allowed Stretch: every vertex stays within its rest surface distance of its anchor (tether), and every edge is shortened back to at most its rest length plus Allowed Stretch. Works even with few iterations."))
@@ -221,17 +226,17 @@ public:
 	float MaxStretch = 0.05f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to folding. 0 = folds freely."))
-	float BendStiffness = 0.35f;
+	float BendStiffness = 1.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1",
 		ToolTip="Stiffens local shape springs and the spring toward the animated pose. Soft through the middle of the range, then stiffens rapidly near 1. 0 = off; intermediate values bend and rebound; 1 = exact skinning, including normals. Does not change Max Swing Distance. Works with zero gravity. Use Damping to control settling."))
-	float ShapeStiffness = 0.0f;
+	float ShapeStiffness = 0.6f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Damping", ClampMin="0", ClampMax="1", ToolTip="Velocity lost per 1/60 s. Higher = settles faster."))
-	float Damping = 0.02f;
+	float Damping = 0.2f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Gravity (cm/s^2)", ToolTip="Acceleration in component space."))
-	FVector Gravity = FVector(0, 0, -980);
+	FVector Gravity = FVector::ZeroVector;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Movement Inertia", ClampMin="0",
 		ToolTip="How much the cloth lags behind when the character moves. 0 = moves with the character, 1 = full world inertia."))
@@ -240,14 +245,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Speed (cm/s)", ClampMin="0", ToolTip="Speed limit relative to the character. 0 = unlimited."))
 	float MaxSpeed = 1200;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="32", ToolTip="Solver steps per 1/60 s. More = stiffer and more stable, but slower."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16", ToolTip="Solver steps per 1/60 s. More = stiffer and more stable, but slower."))
 	int32 Substeps = 4;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Swing Distance (cm)", ClampMin="0",
 		ToolTip="How far a fully free vertex (mask 1) may move away from its skinned position. Mask 0.5 allows half of it."))
 	float MaxDistance = 10;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Simulation Vertex Spacing (cm)", ClampMin="0", ClampMax="50", CookInput,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Simulation Vertex Spacing (cm)", ClampMin="0", ClampMax="50", CookInput,
 		ToolTip="0 keeps the original welded simulation mesh. Larger values reduce interior vertices; pinned vertices, boundaries and narrow features are protected. Render detail is retained using cached surface bindings."))
 	float SimulationVertexSpacing = 0;
 
