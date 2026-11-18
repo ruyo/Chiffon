@@ -272,6 +272,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Self Collision", ToolTip="Collide this group with its own triangles. Costs extra GPU time."))
 	bool bSelfCollision = false;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Cloth CCD",
+		ToolTip="Continuous collision detection for this swing against cloth triangles and, when Edge Contacts is enabled, cloth edges. On catches fast pass-through between substeps. Off uses cheaper discrete contacts. Does not affect Physics Asset capsules or unsimulated body surfaces. Changing this does not require rebuilding the cache."))
+	bool bContinuousCollisionDetection = true;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Edge Contacts",
 		ToolTip="Also keeps the edges of this swing from crossing the edges of the cloth it collides with (itself with Self Collision, and the checked swings). Helps coarse meshes that still pass through. Costs much more GPU time than Self Collision alone."))
 	bool bEdgeCollision = false;

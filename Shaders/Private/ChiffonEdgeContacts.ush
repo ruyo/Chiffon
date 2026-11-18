@@ -1,0 +1,229 @@
+// Bilateral edge contacts. Candidate discovery reads a single position snapshot.
+// Conservative advancement also covers coplanar and parallel segment motion.
+float2 ClosestSegmentParameters(float3 A, float3 B, float3 C, float3 D)
+{
+	float3 U=B-A, V=D-C, R=A-C;
+	float AA=dot(U,U), BB=dot(U,V), CC=dot(V,V), DD=dot(U,R), EE=dot(V,R);
+	float S=0, T=0;
+	if (AA<=1.e-12) return float2(0,CC>1.e-12?saturate(EE/CC):0);
+	if (CC<=1.e-12) return float2(saturate(-DD/AA),0);
+	float Den=AA*CC-BB*BB;
+	if (Den>1.e-8*AA*CC) S=saturate((BB*EE-CC*DD)/Den);
+	else
+	{
+		float SC=-DD/AA, SD=dot(D-A,U)/AA;
+		float Low=max(0,min(SC,SD)), High=min(1,max(SC,SD));
+		if (High>Low) S=(Low+High)*0.5;
+	}
+	T=(BB*S+EE)/CC;
+	if (T<0) { T=0; S=saturate(-DD/AA); }
+	else if (T>1) { T=1; S=saturate((BB-DD)/AA); }
+	return float2(S,T);
+}
+bool SweepClothEdges(float3 A0,float3 A1,float3 B0,float3 B1,
+	float3 C0,float3 C1,float3 D0,float3 D1,float Gap,
+	out float Time,out float2 ST,out float3 Normal,out bool Conservative)
+{
+	float3 VA=A1-A0, VB=B1-B0, VC=C1-C0, VD=D1-D0;
+	Time=0; ST=0; Normal=0; Conservative=false;
+	float Tolerance=max(1.e-5,Gap*1.e-4);
+	for (uint Iteration=0; Iteration<32; ++Iteration)
+	{
+		float3 A=A0+Time*VA, B=B0+Time*VB, C=C0+Time*VC, D=D0+Time*VD;
+		ST=ClosestSegmentParameters(A,B,C,D);
+		float3 Delta=lerp(A,B,ST.x)-lerp(C,D,ST.y);
+		float Distance=length(Delta);
+		float3 Relative=lerp(VA,VB,ST.x)-lerp(VC,VD,ST.y);
+		Normal=Distance>1.e-8?Delta/Distance:(length(Relative)>1.e-8?-normalize(Relative):float3(0,0,1));
+		if (Distance<=Gap+Tolerance)
+		{
+			// Existing contact that is separating needs no time clamp.
+			return Time>0 || dot(Relative,Normal)<-1.e-6;
+		}
+		// The closest-pair normal is a separating plane. Its maximum closing
+		// speed bounds every convex combination of the four endpoint velocities.
+		float Closing=max(max(-dot(VA-VC,Normal),-dot(VA-VD,Normal)),max(-dot(VB-VC,Normal),-dot(VB-VD,Normal)));
+		if (Closing<=1.e-8) return false;
+		float Advance=(Distance-Gap)/Closing;
+		if (Advance>=1-Time) return false;
+		if (Advance<1.e-7) return true;
+		if (Iteration==31) { Conservative=true; return true; }
+		Time+=Advance*0.9;
+	}
+	// Stop at the last certified safe time rather than discarding an unresolved
+	// grazing contact when the iteration budget is exhausted.
+	Conservative=true;
+	return true;
+}
+bool EvaluateEdgeContact(uint A,uint B,uint C,uint D,out float4 Weights,out float4 Plane,out float Score)
+{
+	Weights=0; Plane=0; Score=1.e30;
+	uint G=Meta[A].y,TG=Meta[C].y; bool CCD=ContinuousContacts[G]!=0;
+	float3 A1=Positions[A].xyz,B1=Positions[B].xyz,C1=Positions[C].xyz,D1=Positions[D].xyz;
+	float3 A0=CCD?PreviousPositions[A].xyz:A1,B0=CCD?PreviousPositions[B].xyz:B1;
+	float3 C0=Active(C)?PreviousPositions[C].xyz:C1,D0=Active(D)?PreviousPositions[D].xyz:D1;
+	float Radius=max(max(ContactMargin(A),ContactMargin(B)),max(ContactMargin(C),ContactMargin(D)));
+	float Gap=Radius;
+	if (TG==G)
+	{
+		float3 RA=RestPositions[A], RB=RestPositions[B], RC=RestPositions[C], RD=RestPositions[D];
+		float2 RestST=ClosestSegmentParameters(RA,RB,RC,RD);
+		float RestDistance=distance(lerp(RA,RB,RestST.x),lerp(RC,RD,RestST.y));
+		if (RestDistance<1.e-4) return false;
+		Gap=min(Gap,RestDistance*0.8);
+	}
+	float TOI=0; float2 ST=0; float3 N=0; bool Conservative=false;
+	bool Swept=false;
+	if (CCD) Swept=SweepClothEdges(A0,A1,B0,B1,C0,C1,D0,D1,Gap,TOI,ST,N,Conservative);
+	if (!Swept)
+	{
+		ST=ClosestSegmentParameters(A1,B1,C1,D1);
+		float3 Delta=lerp(A1,B1,ST.x)-lerp(C1,D1,ST.y); float Distance=length(Delta);
+		if (Distance>=Gap || Distance<1.e-8) return false;
+		N=Delta/Distance;
+	}
+	// Endpoint contacts are already represented by the point/triangle manifold.
+	if (!Swept && (min(ST.x,ST.y)<1.e-4 || max(ST.x,ST.y)>1-1.e-4)) return false;
+	Weights=float4(1-ST.x,ST.x,ST.y-1,-ST.y);
+	float Depth=Gap-dot(A1*Weights.x+B1*Weights.y+C1*Weights.z+D1*Weights.w,N);
+	Score=Swept?TOI-2:saturate(1-Depth/max(Gap,1.e-6));
+	Plane=float4(N,Gap);
+	if (Swept)
+	{
+		uint4 P=uint4(A,B,C,D); float SafeTime=max(0,TOI-1.e-5);
+		[unroll] for (uint K=0; K<4; ++K) if (ContactMass(P[K])>0) InterlockedMin(ContactTimes[P[K]],asuint(SafeTime));
+		if (CountContacts) { InterlockedAdd(ContactTotals[11],1); if (Conservative) InterlockedAdd(ContactTotals[9],1); }
+	}
+	return true;
+}
+bool EdgeKeyLess(uint2 A,uint2 B)
+{
+	uint2 KA=uint2(min(A.x,A.y),max(A.x,A.y)),KB=uint2(min(B.x,B.y),max(B.x,B.y));
+	return KA.x<KB.x || (KA.x==KB.x && KA.y<KB.y);
+}
+void BuildEdgeContacts(uint I)
+{
+	if (I>=NumConstraints) return;
+	if (EdgeCandidateCapacity>0) { if (EdgeCandidateCounts[I]<=EdgeCandidateCapacity) return; }
+	[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K) EdgeContactParticles[K*NumConstraints+I]=0xffffffffu;
+	FConstraint Edge=Constraints[I];
+	if (Edge.Rest.y!=0) return;
+	uint A=Edge.Indices.x, B=Edge.Indices.y, G=Meta[A].y;
+	if (EdgeContacts[G]==0 || ContactMass(A)+ContactMass(B)<=0) return;
+	bool CCD=ContinuousContacts[G]!=0;
+	float3 A1=Positions[A].xyz, B1=Positions[B].xyz;
+	float3 A0=CCD?PreviousPositions[A].xyz:A1, B0=CCD?PreviousPositions[B].xyz:B1;
+	float3 Low=min(min(A0,B0),min(A1,B1)), High=max(max(A0,B0),max(A1,B1));
+	uint4 Chosen[CHIFFON_EDGE_CONTACT_SLOTS]; float4 Weights[CHIFFON_EDGE_CONTACT_SLOTS], Planes[CHIFFON_EDGE_CONTACT_SLOTS];
+	float Scores[CHIFFON_EDGE_CONTACT_SLOTS];
+	[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K) { Chosen[K]=0xffffffffu; Scores[K]=1.e30; }
+	for (uint Levels=~Heads[HashMask+1]; Levels!=0; Levels&=Levels-1)
+	{
+		uint Level=firstbitlow(Levels); float CellSize=1.*(1u<<Level);
+		int3 QueryLow=int3(floor(Low/CellSize)), QueryHigh=int3(floor(High/CellSize));
+		for (int Z=QueryLow.z; Z<=QueryHigh.z; ++Z) for (int Y=QueryLow.y; Y<=QueryHigh.y; ++Y) for (int X=QueryLow.x; X<=QueryHigh.x; ++X)
+		{
+			int3 Cell=int3(X,Y,Z); uint Node=Heads[CellHash(Cell,Level)];
+			while (Node!=0xffffffffu)
+			{
+				uint Current=Node; Node=Links[Node];
+				if (any(HashCells[Current]!=int4(Cell,Level))) continue;
+				int3 FaceLow=Cell-int3(Current&1,(Current>>1)&1,(Current>>2)&1);
+				if (any(Cell!=max(QueryLow,FaceLow))) continue; // One visit per face, even across multiple cells.
+				uint Face=Current/8; uint4 F=Faces[Face];
+				if (!ClothFace(F) || CollisionRules[G*(GroupCount+2)+F.w]==0) continue;
+				uint3 Corners=uint3(Mapping[F.x],Mapping[F.y],Mapping[F.z]);
+				if (any(Corners==A) || any(Corners==B)) continue;
+				float3 CurrentPoints[3]={FacePositions[3*Face].xyz,FacePositions[3*Face+1].xyz,FacePositions[3*Face+2].xyz};
+				float3 OldPoints[3]={FacePrevious[3*Face].xyz,FacePrevious[3*Face+1].xyz,FacePrevious[3*Face+2].xyz};
+				float3 FaceMinimum=min(min(CurrentPoints[0],min(CurrentPoints[1],CurrentPoints[2])),min(OldPoints[0],min(OldPoints[1],OldPoints[2])))-MaxThickness;
+				float3 FaceMaximum=max(max(CurrentPoints[0],max(CurrentPoints[1],CurrentPoints[2])),max(OldPoints[0],max(OldPoints[1],OldPoints[2])))+MaxThickness;
+				if (any(Low>FaceMaximum) || any(High<FaceMinimum)) continue;
+				for (uint E=0; E<3; ++E)
+				{
+					if ((FaceEdges[Face]&(1u<<E))==0) continue;
+					uint Next=(E+1)%3, C=Corners[E], D=Corners[Next];
+					if (A==C || A==D || B==C || B==D) continue;
+					uint TG=Meta[C].y;
+					bool OtherQueries=EdgeContacts[TG]!=0 && ContactMass(C)+ContactMass(D)>0 && CollisionRules[TG*(GroupCount+2)+G+1]!=0;
+					uint2 SourceKey=uint2(min(A,B),max(A,B)), TargetKey=uint2(min(C,D),max(C,D));
+					// Give the continuous query ownership when only one group enables CCD.
+					bool OtherCCD=ContinuousContacts[TG]!=0;
+					if (OtherQueries && ((!CCD && OtherCCD) || (CCD==OtherCCD && (SourceKey.x>TargetKey.x || (SourceKey.x==TargetKey.x && SourceKey.y>TargetKey.y))))) continue;
+					float Radius=max(max(ContactMargin(A),ContactMargin(B)),max(ContactMargin(C),ContactMargin(D)));
+					if (Radius<=1.e-6) continue;
+					float3 C0=OldPoints[E], D0=OldPoints[Next];
+					float3 C1=CurrentPoints[E], D1=CurrentPoints[Next];
+					if (any(Low>max(max(C0,D0),max(C1,D1))+Radius) || any(High<min(min(C0,D0),min(C1,D1))-Radius)) continue;
+					float4 W,Plane; float Score;
+					if (!EvaluateEdgeContact(A,B,C,D,W,Plane,Score)) continue;
+					uint Slot=0;
+					[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K) if (Scores[K]>Scores[Slot] || (Scores[K]==Scores[Slot] && EdgeKeyLess(Chosen[Slot].zw,Chosen[K].zw))) Slot=K;
+					if (Score<Scores[Slot] || (Score==Scores[Slot] && EdgeKeyLess(uint2(C,D),Chosen[Slot].zw))) { Chosen[Slot]=uint4(A,B,C,D); Weights[Slot]=W; Planes[Slot]=Plane; Scores[Slot]=Score; }
+				}
+			}
+		}
+	}
+	[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K)
+	{
+		uint Slot=K*NumConstraints+I; uint4 P=Chosen[K];
+		if (P.x==0xffffffffu) continue;
+		EdgeContactParticles[Slot]=P; EdgeContactWeights[Slot]=Weights[K]; EdgeContactPlanes[Slot]=Planes[K]; EdgeContactLambdas[Slot]=0;
+		[unroll] for (uint J=0; J<4; ++J) if (ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
+		if (CountContacts) InterlockedAdd(ContactTotals[10],1);
+	}
+}
+
+#if CJ_PASS == 34
+groupshared float EdgeScores[CHIFFON_THREAD_GROUP_SIZE];
+groupshared uint2 EdgeKeys[CHIFFON_THREAD_GROUP_SIZE];
+groupshared uint EdgeWinners[CHIFFON_EDGE_CONTACT_SLOTS];
+void BuildParallelEdgeContacts(uint I,uint Lane)
+{
+	if (I>=NumConstraints) return;
+	uint Count=EdgeCandidateCounts[I];
+	if (Count==0 || Count>EdgeCandidateCapacity) return; // Uniform for the entire group.
+	uint2 Source=Constraints[I].Indices.xy, Target=0;
+	float4 W=0,Plane=0; float Score=1.e30;
+	if (Lane<Count)
+	{
+		Target=EdgeCandidates[I*EdgeCandidateCapacity+Lane];
+		EvaluateEdgeContact(Source.x,Source.y,Target.x,Target.y,W,Plane,Score);
+	}
+	EdgeScores[Lane]=Score; EdgeKeys[Lane]=Target;
+	GroupMemoryBarrierWithGroupSync();
+	if (Lane==0)
+	{
+		[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K)
+		{
+			uint Best=0xffffffffu; float BestScore=1.e30;
+			for (uint J=0; J<Count; ++J) if (EdgeScores[J]<BestScore || (Best!=0xffffffffu && EdgeScores[J]==BestScore && EdgeKeyLess(EdgeKeys[J],EdgeKeys[Best]))) { BestScore=EdgeScores[J]; Best=J; }
+			EdgeWinners[K]=Best;
+			if (Best!=0xffffffffu) EdgeScores[Best]=1.e30;
+		}
+	}
+	GroupMemoryBarrierWithGroupSync();
+	[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K) if (EdgeWinners[K]==Lane)
+	{
+		uint Slot=K*NumConstraints+I; uint4 P=uint4(Source,Target);
+		EdgeContactParticles[Slot]=P; EdgeContactWeights[Slot]=W; EdgeContactPlanes[Slot]=Plane; EdgeContactLambdas[Slot]=0;
+		[unroll] for (uint J=0; J<4; ++J) if (ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
+		if (CountContacts) InterlockedAdd(ContactTotals[10],1);
+	}
+}
+#endif
+void SolveEdgeContact(uint Slot)
+{
+	if (Slot>=NumConstraints*CHIFFON_EDGE_CONTACT_SLOTS) return;
+	uint4 P=EdgeContactParticles[Slot]; if (P.x==0xffffffffu) return;
+	float4 W=EdgeContactWeights[Slot], Plane=EdgeContactPlanes[Slot];
+	float4 Mass=float4(ContactMass(P.x),ContactMass(P.y),ContactMass(P.z),ContactMass(P.w));
+	float3 Relative=Positions[P.x].xyz*W.x+Positions[P.y].xyz*W.y+Positions[P.z].xyz*W.z+Positions[P.w].xyz*W.w;
+	float C=dot(Relative,Plane.xyz)-Plane.w;
+	float Dt=FrameStep/GroupParams(P.x).w, Alpha=1.e-7/(Dt*Dt);
+	float Old=EdgeContactLambdas[Slot];
+	float Delta=max(0.,Old+(-C-Alpha*Old)/max(dot(Mass,W*W)+Alpha,1.e-8))-Old;
+	uint Degree=max(max(ContactDegrees[P.x],ContactDegrees[P.y]),max(ContactDegrees[P.z],ContactDegrees[P.w]));
+	Delta*=0.9/max(1u,Degree); EdgeContactLambdas[Slot]=Old+Delta;
+	[unroll] for (uint K=0; K<4; ++K) if (Mass[K]>0) AccumulateContact(P[K],Plane.xyz*(Mass[K]*W[K]*Delta));
+}

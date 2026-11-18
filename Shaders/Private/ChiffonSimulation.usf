@@ -36,6 +36,19 @@ uint StableContacts;
 RWStructuredBuffer<int4> HashCells;
 RWStructuredBuffer<uint> ContactFaces;
 RWStructuredBuffer<uint> ContactTimes;
+uint DispatchStride;
+uint EdgeLeafCount;
+uint EdgeLeafBase;
+StructuredBuffer<uint4> EdgeLeaves;
+RWStructuredBuffer<float4> EdgeBoundsLow;
+RWStructuredBuffer<float4> EdgeBoundsHigh;
+uint EdgeCandidateCapacity;
+RWStructuredBuffer<uint2> EdgeCandidates;
+RWStructuredBuffer<uint> EdgeCandidateCounts;
+RWStructuredBuffer<uint4> EdgeContactParticles;
+RWStructuredBuffer<float4> EdgeContactWeights;
+RWStructuredBuffer<float4> EdgeContactPlanes;
+RWStructuredBuffer<float> EdgeContactLambdas;
 RWStructuredBuffer<float4> ContactNormals;
 RWStructuredBuffer<float4> ContactBarycentrics;
 RWStructuredBuffer<float> ContactLambdas;
@@ -54,6 +67,7 @@ float ClothReach;
 uint ClothContacts;
 StructuredBuffer<float> Thickness;
 StructuredBuffer<uint> EdgeContacts;
+StructuredBuffer<uint> ContinuousContacts;
 StructuredBuffer<uint> CollisionRules;
 StructuredBuffer<uint4> Faces;
 StructuredBuffer<uint> FaceEdges;
@@ -229,11 +243,13 @@ float3 ClosestTriangle(float3 X, float3 A, float3 B, float3 C)
 	return dot(Best-X,Best-X)<dot(CA-X,CA-X) ? Best : CA;
 }
 #include "/Plugin/Chiffon/Private/ChiffonContacts.ush"
+#include "/Plugin/Chiffon/Private/ChiffonEdgeContacts.ush"
+#include "/Plugin/Chiffon/Private/ChiffonEdgeBVH.ush"
 
 [numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
 void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 {
-	uint I = ThreadId.x;
+	uint I = ThreadId.x + ThreadId.y * DispatchStride;
 #if CJ_PASS == 10 || CJ_PASS == 11 || CJ_PASS == 19 || CJ_PASS == 20
 	if (I >= RangeCount) return;
 	#if CJ_COMPACT_COLLISION
@@ -861,6 +877,18 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	if (WA > 0) Positions[PA] = float4(ProjectPin(PA, XA + Push * ((1 - S) * WA * Scale), Anchor(PA)), 1);
 	if (WB > 0) Positions[PB] = float4(ProjectPin(PB, XB + Push * (S * WB * Scale), Anchor(PB)), 1);
 #endif
+#elif CJ_PASS == 31
+	BuildEdgeContacts(I);
+#elif CJ_PASS == 33
+	BuildEdgeBVHCandidates(I);
+#elif CJ_PASS == 35
+	BuildEdgeBounds(I);
+#elif CJ_PASS == 36
+	RefitEdgeBounds(I);
+#elif CJ_PASS == 34
+	BuildParallelEdgeContacts(I/CHIFFON_THREAD_GROUP_SIZE,I%CHIFFON_THREAD_GROUP_SIZE);
+#elif CJ_PASS == 32
+	SolveEdgeContact(I);
 #elif CJ_PASS == 24
 	BuildClothContacts(I);
 #elif CJ_PASS == 25

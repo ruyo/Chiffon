@@ -7,6 +7,8 @@
 #include "Engine/SkeletalMesh.h"
 #include "GlobalShader.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
 #include "RenderingThread.h"
@@ -15,7 +17,7 @@
 #define CHIFFON_PASS_STATS(X) \
 	X(0, Targets) X(1, Verlet) X(2, Jacobi) X(3, Gather) X(4, Colored) X(5, PinAndCapsule) \
 	X(6, Output) X(7, StoreTargets) X(8, ResetLambda) X(9, Tangents) X(10, Hash) \
-	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact) X(21, ShapeJacobi) X(22, ShapeColored) X(23, ShapePose) X(24, ContactBuild) X(25, ContactSolve) X(26, ContactApply) X(27, ContactClamp) X(28, EdgeJacobi) X(29, StrainJacobi) X(30, StrainGather)
+	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact) X(21, ShapeJacobi) X(22, ShapeColored) X(23, ShapePose) X(24, ContactBuild) X(25, ContactSolve) X(26, ContactApply) X(27, ContactClamp) X(28, EdgeJacobi) X(29, StrainJacobi) X(30, StrainGather) X(31, EdgeContactBuild) X(32, EdgeContactSolve) X(33, EdgeCandidates) X(34, EdgeNarrowPhase) X(35, EdgeBounds) X(36, EdgeBoundsRefit)
 #define DECLARE_CJ_STAT(Index, Name) DECLARE_GPU_STAT_NAMED(Chiffon##Name, TEXT("Chiffon." #Name));
 CHIFFON_PASS_STATS(DECLARE_CJ_STAT)
 #undef DECLARE_CJ_STAT
@@ -43,11 +45,15 @@ TAutoConsoleVariable<float> CVarCandidateMargin(TEXT("chiffon.CandidateMargin"),
 TAutoConsoleVariable<int32> CVarCandidateCapacity(TEXT("chiffon.CandidateCapacity"), 64, TEXT("Cached face IDs per particle (1-256). Overflow uses the full search, never truncates contacts."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCompactCollision(TEXT("chiffon.CompactCollision"), 0, TEXT("Experimental: 1 cache collision-only dispatch lists; 0 original full dispatches. Profile before enabling; fewer threads can still be slower."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCollisionWorkStats(TEXT("chiffon.CollisionWorkStats"), 0, TEXT("Increment to log collision dispatch counts once per instance; GPU times are in stat GPU / Chiffon.*"), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarEdgeContactSolver(TEXT("chiffon.EdgeContactSolver"), 2, TEXT("2 parallel continuous edge contacts, 1 serial continuous contacts, 0 legacy discrete edges"), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarEdgeCandidateCapacity(TEXT("chiffon.EdgeCandidateCapacity"), 64, TEXT("Parallel edge candidates per edge (1-64). Overflow uses the complete serial search."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarParallelStrain(TEXT("chiffon.ParallelStrain"), 1, TEXT("Use two Jacobi strain sweeps for the Jacobi solver; 0 uses distance colors."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarStrainLimit(TEXT("chiffon.StrainLimit"), 1, TEXT("Debug: 1 shorten over-stretched edges after the pins each iteration (settings with Limit Stretch), 0 off"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarIterations(TEXT("chiffon.Iterations"), 0, TEXT("Debug: 0 use the deformer's iterations, otherwise override (1-32)"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarSimulate(TEXT("chiffon.Simulate"), 1, TEXT("0 resets particles to skin targets; 1 runs the M3 solver"), ECVF_RenderThreadSafe);
 #if !UE_BUILD_SHIPPING
+TAutoConsoleVariable<int32> CVarProfileEdges(TEXT("chiffon.ProfileEdges"), 0, TEXT("Increment to measure edge candidate/build/solve GPU passes for one frame without blocking."), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarDumpSolver(TEXT("chiffon.DumpSolver"), 0, TEXT("Write ValidateSolver snapshots under Chiffon/Intermediate/SiennaDiagnostic when enabled."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarDebug(TEXT("chiffon.Debug"), 0, TEXT("Bit mask: 1 particles, 2 constraints, 4 capsules, 8 hash cells, 16 preset mask, 32 final mask"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarLogTiming(TEXT("chiffon.LogTiming"), 0, TEXT("Debug: 1 logs the fixed-step timing (delta, ticks, interpolation) of every simulated mesh each frame; 2 also logs the rendered positions of a free, a half-pinned and a pinned vertex"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarValidateSolver(TEXT("chiffon.ValidateSolver"), 0, TEXT("Increment to validate GPU output, pins and welded seams once"), ECVF_RenderThreadSafe);
@@ -291,7 +297,7 @@ class FChiffonSimulationCS : public FGlobalShader
 	DECLARE_GLOBAL_SHADER(FChiffonSimulationCS);
 	SHADER_USE_PARAMETER_STRUCT(FChiffonSimulationCS, FGlobalShader);
 public:
-	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 31);
+	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 37);
 	class FCompactCollision : SHADER_PERMUTATION_BOOL("CJ_COMPACT_COLLISION");
 	class FCandidateCache : SHADER_PERMUTATION_BOOL("CJ_CANDIDATE_CACHE");
 	using FPermutationDomain = TShaderPermutationDomain<FPass, FCompactCollision, FCandidateCache>;
@@ -330,6 +336,19 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<int4>, HashCells)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, ContactFaces)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, ContactTimes)
+		SHADER_PARAMETER(uint32, DispatchStride)
+		SHADER_PARAMETER(uint32, EdgeLeafCount)
+		SHADER_PARAMETER(uint32, EdgeLeafBase)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, EdgeLeaves)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, EdgeBoundsLow)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, EdgeBoundsHigh)
+		SHADER_PARAMETER(uint32, EdgeCandidateCapacity)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint2>, EdgeCandidates)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, EdgeCandidateCounts)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint4>, EdgeContactParticles)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, EdgeContactWeights)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, EdgeContactPlanes)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float>, EdgeContactLambdas)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, ContactNormals)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, ContactBarycentrics)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float>, ContactLambdas)
@@ -349,6 +368,7 @@ public:
 		SHADER_PARAMETER(uint32, ClothContacts)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, Thickness)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, EdgeContacts)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, ContinuousContacts)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, CollisionRules)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, Faces)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, FaceEdges)
@@ -404,6 +424,7 @@ public:
 	{
 		FGlobalShader::ModifyCompilationEnvironment(Parameters, Environment); Environment.SetDefine(TEXT("CHIFFON_THREAD_GROUP_SIZE"), ThreadGroupSize);
 		Environment.SetDefine(TEXT("CHIFFON_CONTACT_SLOTS"), 12);
+		Environment.SetDefine(TEXT("CHIFFON_EDGE_CONTACT_SLOTS"), 4);
 	}
 };
 IMPLEMENT_GLOBAL_SHADER(FChiffonSimulationCS, "/Plugin/Chiffon/Private/ChiffonSimulation.usf", "MainCS", SF_Compute);
@@ -469,7 +490,8 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			}
 			MaxPinError = FMath::Max(MaxPinError, FMath::Max(0.0f, Offset - Radius));
 		}
-		const auto* Totals=static_cast<const uint32*>(State.ContactReadback->Lock(48));
+		const auto* Totals=static_cast<const uint32*>(State.ContactReadback->Lock(52));
+		if (CVarContactSolver.GetValueOnRenderThread()!=0 && Sample.EdgeContacts.Contains(1u)) UE_LOG(LogChiffonSolver,Display,TEXT("Edge manifold request=%d constraints=%u swept=%u conservative=%u overflowEdges=%u"),State.Request,Totals[10],Totals[11],Totals[9],Totals[12]);
 		const auto* Tangents=static_cast<const int16*>(State.TangentReadback->Lock(ReadData.RenderToParticle.Num()*16));
 		float NormalError=0, OrthogonalError=0;
 		for(int32 V=0; V<ReadData.RenderToParticle.Num(); ++V)
@@ -613,18 +635,21 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			for (int32 I = 0; I < ReadData.Constraints.Num(); ++I) if (ReadData.Constraints[I].Rest.Y <= 0) Edges.Add(I);
 			const int32 Step = FMath::Max(1, Edges.Num() / 2000);
 			// Counted for the simulated cloth and for the skinned (modeled) shape: crossings the model already has are not the solver's.
-			int32 Tested = 0, Crossings = 0, SkinCrossings = 0;
+			int32 Tested = 0, Crossings = 0, SkinCrossings = 0, RestCrossings=0;
+			TSet<uint64> Pairs[3];
+			TArray<FVector4f> Rest; for (const auto& P:ReadData.RestPositions) Rest.Emplace(P,1);
 			for (int32 E = 0; E < Edges.Num() && !ClothTriangles.IsEmpty(); E += Step, ++Tested)
 			{
 				const FChiffonGPUConstraint& C = ReadData.Constraints[Edges[E]];
 				const int32 A = C.Indices.X, B = C.Indices.Y;
-				for (int32 Pose = 0; Pose < 2; ++Pose)
+				for (int32 Pose = 0; Pose < 3; ++Pose)
 				{
-					const FVector4f* Points = Pose == 0 ? X : T;
+					const FVector4f* Points = Pose == 0 ? X : Pose == 1 ? T : Rest.GetData();
 					const FVector3f P0(Points[A]), P1(Points[B]), D = P1 - P0;
 					const FVector3f Lo = P0.ComponentMin(P1), Hi = P0.ComponentMax(P1);
-					for (const FIntVector& Tri : ClothTriangles)
+					for (int32 TI=0; TI<ClothTriangles.Num(); ++TI)
 					{
+						const auto& Tri=ClothTriangles[TI];
 						if (Tri.X == A || Tri.Y == A || Tri.Z == A || Tri.X == B || Tri.Y == B || Tri.Z == B) continue;
 						const FVector3f T0(Points[Tri.X]), T1(Points[Tri.Y]), T2(Points[Tri.Z]);
 						const FVector3f TLo = T0.ComponentMin(T1).ComponentMin(T2), THi = T0.ComponentMax(T1).ComponentMax(T2);
@@ -635,12 +660,60 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 						const FVector3f S = P0 - T0, Q = FVector3f::CrossProduct(S, E1);
 						const float U = FVector3f::DotProduct(S, H) / Det, V = FVector3f::DotProduct(D, Q) / Det, Along = FVector3f::DotProduct(E2, Q) / Det;
 						if (U < 0 || V < 0 || U + V > 1 || Along <= 0 || Along >= 1) continue;
-						++(Pose == 0 ? Crossings : SkinCrossings);
+						++(Pose == 0 ? Crossings : Pose == 1 ? SkinCrossings : RestCrossings);
+						Pairs[Pose].Add((uint64(Edges[E])<<32)|uint32(TI));
 					}
 				}
 			}
+			int32 NewCrossings=0, AdjacentNew=0, ExistingSkin=0, ExistingRest=0;
+			for (uint64 Key:Pairs[0])
+			{
+				if (Pairs[1].Contains(Key)) { ++ExistingSkin; continue; }
+				if (Pairs[2].Contains(Key)) { ++ExistingRest; continue; }
+				++NewCrossings;
+				const auto& C=ReadData.Constraints[int32(Key>>32)]; const auto& Tri=ClothTriangles[int32(uint32(Key))];
+				bool Neighbor=false;
+				for (uint32 P:{C.Indices.X,C.Indices.Y})
+				{
+					const auto& NeighborRange=ReadData.AdjacencyRanges[P];
+					for (uint32 J=0; J<NeighborRange.Y; ++J)
+					{
+						const auto& E=ReadData.Constraints[ReadData.Adjacency[NeighborRange.X+J]/4]; if (E.Rest.Y!=0) continue;
+						const int32 Other=E.Indices.X==P?E.Indices.Y:E.Indices.X;
+						Neighbor|=Other==Tri.X || Other==Tri.Y || Other==Tri.Z;
+					}
+				}
+				AdjacentNew+=Neighbor;
+			}
+			UE_LOG(LogChiffonSolver,Display,TEXT("Intersection classes request=%d new=%d adjacentNew=%d sharedSkin=%d sharedRest=%d restTotal=%d"),State.Request,NewCrossings,AdjacentNew,ExistingSkin,ExistingRest,RestCrossings);
 			UE_LOG(LogChiffonSolver, Display, TEXT("Self intersection sample %s request=%d clothContacts=%d edges=%d triangles=%d crossings=%d skinCrossings=%d"),
 				*ReadData.Name, State.Request, CVarClothContacts.GetValueOnRenderThread(), Tested, ClothTriangles.Num(), Crossings, SkinCrossings);
+		}
+		const FString DumpPath=FPaths::Combine(FPaths::ProjectPluginsDir(),TEXT("Chiffon/Intermediate/SiennaDiagnostic"),FString::Printf(TEXT("solver_%d.csv"),State.Request));
+		if (CVarDumpSolver.GetValueOnRenderThread()!=0 && State.Request>0)
+		{
+			FString CSV;
+			for (int32 P=0; P<ReadData.Particles.Num(); ++P)
+			{
+				const auto& ReferencePosition=ReadData.RestPositions[P];
+				CSV+=FString::Printf(TEXT("P,%d,%u,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g\n"),P,ReadData.Particles[P].Y,BitsFloat(ReadData.Particles[P].Z),X[P].X,X[P].Y,X[P].Z,T[P].X,T[P].Y,T[P].Z,ReferencePosition.X,ReferencePosition.Y,ReferencePosition.Z);
+			}
+			for (int32 E=0; E<ReadData.Constraints.Num(); ++E)
+			{
+				const auto& C=ReadData.Constraints[E];
+				if (C.Rest.Y==0) CSV+=FString::Printf(TEXT("E,%d,%u,%u,%.9g\n"),E,C.Indices.X,C.Indices.Y,C.Rest.X);
+			}
+			for (int32 I=0; I<ReadData.Faces.Num(); ++I)
+			{
+				const auto& F=ReadData.Faces[I];
+				if (F.W>=1 && F.W<=uint32(Sample.MotionGroups.Num())) CSV+=FString::Printf(TEXT("F,%d,%d,%d,%d\n"),I,ReadData.RenderToParticle[F.X],ReadData.RenderToParticle[F.Y],ReadData.RenderToParticle[F.Z]);
+			}
+			for (int32 I=0; I<Sample.Capsules.Num(); I+=2)
+			{
+				const auto& A=Sample.Capsules[I]; const auto& B=Sample.Capsules[I+1];
+				CSV+=FString::Printf(TEXT("C,%d,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g\n"),I/2,A.X,A.Y,A.Z,A.W,B.X,B.Y,B.Z);
+			}
+			UE_LOG(LogChiffonSolver,Display,TEXT("Solver snapshot request=%d saved=%d path=%s"),State.Request,FFileHelper::SaveStringToFile(CSV,*DumpPath),*DumpPath);
 		}
 		State.SkinReadback->Unlock(); State.PositionReadback->Unlock(); State.TargetReadback->Unlock(); State.RenderReadback->Unlock();
 		UE_LOG(LogChiffonSolver, Display, TEXT("M3 GPU validation: %s request=%d particles=%d ticks=%llu invalid=%u maxOffsetCm=%.6f particleOffsetCm=%.6f pinViolationCm=%.6f seamErrorCm=%.9f"),
@@ -688,6 +761,35 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			State.Static->BodyWeights = Upload(Data->BodyWeights,TEXT("Chiffon.BodyWeights"));
 			State.Static->Faces = Upload(Data->Faces, TEXT("Chiffon.Faces"));
 			State.Static->FaceEdges = Upload(Data->FaceEdges, TEXT("Chiffon.FaceEdges"));
+			// Immutable edge ordering is shared by instances. Only the swept bounds are refitted on the GPU.
+			TArray<FChiffonUInt4> EdgeLeaves;
+			for (int32 Face=0; Face<Data->Faces.Num(); ++Face)
+			{
+				const auto& F=Data->Faces[Face];
+				if (F.W<1 || F.W>uint32(Data->Groups.Num()/2)) continue;
+				const int32 Corners[3]={Data->RenderToParticle[F.X],Data->RenderToParticle[F.Y],Data->RenderToParticle[F.Z]};
+				if (Corners[0]<0 || Corners[1]<0 || Corners[2]<0) continue;
+				for (uint32 K=0; K<3; ++K) if ((Data->FaceEdges[Face]&(1u<<K))!=0)
+					EdgeLeaves.Add({uint32(Corners[K]),uint32(Corners[(K+1)%3]),uint32(Corners[(K+2)%3]),F.W-1});
+			}
+			FVector3f Low(FLT_MAX),High(-FLT_MAX);
+			for (const auto& E:EdgeLeaves)
+			{
+				const FVector3f Center=(Data->RestPositions[E.X]+Data->RestPositions[E.Y])*0.5f;
+				Low=Low.ComponentMin(Center); High=High.ComponentMax(Center);
+			}
+			auto Spread=[](uint32 X) { X&=1023; X=(X|(X<<16))&0x030000ff; X=(X|(X<<8))&0x0300f00f; X=(X|(X<<4))&0x030c30c3; return (X|(X<<2))&0x09249249; };
+			auto Morton=[&](const FChiffonUInt4& E)
+			{
+				const FVector3f Center=(Data->RestPositions[E.X]+Data->RestPositions[E.Y])*0.5f;
+				uint32 Key=0;
+				for (int32 Axis=0; Axis<3; ++Axis) Key|=Spread(uint32(FMath::Clamp((Center[Axis]-Low[Axis])/FMath::Max(High[Axis]-Low[Axis],1.e-6f)*1023.f,0.f,1023.f)))<<Axis;
+				return Key;
+			};
+			EdgeLeaves.Sort([&](const FChiffonUInt4& A,const FChiffonUInt4& B) { const uint32 KA=Morton(A),KB=Morton(B); return KA!=KB ? KA<KB : (A.X!=B.X ? A.X<B.X : A.Y<B.Y); });
+			State.Static->EdgeLeafCount=EdgeLeaves.Num();
+			State.Static->EdgeLeafBase=FMath::RoundUpToPowerOfTwo(FMath::Max(1u,State.Static->EdgeLeafCount));
+			State.Static->EdgeLeaves=Upload(EdgeLeaves,TEXT("Chiffon.EdgeLeaves"));
 			State.Static->UV = Upload(Data->UV, TEXT("Chiffon.UV"));
 			State.Static->Corners = Upload(Data->Corners, TEXT("Chiffon.Corners"));
 			State.Static->CornerRanges = Upload(Data->CornerRanges, TEXT("Chiffon.CornerRanges"));
@@ -796,7 +898,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 	// Output renders between the previous and the latest fixed tick: Accumulator holds the not-yet-simulated time.
 	Common.InterpolationAlpha = Common.ResetState ? 1.0f : FMath::Clamp(float(State.Accumulator / FixedFrameStep), 0.0f, 1.0f);
-	FRDGBufferRef Totals = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,12),TEXT("Chiffon.ContactTotals"));
+	FRDGBufferRef Totals = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,13),TEXT("Chiffon.ContactTotals"));
 	Common.ContactTotals=GraphBuilder.CreateUAV(Totals);
 #if !UE_BUILD_SHIPPING
 	Common.CountContacts=CVarValidateSolver.GetValueOnRenderThread()>0 && CVarValidateSolver.GetValueOnRenderThread()!=State.Request;
@@ -813,6 +915,14 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 	const bool bClothContacts = bTriangles && bMovingSurfaces && CVarClothContacts.GetValueOnRenderThread() != 0;
 	const bool bStableContacts = bClothContacts && CVarContactSolver.GetValueOnRenderThread() != 0;
+	const bool bClothEdges = bClothContacts && CVarClothEdgeContacts.GetValueOnRenderThread() != 0 && Frame.EdgeContacts.Contains(1u);
+	bool bContinuousEdges = false;
+	for (int32 Group = 0; Group < Frame.EdgeContacts.Num(); ++Group)
+	{
+		bContinuousEdges |= Frame.EdgeContacts[Group] != 0 &&
+			(!Frame.ContinuousContacts.IsValidIndex(Group) || Frame.ContinuousContacts[Group] != 0);
+	}
+	const bool bEdgeManifold=bStableContacts && bClothEdges && bContinuousEdges && CVarEdgeContactSolver.GetValueOnRenderThread()!=0;
 	Common.StableContacts = bStableContacts;
 	const bool bCandidateCache = !bStableContacts && bTriangles && NumIterations > 1 && CVarCandidateCache.GetValueOnRenderThread() != 0;
 	if (bCandidateCache)
@@ -858,6 +968,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		// Prefer the rows gathered from the render bone buffers so the body uses the cloth's exact skinning matrices.
 		Common.BoneRows = BoneRows ? GraphBuilder.CreateSRV(BoneRows) : UploadFrame(Frame.BoneRows, TEXT("Chiffon.BoneRows"));
 		Common.GroupCount = Frame.Thickness.Num();
+		TArray<uint32> ContinuousContacts = Frame.ContinuousContacts;
+		if (ContinuousContacts.Num() != Frame.Thickness.Num()) ContinuousContacts.Init(1u, Frame.Thickness.Num());
+		Common.ContinuousContacts = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.ContinuousContacts"), sizeof(uint32), ContinuousContacts.Num(), ContinuousContacts.GetData(), ContinuousContacts.Num() * sizeof(uint32)));
 		Common.MaxThickness = FMath::Max(0.001f, *std::max_element(Frame.Thickness.GetData(), Frame.Thickness.GetData() + Frame.Thickness.Num()));
 		const uint32 Count = Data->Faces.Num();
 		Common.HashMask = FMath::RoundUpToPowerOfTwo(Count * (bStableContacts ? 8 : 2)) - 1;
@@ -880,6 +993,21 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.HashCells = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, Count * 8), TEXT("Chiffon.HashCells")));
 		if (bStableContacts)
 		{
+			if (bEdgeManifold)
+			{
+				Common.EdgeLeafCount=State.Static->EdgeLeafCount; Common.EdgeLeafBase=State.Static->EdgeLeafBase;
+				Common.EdgeLeaves=GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->EdgeLeaves));
+				Common.EdgeBoundsLow=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16,Common.EdgeLeafBase*2),TEXT("Chiffon.EdgeBoundsLow")));
+				Common.EdgeBoundsHigh=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16,Common.EdgeLeafBase*2),TEXT("Chiffon.EdgeBoundsHigh")));
+				Common.EdgeCandidateCapacity=CVarEdgeContactSolver.GetValueOnRenderThread()>=2 ? FMath::Clamp(CVarEdgeCandidateCapacity.GetValueOnRenderThread(),1,64) : 0;
+				Common.EdgeCandidates=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(8,FMath::Max(1u,ConstraintCount*Common.EdgeCandidateCapacity)),TEXT("Chiffon.EdgeCandidates")));
+				Common.EdgeCandidateCounts=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,FMath::Max(1u,ConstraintCount)),TEXT("Chiffon.EdgeCandidateCounts")));
+				const uint32 EdgeSlots=FMath::Max(1u,ConstraintCount*4);
+				Common.EdgeContactParticles=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16,EdgeSlots),TEXT("Chiffon.EdgeContactParticles")));
+				Common.EdgeContactWeights=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16,EdgeSlots),TEXT("Chiffon.EdgeContactWeights")));
+				Common.EdgeContactPlanes=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16,EdgeSlots),TEXT("Chiffon.EdgeContactPlanes")));
+				Common.EdgeContactLambdas=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,EdgeSlots),TEXT("Chiffon.EdgeContactLambdas")));
+			}
 			const uint32 Slots = ParticleCount * 12;
 			Common.ContactTimes = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, ParticleCount), TEXT("Chiffon.ContactTimes")));
 			Common.ContactFaces = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, Slots), TEXT("Chiffon.ContactFaces")));
@@ -894,10 +1022,43 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.FacePrevious = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, Count * 3), TEXT("Chiffon.FacePrevious")));
 	}
 	
+	int32 MaxSubsteps = 1;
+	for (int32 I = 1; I < Frame.SolverGroups.Num(); I += 2) MaxSubsteps = FMath::Max(MaxSubsteps, int32(Frame.SolverGroups[I].W));
 	const int32 WorkStatsRequest = CVarCollisionWorkStats.GetValueOnRenderThread();
 	const bool bRecordCollisionWork = WorkStatsRequest > 0 && WorkStatsRequest != State.CollisionWorkStatsRequest && Ticks > 0;
 	uint32 ContactDispatches = 0;
 	uint64 ContactThreads = 0;
+#if !UE_BUILD_SHIPPING
+	if (!State.EdgeProfileQueries.IsEmpty())
+	{
+		uint64 Last=0;
+		if (RHIGetRenderQueryResult(State.EdgeProfileQueries.Last().GetQuery(),Last,false))
+		{
+			double Milliseconds[6]={}; bool Ready=true;
+			for (int32 Q=0; Q<State.EdgeProfileTypes.Num(); ++Q)
+			{
+				uint64 Begin=0,End=0;
+				const bool PairReady=RHIGetRenderQueryResult(State.EdgeProfileQueries[Q*2].GetQuery(),Begin,false) && RHIGetRenderQueryResult(State.EdgeProfileQueries[Q*2+1].GetQuery(),End,false);
+				Ready &= PairReady;
+				if (PairReady && End>=Begin) Milliseconds[State.EdgeProfileTypes[Q]-31]+=double(End-Begin)/1000.;
+			}
+			if (Ready)
+			{
+				UE_LOG(LogChiffonSolver,Display,TEXT("Edge GPU profile request=%d ticks=%u serialBuildMs=%.4f solveMs=%.4f candidatesMs=%.4f narrowMs=%.4f boundsMs=%.4f refitMs=%.4f"),State.EdgeProfileRequest,State.EdgeProfileTicks,Milliseconds[0],Milliseconds[1],Milliseconds[2],Milliseconds[3],Milliseconds[4],Milliseconds[5]);
+				State.EdgeProfileQueries.Reset(); State.EdgeProfileTypes.Reset(); State.EdgeProfilePool.SafeRelease();
+			}
+		}
+	}
+	const int32 EdgeProfileRequest=CVarProfileEdges.GetValueOnRenderThread();
+	const bool bProfileEdges=bEdgeManifold && Ticks>0 && GSupportsTimestampRenderQueries && EdgeProfileRequest>0 && EdgeProfileRequest!=State.EdgeProfileRequest && State.EdgeProfileQueries.IsEmpty();
+	if (bProfileEdges)
+	{
+		State.EdgeProfileRequest=EdgeProfileRequest; State.EdgeProfileTicks=Ticks;
+		uint32 BuildPasses=4;
+		for (uint32 Level=Common.EdgeLeafBase/2; Level>0; Level/=2) ++BuildPasses;
+		State.EdgeProfilePool=RHICreateRenderQueryPool(RQT_AbsoluteTime,Ticks*MaxSubsteps*(NumIterations+BuildPasses)*2);
+	}
+#endif
 	auto Pass = [&](int32 Type, uint32 Count, uint32 Start = 0, int32 EdgeColor = INDEX_NONE)
 	{
 		const bool bContactPass = Type == 10 || Type == 11 || Type == 19 || Type == 20;
@@ -920,7 +1081,22 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			++ContactDispatches;
 			ContactThreads += uint64(FMath::DivideAndRoundUp(Count, ThreadGroupSize)) * ThreadGroupSize;
 		}
-		const FIntVector DispatchSize(FMath::DivideAndRoundUp(Count, ThreadGroupSize), 1, 1);
+#if !UE_BUILD_SHIPPING
+		FRHIRenderQuery* EdgeProfileEnd=nullptr;
+		if (bProfileEdges && Type>=31 && Type<=36)
+		{
+			const int32 Base=State.EdgeProfileQueries.Num();
+			State.EdgeProfileQueries.Add(State.EdgeProfilePool->AllocateQuery()); State.EdgeProfileQueries.Add(State.EdgeProfilePool->AllocateQuery());
+			State.EdgeProfileTypes.Add(Type);
+			FRHIRenderQuery* Begin=State.EdgeProfileQueries[Base].GetQuery(); EdgeProfileEnd=State.EdgeProfileQueries[Base+1].GetQuery();
+			GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.EdgeProfileBegin"),ERDGPassFlags::None,[Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
+		}
+#endif
+		const uint32 Groups=FMath::DivideAndRoundUp(Count,ThreadGroupSize);
+		// The narrow phase uses one workgroup per source edge; tile large meshes.
+		const uint32 Columns=Type==34 ? FMath::Min(Groups,128u) : Groups;
+		const FIntVector DispatchSize(Columns,FMath::DivideAndRoundUp(Groups,Columns),1);
+		Parameters->DispatchStride=Columns*ThreadGroupSize;
 		switch (Type)
 		{
 #define DISPATCH_CJ_STAT(Index, Name) case Index: { \
@@ -930,6 +1106,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 #undef DISPATCH_CJ_STAT
 		default: checkNoEntry(); break;
 		}
+#if !UE_BUILD_SHIPPING
+		if (EdgeProfileEnd) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.EdgeProfileEnd"),ERDGPassFlags::None,[EdgeProfileEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(EdgeProfileEnd); });
+#endif
 	};
 	if (bTriangles && !Data->BodyRest.IsEmpty()) Pass(13, Data->BodyRest.Num());
 	const uint32 SurfaceVertexCount = Data->RenderToParticle.Num() + Data->BodyRest.Num();
@@ -949,13 +1128,10 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	// Mode 2 looks one more thickness around each triangle, to catch a particle that passed farther through it.
 	Common.ClothReach = bClothContacts && CVarClothContacts.GetValueOnRenderThread() >= 2 ? Common.MaxThickness : 0.0f;
 	Common.HashPad = Common.MaxThickness + Common.ClothReach;
-	const bool bClothEdges = bClothContacts && CVarClothEdgeContacts.GetValueOnRenderThread() != 0 && Frame.EdgeContacts.Contains(1u);
 	bool bSkinnedContacts = false;
 	for (int32 G = 0; G < Frame.MotionGroups.Num(); ++G)
 		bSkinnedContacts |= Frame.CollisionRules[G * (Frame.MotionGroups.Num() + 2)] != 0 || Frame.CollisionRules[G * (Frame.MotionGroups.Num() + 2) + Frame.MotionGroups.Num() + 1] != 0;
 	const bool bShapeEnabled = Frame.ShapeStiffness.ContainsByPredicate([](float Value) { return Value > 0 && Value < 1; });
-	int32 MaxSubsteps = 1;
-	for (int32 I = 1; I < Frame.SolverGroups.Num(); I += 2) MaxSubsteps = FMath::Max(MaxSubsteps, int32(Frame.SolverGroups[I].W));
 	// Where each tick ends between the previous frame's pose (0) and this frame's pose (1). Using this
 	// frame's pose for every tick would advance the skin unevenly whenever the frame rate is not 60.
 	const double Leftover = State.Accumulator;
@@ -1019,15 +1195,26 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 							AddClearUAVPass(GraphBuilder, Common.ContactTimes, 0x3f800000u);
 							AddClearUAVPass(GraphBuilder, Common.ContactDegrees, 0u);
 							Pass(24, ParticleCount);
+							if (bEdgeManifold)
+							{
+								if (Common.EdgeCandidateCapacity>0)
+								{
+									Pass(35,Common.EdgeLeafBase);
+									for (uint32 Level=Common.EdgeLeafBase/2; Level>0; Level/=2) Pass(36,Level,Level);
+									Pass(33,ConstraintCount); Pass(34,ConstraintCount*ThreadGroupSize);
+								}
+								Pass(31,ConstraintCount); // Complete serial path for overflowing candidate lists.
+							}
 							Pass(27, ParticleCount);
 						}
 						AddClearUAVPass(GraphBuilder, Common.ContactDeltas, 0u);
 						Pass(25, ParticleCount * 12);
+						if (bEdgeManifold) Pass(32,ConstraintCount*4);
 						Pass(26, ParticleCount);
 					}
 					if (!bStableContacts || bSkinnedContacts) Pass(11, ParticleCount);
 					// Edges against edges once per substep, by distance colors: each dispatch moves both ends of its edges.
-					if (bClothEdges && Iteration + 1 == NumIterations)
+					if (bClothEdges && !bEdgeManifold && Iteration + 1 == NumIterations)
 					{
 						Pass(19, Data->Faces.Num());
 						if (bStableContacts) { Pass(28, ConstraintCount); Pass(3, ParticleCount); Pass(5, ParticleCount); }
@@ -1088,7 +1275,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		State.Request = Request; State.ReadbackData = Data; State.ValidationFrame = Frame;
 		State.ContactReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.Contacts"));
 		State.TangentReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.Tangents"));
-		AddEnqueueCopyPass(GraphBuilder, State.ContactReadback.Get(), Totals, 48);
+		AddEnqueueCopyPass(GraphBuilder, State.ContactReadback.Get(), Totals, 52);
 		AddEnqueueCopyPass(GraphBuilder, State.TangentReadback.Get(), OutputTangents, Data->RenderToParticle.Num() * 16);
 		State.PositionReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.SolverReadback"));
 		State.TargetReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.TargetReadback"));

@@ -71,7 +71,8 @@ void BuildClothContacts(uint I)
 	[unroll] for (uint K=0; K<CHIFFON_CONTACT_SLOTS; ++K) { Chosen[K]=0xffffffffu; Scores[K]=1.e30; }
 	uint G=Meta[I].y;
 	float Radius=ContactMargin(I);
-	float3 X=Positions[I].xyz, X0=PreviousPositions[I].xyz;
+	bool CCD=ContinuousContacts[G]!=0;
+	float3 X=Positions[I].xyz, X0=CCD?PreviousPositions[I].xyz:X;
 	if (Active(I) && InvMass(I)>0 && Radius>0)
 	{
 		if (CountContacts) InterlockedAdd(ContactTotals[5],1);
@@ -107,8 +108,9 @@ void BuildClothContacts(uint I)
 				if (NL<1.e-8) continue;
 				float3 N=RN/NL, Q=ClosestTriangle(X,A,B,C), D=X-Q;
 				float Distance=length(D);
-				float TOI; float3 SweepBary,SweepNormal;
-				bool Swept=SweepPointTriangle(X0,X,OldA,A,OldB,B,OldC,C,TOI,SweepBary,SweepNormal);
+				float TOI=0; float3 SweepBary=0,SweepNormal=0;
+				bool Swept=false;
+				if (CCD) Swept=SweepPointTriangle(X0,X,OldA,A,OldB,B,OldC,C,TOI,SweepBary,SweepNormal);
 				if (Distance>=Radius && !Swept) continue;
 				// Adjacent mesh edges are structural constraints, never contacts.
 				bool Neighbor=false; uint4 Adj=Ranges[I];

@@ -117,13 +117,16 @@ struct FCollisionRun
 };
 
 FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
-	int32 Side, int32 Mode, bool bCompact, bool bAnimateRules, int32 Frames, bool bCache = false, int32 Capacity = 64, bool bCounters = false, bool bFastMotion = false, float Margin = 1.f, int32 Iterations = 4, bool bStable = false, bool bFreeContact = false, float Thickness = 0.5f, float GravityZ = 0.f, bool bCapsuleFixture = false, float StretchSlack = -1.f, bool bJacobi = false)
+	int32 Side, int32 Mode, bool bCompact, bool bAnimateRules, int32 Frames, bool bCache = false, int32 Capacity = 64, bool bCounters = false, bool bFastMotion = false, float Margin = 1.f, int32 Iterations = 4, bool bStable = false, bool bFreeContact = false, float Thickness = 0.5f, float GravityZ = 0.f, bool bCapsuleFixture = false, float StretchSlack = -1.f, bool bJacobi = false, int32 EdgeFixture = 0, bool bCCD = true, int32 EdgeSolver = 2, int32 EdgeCapacity = 64)
 {
 	IConsoleVariable* ContactSolver = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.ContactSolver"));
 	const FName TestTag(TEXT("ChiffonCollisionTest"));
 	ContactSolver->Set(bStable ? 1 : 0, ECVF_SetByConsole, TestTag);
 	FCollisionRun Result;
-	Result.Counters.Init(0, 12);
+	Result.Counters.Init(0, 13);
+	IConsoleVariable* EdgeMode=IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.EdgeContactSolver"));
+	IConsoleVariable* EdgeLimit=IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.EdgeCandidateCapacity"));
+	EdgeMode->Set(EdgeSolver,ECVF_SetByConsole,TestTag); EdgeLimit->Set(EdgeCapacity,ECVF_SetByConsole,TestTag);
 	IConsoleVariable* CacheMargin = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CandidateMargin"));
 	CacheMargin->Set(Margin, ECVF_SetByConsole, TestTag);
 	IConsoleVariable* CacheSwitch = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CandidateCache"));
@@ -136,6 +139,7 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 	{
 		FChiffonFrame Frame = MakeCollisionFrame(*Data, Mode);
 		Frame.Iterations = Iterations;
+		Frame.ContinuousContacts = { bCCD ? 1u : 0u, 0u };
 		Frame.bColored = !bJacobi; Frame.TetherSlack={StretchSlack,StretchSlack};
 		Frame.Thickness = { Thickness, Thickness };
 		if (bFreeContact)
@@ -174,6 +178,8 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 			for (uint32 P = 0; P < Count; ++P)
 			{
 				FVector3f X = Data->RestPositions[P];
+				if (EdgeFixture==3 && P>=2) X.Z+=Tick*6.f;
+				if (EdgeFixture==4 && P<2) X.Z=0.25f;
 				// Sheet 1 approaches sheet 0 and folds under the animated pose.
 				if (Side > 0 && P / (Side * Side) == 1) X.Z = 0.25f + 0.1f * FMath::Sin(X.X * 0.1f + Tick * 0.1f);
 				X.X += 0.1f * FMath::Sin(Tick * 0.1f);
@@ -199,7 +205,7 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 			if (bCounters)
 			{
 				auto CounterReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("CollisionTest.Counters"));
-				AddEnqueueCopyPass(GraphBuilder, CounterReadback.Get(), Counters, 12 * sizeof(uint32));
+				AddEnqueueCopyPass(GraphBuilder, CounterReadback.Get(), Counters, 13 * sizeof(uint32));
 				CounterReadbacks.Add(MoveTemp(CounterReadback));
 			}
 			GraphBuilder.Execute();
@@ -220,8 +226,8 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 			if (bCounters)
 			{
 				if (!CounterReadbacks[Tick]->IsReady()) { Result.bOK = false; break; }
-				const auto* Values = static_cast<const uint32*>(CounterReadbacks[Tick]->Lock(12 * sizeof(uint32)));
-				for (int32 C = 0; C < 12; ++C) Result.Counters[C] += Values[C];
+				const auto* Values = static_cast<const uint32*>(CounterReadbacks[Tick]->Lock(13 * sizeof(uint32)));
+				for (int32 C = 0; C < 13; ++C) Result.Counters[C] += Values[C];
 				CounterReadbacks[Tick]->Unlock();
 			}
 		}
@@ -234,6 +240,7 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 	CacheSwitch->Unset(ECVF_SetByConsole, TestTag);
 	CacheCapacity->Unset(ECVF_SetByConsole, TestTag);
 	CacheMargin->Unset(ECVF_SetByConsole, TestTag);
+	EdgeMode->Unset(ECVF_SetByConsole,TestTag); EdgeLimit->Unset(ECVF_SetByConsole,TestTag);
 	FlushRenderingCommands();
 	return Result;
 }
@@ -468,6 +475,9 @@ bool FChiffonContinuousContactTest::RunTest(const FString& Parameters)
 		for (const auto& Frame:Run.Positions) MinZ=FMath::Min(MinZ,Frame[0].Z);
 		AddInfo(FString::Printf(TEXT("Fast point crosses %d layers per substep: minZ=%.6f"),Layers,MinZ));
 		TestTrue(TEXT("Fast point stays on the original side of the first layer"),MinZ>=0.48f);
+		const auto Discrete=RunCollisionSheets(Data,-1,1,false,false,5,false,64,false,false,1,4,true,true,0.5f,-1000000.f,false,-1.f,false,0,false);
+		if (!TestTrue(TEXT("Discrete point readback"),Discrete.bOK)) return false;
+		TestTrue(TEXT("CCD off skips the swept point interception"),Discrete.Positions.Last()[0].Z < -1.f);
 	}
 	return true;
 }
@@ -482,6 +492,79 @@ bool FChiffonPinMarginTest::RunTest(const FString& Parameters)
 	const auto R=RunCollisionSheets(Data,-1,0,false,false,8,false,64,false,false,1,4,true,true,2.f,0.f,true);
 	if (!TestTrue(TEXT("Pin margin readback"),R.bOK)) return false;
 	for (const auto& F:R.Positions) { TestTrue(TEXT("Taper avoids forcing two centimeters of stretch beside pin"),F[1].X<0.75f); TestTrue(TEXT("Solid capsule is still respected"),F[1].X>=0.5f); }
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonEdgeContinuousTest,"Chiffon.Solver.EdgeContinuous",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FChiffonEdgeContinuousTest::RunTest(const FString& Parameters)
+{
+	for (int32 Fixture=1; Fixture<=4; ++Fixture)
+	{
+		auto Data=MakeShared<FChiffonSimulationData,ESPMode::ThreadSafe>();
+		Data->Name=TEXT("EdgeContinuous");
+		Data->Groups={FVector4f(0,0,0,0),FVector4f(0,0,1000,4),FVector4f(0,0,0,0),FVector4f(0,0,1000,4)};
+		Data->RestPositions={FVector3f(-2,0,2),FVector3f(2,0,2),FVector3f(0,-2,0),FVector3f(0,2,0),FVector3f(0.05f,-2,0)};
+		if (Fixture==2) { Data->RestPositions[2]=FVector3f(-1,0,0); Data->RestPositions[3]=FVector3f(1,0,0); Data->RestPositions[4]=FVector3f(0.99f,0,0.05f); }
+		if (Fixture==3) for (auto& P:Data->RestPositions) P.Z-=2;
+		for (uint32 P=0; P<5; ++P)
+		{
+			float Mask=P<2 || Fixture==4 ? 1.f:0.f; uint32 Bits; FMemory::Memcpy(&Bits,&Mask,4);
+			Data->Particles.Add({P,0,Bits,Bits}); Data->RenderToParticle.Add(P); Data->Tethers.Emplace(-1,0);
+			if (P<4) { Data->AdjacencyRanges.Add({uint32(Data->Adjacency.Num()),1,0,0}); Data->Adjacency.Add((P/2)*4+P%2); }
+			else Data->AdjacencyRanges.Add({0,0,0,0});
+		}
+		Data->Faces.Add({2,3,4,1}); Data->FaceEdges.Add(1);
+		Data->Constraints.Add({{0,1,0,0},FVector4f(4,0,0,0)});
+		Data->Constraints.Add({{2,3,0,0},FVector4f(FVector3f::Distance(Data->RestPositions[2],Data->RestPositions[3]),0,0,0)});
+		Data->ColorRanges.Add(FIntPoint(0,2)); Data->NumDistanceColors=1;
+		const auto Run=RunCollisionSheets(Data,-1,2,false,false,6,false,64,true,false,1,4,true,true,0.5f,Fixture<=2?-1000000.f:0.f,false,-1.f,true,Fixture);
+		if (!TestTrue(TEXT("Edge CCD readback"),Run.bOK)) return false;
+		float MinGap=FLT_MAX;
+		for (int32 F=1; F<Run.Positions.Num(); ++F)
+		{
+			const auto& X=Run.Positions[F];
+			float Gap=(X[0].Z+X[1].Z-X[2].Z-X[3].Z)*0.5f;
+			MinGap=FMath::Min(MinGap,Gap);
+			for (const auto& P:X) TestFalse(TEXT("Finite edge CCD output"),P.ContainsNaN());
+			if (Fixture==4)
+			{
+				float Sum=0; for (const auto& P:X) Sum+=P.Z;
+				TestTrue(TEXT("Bilateral edge contact conserves center of mass"),FMath::Abs(Sum-0.5f)<0.01f);
+			}
+		}
+		AddInfo(FString::Printf(TEXT("Edge CCD fixture=%d minimum signed gap=%.6f"),Fixture,MinGap));
+		TestTrue(TEXT("Edges remain on their original side with clearance"),MinGap>0.45f);
+		if (Fixture==1)
+		{
+			const auto Discrete=RunCollisionSheets(Data,-1,2,false,false,6,false,64,false,false,1,4,true,true,0.5f,-1000000.f,false,-1.f,true,Fixture,false);
+			if (!TestTrue(TEXT("Discrete edge readback"),Discrete.bOK)) return false;
+			TestTrue(TEXT("CCD off skips the swept edge interception"),Discrete.Positions.Last()[0].Z < -1.f);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonEdgeParallelTest,"Chiffon.Solver.EdgeParallel",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FChiffonEdgeParallelTest::RunTest(const FString& Parameters)
+{
+	const auto Data=MakeCollisionSheets(6);
+	const auto Serial=RunCollisionSheets(Data,6,2,false,false,20,false,64,true,false,1,4,true,false,0.5f,0.f,false,-1.f,true,0,true,1);
+	if (!TestTrue(TEXT("Serial edge baseline readback"),Serial.bOK)) return false;
+	for (int32 Capacity:{1,64})
+	{
+		const auto Parallel=RunCollisionSheets(Data,6,2,false,false,20,false,64,true,false,1,4,true,false,0.5f,0.f,false,-1.f,true,0,true,2,Capacity);
+		if (!TestTrue(TEXT("Parallel edge readback"),Parallel.bOK)) return false;
+		float MaxError=0;
+		for (int32 F=0; F<Parallel.Positions.Num(); ++F) for (int32 P=0; P<Parallel.Positions[F].Num(); ++P)
+		{
+			TestFalse(TEXT("Parallel contact output finite"),Parallel.Positions[F][P].ContainsNaN());
+			MaxError=FMath::Max(MaxError,FVector3f(Parallel.Positions[F][P]-Serial.Positions[F][P]).Size());
+		}
+		AddInfo(FString::Printf(TEXT("Parallel edges capacity=%d maxErrorCm=%.6f overflowEdges=%llu built=%llu"),Capacity,MaxError,Parallel.Counters[12],Parallel.Counters[10]));
+		TestTrue(TEXT("Parallel contacts preserve serial results"),MaxError<0.02f);
+		TestTrue(TEXT("Fixture exercises edge contacts"),Parallel.Counters[10]>0);
+		if (Capacity==1) TestTrue(TEXT("Overflow actually falls back"),Parallel.Counters[12]>0);
+	}
 	return true;
 }
 

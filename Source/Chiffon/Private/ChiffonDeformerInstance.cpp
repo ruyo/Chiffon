@@ -95,6 +95,7 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 		}
 		Frame.Thickness.Add(FMath::Max(0.f, Setting->CollisionThickness));
 		Frame.EdgeContacts.Add(Setting->bEdgeCollision ? 1 : 0);
+		Frame.ContinuousContacts.Add(Setting->bContinuousCollisionDetection ? 1 : 0);
 		Frame.TetherSlack.Add(Setting->bUseTethers ? FMath::Max(0.f, Setting->MaxStretch) : -1.f);
 		Frame.ShapeStiffness.Add(FMath::IsFinite(Setting->ShapeStiffness) ? FMath::Clamp(Setting->ShapeStiffness, 0.f, 1.f) : 0.f);
 		const int32 Group = Frame.MotionGroups.Num();

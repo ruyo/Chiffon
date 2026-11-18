@@ -17,6 +17,8 @@ struct FChiffonGPUConstraint
 
 struct FChiffonStaticBuffers
 {
+	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves;
+	uint32 EdgeLeafCount = 0, EdgeLeafBase = 1;
 	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
 	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, FaceEdges, UV, Corners, CornerRanges;
 	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
@@ -74,6 +76,8 @@ struct FChiffonFrame
 	TArray<float> Thickness;
 	/** Per group: 1 = its edges are also tested against cloth edges. */
 	TArray<uint32> EdgeContacts;
+	/** Per group: enable continuous cloth contacts. Empty retains the default (enabled). */
+	TArray<uint32> ContinuousContacts;
 	/** Per group allowed stretch of the tethers; negative = tethers off. */
 	TArray<float> TetherSlack;
 	/** Local and pose spring stiffness; compliance tends to zero at 1 (exact skinning). */
@@ -123,6 +127,11 @@ struct FChiffonSimulationState
 	uint64 LastFrame = MAX_uint64;
 	uint64 TickCount = 0;
 #if !UE_BUILD_SHIPPING
+	FRenderQueryPoolRHIRef EdgeProfilePool;
+	TArray<FRHIPooledRenderQuery> EdgeProfileQueries;
+	TArray<int32> EdgeProfileTypes;
+	int32 EdgeProfileRequest = 0;
+	uint32 EdgeProfileTicks = 0;
 	TUniquePtr<FRHIGPUBufferReadback> PositionReadback, TargetReadback, SkinReadback, RenderReadback, ContactReadback, TangentReadback;
 	/** chiffon.LogTiming 2: rendered positions of a few vertices per frame (ring of readbacks). */
 	static constexpr int32 NumTrackSlots = 8;
@@ -142,7 +151,7 @@ struct FChiffonSimulationState
 TSharedPtr<const FChiffonInstanceData, ESPMode::ThreadSafe> BuildChiffonInstanceData(
 	const UChiffonDeformer* Deformer, const USkinnedMeshComponent* Component);
 
-/** Returns whether a teleport reset occurred. Optional diagnostic output is 12 uint counters (contacts then candidate-cache work). */
+/** Returns whether a teleport reset occurred. Optional diagnostic output is 13 uint counters (contacts then candidate-cache work). */
 bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel,
 	FChiffonSimulationState& State, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
 	FRDGBufferRef SkinPositions, FRDGBufferRef OutputPositions, FRDGBufferRef OutputTangents, FRDGBufferRef BoneRows,
