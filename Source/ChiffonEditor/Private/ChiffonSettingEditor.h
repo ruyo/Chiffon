@@ -154,6 +154,9 @@ private:
 	void RedrawPreview();
 	FVector GetScreenRight() const;
 	void RestartSimulation();
+	void ResetCloth();
+	void SetReferencePose(bool bEnabled);
+	void UpdatePreviewPlayback();
 	float GetAnimationLength() const;
 	float GetAnimationPosition() const;
 	void BeginAnimationScrub();
@@ -161,7 +164,6 @@ private:
 	void SeekAnimation(float Fraction);
 	void PlaceComponents();
 	FReply TogglePlay();
-	FReply RestartMotion();
 
 	// Commands
 	int32 FindLayer(EChiffonMaskSource Source) const;
@@ -341,6 +343,7 @@ private:
 	/** The With Cloth checkbox of the Normal view, kept while Side By Side is shown. */
 	bool bClothInNormalView = false;
 	bool bAnimationPlaying = true;
+	bool bReferencePose = false;
 	bool bAnimationScrubbing = false;
 	float SwayAmplitude = 0.0f;
 	float SwayPeriod = 1.2f;

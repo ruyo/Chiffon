@@ -869,6 +869,7 @@ void FChiffonSettingEditor::SetMotionPreview(EChiffonClothPreview NewMode, UAnim
 		bClothInNormalView = NewMode == EChiffonClothPreview::Simulated;
 	}
 	PreviewAnimation = NewAnimation;
+	bReferencePose = NewAnimation == nullptr;
 	SwayAmplitude = FMath::Max(0.0f, NewSwayAmplitude);
 	bAnimationPlaying = true;
 	UpdateMotionPreview();
@@ -904,11 +905,7 @@ void FChiffonSettingEditor::UpdateMotionPreview()
 		PreviewComponent->PlayAnimation(PreviewAnimation, true);
 		Single = PreviewComponent->GetSingleNodeInstance();
 	}
-	if (Single)
-	{
-		Single->SetPlaying(PreviewAnimation && bAnimationPlaying && !bAnimationScrubbing);
-		Single->SetPlayRate(AnimationSpeed);
-	}
+	UpdatePreviewPlayback();
 
 	// Cloth: the character's own deformer runs on the preview.
 	const bool bCanSimulate = Cache && Cache->Mesh == Mesh && Cache->LOD == LOD && !Cache->BuiltSettings.IsEmpty();
@@ -1013,15 +1010,37 @@ void FChiffonSettingEditor::BeginAnimationScrub()
 void FChiffonSettingEditor::EndAnimationScrub()
 {
 	bAnimationScrubbing = false;
+	UpdatePreviewPlayback();
+}
+
+void FChiffonSettingEditor::UpdatePreviewPlayback()
+{
+	const bool bForceReference = bReferencePose || !PreviewAnimation;
+	for (USkeletalMeshComponent* Component : {PreviewComponent.Get(), CompareComponent.Get()})
+	{
+		if (Component && bool(Component->bForceRefpose) != bForceReference)
+		{
+			Component->SetForceRefPose(bForceReference);
+		}
+	}
 	if (UAnimSingleNodeInstance* Single = PreviewComponent ? PreviewComponent->GetSingleNodeInstance() : nullptr)
 	{
-		Single->SetPlaying(PreviewAnimation && bAnimationPlaying);
+		Single->SetPlaying(!bForceReference && bAnimationPlaying && !bAnimationScrubbing);
+		Single->SetPlayRate(AnimationSpeed);
 	}
+}
+
+void FChiffonSettingEditor::SetReferencePose(bool bEnabled)
+{
+	bReferencePose = bEnabled || !PreviewAnimation;
+	// Retain the chosen animation, playback position and requested play/pause state.
+	UpdatePreviewPlayback();
+	RedrawPreview();
 }
 
 void FChiffonSettingEditor::SeekAnimation(float Fraction)
 {
-	if (!FMath::IsFinite(Fraction)) return;
+	if (bReferencePose || !FMath::IsFinite(Fraction)) return;
 	if (UAnimSingleNodeInstance* Single = PreviewAnimation && PreviewComponent ? PreviewComponent->GetSingleNodeInstance() : nullptr)
 	{
 		// The comparison follows this component's pose. Keep the existing deformer
@@ -1039,6 +1058,11 @@ void FChiffonSettingEditor::RestartSimulation()
 		Single->SetPosition(0.0f, false);
 	}
 	PlaceComponents();
+	ResetCloth();
+}
+
+void FChiffonSettingEditor::ResetCloth()
+{
 	if (PreviewComponent && DeformerState == 1)
 	{
 		// A new deformer instance starts again from the skinned pose.
@@ -1050,13 +1074,8 @@ void FChiffonSettingEditor::RestartSimulation()
 FReply FChiffonSettingEditor::TogglePlay()
 {
 	bAnimationPlaying = !bAnimationPlaying;
-	UpdateMotionPreview();
-	return FReply::Handled();
-}
-
-FReply FChiffonSettingEditor::RestartMotion()
-{
-	RestartSimulation();
+	UpdatePreviewPlayback();
+	RedrawPreview();
 	return FReply::Handled();
 }
 
@@ -3274,23 +3293,30 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 		+ SWrapBox::Slot().Padding(FMargin(0, 2, 4, 2)).VAlign(VAlign_Center)
 		[
 			SNew(SButton)
-			.IsEnabled_Lambda([this]() { return PreviewAnimation != nullptr || SwayAmplitude > 0.0f; })
-			.Text_Lambda([this]() { return bAnimationPlaying ? LOCTEXT("Pause", "Pause") : LOCTEXT("Play", "Play"); })
+			.IsEnabled_Lambda([this]() { return (!bReferencePose && PreviewAnimation != nullptr) || SwayAmplitude > 0.0f; })
+			.ToolTipText_Lambda([this]() { return bAnimationPlaying ? LOCTEXT("PausePreview", "Pause preview playback") : LOCTEXT("PlayPreview", "Play preview"); })
 			.OnClicked_Raw(this, &FChiffonSettingEditor::TogglePlay)
+			[
+				SNew(SImage).Image_Lambda([this]() { return FAppStyle::GetBrush(bAnimationPlaying ? TEXT("Animation.Pause") : TEXT("Animation.Forward")); })
+			]
 		]
 		+ SWrapBox::Slot().Padding(FMargin(0, 2, 4, 2)).VAlign(VAlign_Center)
 		[
-			SNew(SButton).Text(LOCTEXT("Restart", "Restart"))
-			.ToolTipText(LOCTEXT("RestartTip", "Starts the animation and the simulation again from the beginning."))
-			.IsEnabled_Lambda([this]() { return IsMotionPreview(); })
-			.OnClicked_Raw(this, &FChiffonSettingEditor::RestartMotion)
+			SNew(SButton).Text(LOCTEXT("ResetCloth", "Reset"))
+			.ToolTipText(LOCTEXT("ResetClothTip", "Reset the cloth to the current pose without changing animation time or playback state."))
+			.IsEnabled_Lambda([this]() { return PreviewComponent != nullptr && DeformerState == 1; })
+			.OnClicked_Lambda([this]() { ResetCloth(); return FReply::Handled(); })
 		]
 		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
 		[
-			SNew(SButton).Text(LOCTEXT("StopMotion", "Reference Pose"))
-			.ToolTipText(LOCTEXT("StopMotionTip", "Stops the animation, sway and simulation, and shows the mask colors again."))
-			.IsEnabled_Lambda([this]() { return IsMotionPreview(); })
-			.OnClicked_Lambda([this]() { SetMotionPreview(EChiffonClothPreview::Off, nullptr, 0.0f); return FReply::Handled(); })
+			SNew(SSegmentedControl<bool>)
+			.IsEnabled_Lambda([this]() { return PreviewAnimation != nullptr; })
+			.Value_Lambda([this]() { return bReferencePose || !PreviewAnimation; })
+			.OnValueChanged_Raw(this, &FChiffonSettingEditor::SetReferencePose)
+			+ SSegmentedControl<bool>::Slot(false).Text(LOCTEXT("PoseAnimation", "Animation"))
+				.ToolTip(LOCTEXT("PoseAnimationTip", "Return to the selected animation at the retained playback position."))
+			+ SSegmentedControl<bool>::Slot(true).Text(LOCTEXT("PoseReference", "Reference Pose"))
+				.ToolTip(LOCTEXT("PoseReferenceTip", "Show the reference pose while keeping the animation selection and cloth preview settings."))
 		]
 		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
 		[
@@ -3311,6 +3337,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 				.OnObjectChanged_Lambda([this](const FAssetData& Asset)
 				{
 					PreviewAnimation = Cast<UAnimationAsset>(Asset.GetAsset());
+					bReferencePose = PreviewAnimation == nullptr;
 					bAnimationPlaying = true;
 					UpdateMotionPreview();
 					RestartSimulation();
@@ -3327,7 +3354,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 			[
 				SNew(SSlider)
-				.IsEnabled_Lambda([this]() { return GetAnimationLength() > 0.0f; })
+				.IsEnabled_Lambda([this]() { return !bReferencePose && GetAnimationLength() > 0.0f; })
 				.ToolTipText(LOCTEXT("AnimationSeekTip", "Scrub the animation without resetting the cloth. Playback pauses while dragging and resumes its previous state afterwards."))
 				.Value_Lambda([this]() { const float Length = GetAnimationLength(); return Length > 0.0f ? GetAnimationPosition() / Length : 0.0f; })
 				.OnMouseCaptureBegin_Raw(this, &FChiffonSettingEditor::BeginAnimationScrub)
