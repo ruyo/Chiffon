@@ -1,4 +1,5 @@
 #include "ChiffonSettingEditor.h"
+#include "ChiffonAutomationLibrary.h"
 #include "ChiffonDeformerInstance.h"
 
 #include "AdvancedPreviewScene.h"
@@ -1364,7 +1365,11 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 		static const FName CookInputs[] = { GET_MEMBER_NAME_CHECKED(UChiffonDeformer, Mesh), GET_MEMBER_NAME_CHECKED(UChiffonDeformer, LODs),
 			GET_MEMBER_NAME_CHECKED(UChiffonDeformer, BodyMesh), GET_MEMBER_NAME_CHECKED(UChiffonDeformer, BodyLOD), GET_MEMBER_NAME_CHECKED(UChiffonDeformer, BodyMaterialSlots),
 			GET_MEMBER_NAME_CHECKED(UChiffonDeformer, BodyToCloth), GET_MEMBER_NAME_CHECKED(UChiffonDeformer, WeldTolerance) };
-		if (Name.IsNone() || std::find(std::begin(CookInputs), std::end(CookInputs), Name) != std::end(CookInputs))
+		if (Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, Settings))
+		{
+			SwingsChanged();
+		}
+		else if (Name.IsNone() || std::find(std::begin(CookInputs), std::end(CookInputs), Name) != std::end(CookInputs))
 		{
 			// The mesh, the simulated LODs or the body changed: read them again and cook.
 			ResolveTarget();
@@ -2300,37 +2305,7 @@ void FChiffonSettingEditor::RefreshSwingList()
 
 void FChiffonSettingEditor::ApplySwingOrder(const TArray<UChiffonSetting*>& NewSettings)
 {
-	// Collide With Groups stores indices into the list: keep them pointing at the same swings.
-	TArray<int32> OldToNew;
-	for (const UChiffonSetting* Old : Deformer->Settings)
-	{
-		OldToNew.Add(NewSettings.IndexOfByKey(Old));
-	}
-	for (UChiffonSetting* Swing : NewSettings)
-	{
-		if (!Swing)
-		{
-			continue;
-		}
-		TArray<int32> Groups;
-		for (const int32 Group : Swing->CollisionGroups)
-		{
-			if (OldToNew.IsValidIndex(Group) && OldToNew[Group] != INDEX_NONE)
-			{
-				Groups.AddUnique(OldToNew[Group]);
-			}
-		}
-		if (Groups != Swing->CollisionGroups)
-		{
-			Swing->Modify();
-			Swing->CollisionGroups = MoveTemp(Groups);
-		}
-	}
-	Deformer->Settings.Reset();
-	for (UChiffonSetting* Swing : NewSettings)
-	{
-		Deformer->Settings.Add(Swing);
-	}
+	UChiffonAutomationLibrary::ApplySwingOrder(Deformer, NewSettings);
 }
 
 void FChiffonSettingEditor::SwingsChanged()

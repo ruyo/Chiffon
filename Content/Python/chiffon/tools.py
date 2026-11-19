@@ -4,8 +4,66 @@ import toolset_registry
 
 @unreal.uclass()
 class ChiffonTools(unreal.ToolsetDefinition):
-    """Rebuild Chiffon cloth, control its preview and inspect simulation cost.
+    """Manage owned Chiffon swings, diagnose selection and pins, and inspect preview and simulation cost.
     Use standard object tools for setting properties and standard asset tools for saving."""
+
+    @toolset_registry.tool_call
+    @staticmethod
+    def add_swing(deformer: unreal.ChiffonDeformer, name: str) -> unreal.ChiffonSetting:
+        """Append an owned swing with default motion and an all-free mask.
+
+        The name must not be blank; duplicate display names are allowed. Configure
+        its range and pins before simulating. Undoable; does not save. An open editor
+        schedules a recook; otherwise explicitly rebuild after editing.
+        """
+        ChiffonTools._require_deformer(deformer)
+        return unreal.ChiffonAutomationLibrary.add_swing(deformer, name)
+
+    @toolset_registry.tool_call
+    @staticmethod
+    def duplicate_swing(deformer: unreal.ChiffonDeformer, source: unreal.ChiffonSetting) -> unreal.ChiffonSetting:
+        """Append an independent copy of a swing in this deformer, including paint.
+
+        The name and collision targets are retained. The original takes priority
+        wherever their ranges overlap. Undoable; does not save.
+        """
+        ChiffonTools._require_deformer(deformer)
+        return unreal.ChiffonAutomationLibrary.duplicate_swing(deformer, source)
+
+    @toolset_registry.tool_call
+    @staticmethod
+    def remove_swing(deformer: unreal.ChiffonDeformer, swing: unreal.ChiffonSetting) -> None:
+        """Remove an owned swing and collision references to it, keeping other targets.
+
+        Later swings may acquire the removed range. Undoable; does not save.
+        """
+        ChiffonTools._require_deformer(deformer)
+        unreal.ChiffonAutomationLibrary.remove_swing(deformer, swing)
+
+    @toolset_registry.tool_call
+    @staticmethod
+    def move_swing(deformer: unreal.ChiffonDeformer, swing: unreal.ChiffonSetting, new_index: int) -> None:
+        """Move an owned swing, preserving collision targets and changing range priority.
+
+        new_index is the final zero-based list position, not an insertion boundary.
+        Moving to its current position does nothing. Undoable; does not save.
+        """
+        ChiffonTools._require_deformer(deformer)
+        unreal.ChiffonAutomationLibrary.move_swing(deformer, swing, new_index)
+
+    @toolset_registry.tool_call
+    @staticmethod
+    def get_diagnostics(deformer: unreal.ChiffonDeformer, lod: int = 0) -> unreal.ChiffonDiagnostics:
+        """Analyze current ranges, overlap, final masks and pieces without fixed pins.
+
+        Counts are render vertices before simulation reduction, not cached particles.
+        Selected ranges include disabled swings; effective ranges exclude disabled
+        swings and vertices claimed by earlier enabled swings. Mask/piece statistics
+        describe effective ranges. Does not change assets or caches and needs no open
+        editor. Preview topology checks do not replace a successful full rebuild.
+        """
+        ChiffonTools._require_deformer(deformer)
+        return unreal.ChiffonAutomationLibrary.get_diagnostics(deformer, lod)
 
     @toolset_registry.tool_call
     @staticmethod

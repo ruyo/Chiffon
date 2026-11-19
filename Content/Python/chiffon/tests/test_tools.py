@@ -47,7 +47,7 @@ class ChiffonToolTests(ToolCallTestCase):
 
     def test_registration_and_skills(self):
         schema = json.loads(unreal.ToolsetRegistry.get_toolset_json_schema(ChiffonTools))
-        self.assertEqual(len(schema['tools']), 6)
+        self.assertEqual(len(schema['tools']), 11)
         skills = self.call('ListSkills', {}, 'ToolsetRegistry.AgentSkillToolset')
         paths = [p for p in skills if p.startswith('/Chiffon/')]
         self.assertEqual(len(paths), 2)

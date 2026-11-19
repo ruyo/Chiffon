@@ -5,6 +5,7 @@
 #include "ChiffonDeformerInstance.h"
 #include "ChiffonSetting.h"
 #include "ChiffonSettingEditor.h"
+#include "ChiffonDiagnostics.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/AnimationAsset.h"
 #include "Animation/Skeleton.h"
@@ -14,9 +15,49 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/Package.h"
+#include "ScopedTransaction.h"
+#include "UObject/UnrealType.h"
 
 namespace
 {
+bool RequireOwnedSwings(UChiffonDeformer* Deformer)
+{
+	if (!IsValid(Deformer))
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("A Chiffon deformer is required."));
+		return false;
+	}
+	TSet<UChiffonSetting*> Seen;
+	for (UChiffonSetting* Swing : Deformer->Settings)
+	{
+		if (!IsValid(Swing) || Swing->GetOuter() != Deformer || Seen.Contains(Swing))
+		{
+			UKismetSystemLibrary::RaiseScriptError(TEXT("Every swing must be unique and owned by this deformer."));
+			return false;
+		}
+		Seen.Add(Swing);
+	}
+	return true;
+}
+
+bool RequireSwing(UChiffonDeformer* Deformer, UChiffonSetting* Swing)
+{
+	if (!RequireOwnedSwings(Deformer)) return false;
+	if (!IsValid(Swing) || !Deformer->Settings.Contains(Swing))
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("The swing must belong to this deformer's current swing list."));
+		return false;
+	}
+	return true;
+}
+
+void NotifySwingsChanged(UChiffonDeformer* Deformer)
+{
+	UChiffonCookLibrary::InvalidateChecks();
+	FPropertyChangedEvent Event(FindFProperty<FProperty>(UChiffonDeformer::StaticClass(), GET_MEMBER_NAME_CHECKED(UChiffonDeformer, Settings)));
+	Deformer->PostEditChangeProperty(Event);
+}
+
 FChiffonSettingEditor* FindEditor(UChiffonDeformer* Deformer)
 {
 	UAssetEditorSubsystem* Editors = GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
@@ -30,6 +71,121 @@ FChiffonSettingEditor* RequireEditor(UChiffonDeformer* Deformer)
 	if (!Editor) UKismetSystemLibrary::RaiseScriptError(TEXT("Open this deformer in the Chiffon asset editor first."));
 	return Editor;
 }
+}
+
+UChiffonSetting* UChiffonAutomationLibrary::AddSwing(UChiffonDeformer* Deformer, const FString& Name)
+{
+	if (!RequireOwnedSwings(Deformer)) return nullptr;
+	if (Name.TrimStartAndEnd().IsEmpty())
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("A non-empty swing name is required."));
+		return nullptr;
+	}
+	const FScopedTransaction Transaction(NSLOCTEXT("ChiffonAutomation", "AddSwing", "Add Chiffon Swing"));
+	Deformer->Modify();
+	UChiffonSetting* Swing = NewObject<UChiffonSetting>(Deformer, NAME_None, RF_Transactional);
+	Swing->SwingName = Name;
+	Deformer->Settings.Add(Swing);
+	NotifySwingsChanged(Deformer);
+	return Swing;
+}
+
+UChiffonSetting* UChiffonAutomationLibrary::DuplicateSwing(UChiffonDeformer* Deformer, UChiffonSetting* Source)
+{
+	if (!RequireSwing(Deformer, Source)) return nullptr;
+	const FScopedTransaction Transaction(NSLOCTEXT("ChiffonAutomation", "DuplicateSwing", "Copy Chiffon Swing"));
+	Deformer->Modify();
+	UChiffonSetting* Swing = DuplicateObject<UChiffonSetting>(Source, Deformer);
+	Swing->ClearFlags(RF_Public | RF_Standalone);
+	Swing->SetFlags(RF_Transactional);
+	Deformer->Settings.Add(Swing);
+	NotifySwingsChanged(Deformer);
+	return Swing;
+}
+
+void UChiffonAutomationLibrary::ApplySwingOrder(UChiffonDeformer* Deformer, const TArray<UChiffonSetting*>& NewSettings)
+{
+	TArray<int32> OldToNew;
+	for (const UChiffonSetting* Old : Deformer->Settings) OldToNew.Add(NewSettings.IndexOfByKey(Old));
+	for (UChiffonSetting* Swing : NewSettings)
+	{
+		if (!Swing) continue;
+		TArray<int32> Groups;
+		for (int32 Group : Swing->CollisionGroups)
+		{
+			if (OldToNew.IsValidIndex(Group) && OldToNew[Group] != INDEX_NONE) Groups.AddUnique(OldToNew[Group]);
+		}
+		if (Groups != Swing->CollisionGroups)
+		{
+			Swing->Modify();
+			Swing->CollisionGroups = MoveTemp(Groups);
+		}
+	}
+	Deformer->Settings.Reset();
+	for (UChiffonSetting* Swing : NewSettings) Deformer->Settings.Add(Swing);
+}
+
+void UChiffonAutomationLibrary::RemoveSwing(UChiffonDeformer* Deformer, UChiffonSetting* Swing)
+{
+	if (!RequireSwing(Deformer, Swing)) return;
+	const FScopedTransaction Transaction(NSLOCTEXT("ChiffonAutomation", "RemoveSwing", "Remove Chiffon Swing"));
+	Deformer->Modify();
+	TArray<UChiffonSetting*> Remaining;
+	for (UChiffonSetting* Other : Deformer->Settings) if (Other != Swing) Remaining.Add(Other);
+	ApplySwingOrder(Deformer, Remaining);
+	NotifySwingsChanged(Deformer);
+}
+
+void UChiffonAutomationLibrary::MoveSwing(UChiffonDeformer* Deformer, UChiffonSetting* Swing, int32 NewIndex)
+{
+	if (!RequireSwing(Deformer, Swing)) return;
+	if (!Deformer->Settings.IsValidIndex(NewIndex))
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("NewIndex must be a valid final position in the swing list."));
+		return;
+	}
+	const int32 OldIndex = Deformer->Settings.IndexOfByKey(Swing);
+	if (OldIndex == NewIndex) return;
+	const FScopedTransaction Transaction(NSLOCTEXT("ChiffonAutomation", "MoveSwing", "Move Chiffon Swing"));
+	Deformer->Modify();
+	TArray<UChiffonSetting*> Ordered;
+	for (UChiffonSetting* Other : Deformer->Settings) Ordered.Add(Other);
+	Ordered.RemoveAt(OldIndex);
+	Ordered.Insert(Swing, NewIndex);
+	ApplySwingOrder(Deformer, Ordered);
+	NotifySwingsChanged(Deformer);
+}
+
+FChiffonDiagnostics UChiffonAutomationLibrary::GetDiagnostics(UChiffonDeformer* Deformer, int32 LOD)
+{
+	if (!RequireOwnedSwings(Deformer)) return {};
+	FChiffonCookMesh Mesh, Body;
+	FString Error;
+	if (!FChiffonCooker::ReadMesh(Deformer->Mesh, LOD, Mesh, Error))
+	{
+		UKismetSystemLibrary::RaiseScriptError(Error);
+		return {};
+	}
+	// Copy body inputs into a transient descriptor; reading diagnostics must not sync or dirty real caches.
+	UChiffonCookCache* Inputs = NewObject<UChiffonCookCache>();
+	Inputs->BodyMesh = Deformer->BodyMesh;
+	Inputs->BodyLOD = Deformer->BodyLOD;
+	Inputs->BodyToCloth = Deformer->BodyToCloth;
+	bool bHasBody = false;
+	if (!FChiffonCooker::ReadBody(*Inputs, Body, bHasBody, Error))
+	{
+		UKismetSystemLibrary::RaiseScriptError(Error);
+		return {};
+	}
+	TArray<UChiffonSetting*> Settings;
+	for (UChiffonSetting* Swing : Deformer->Settings) Settings.Add(Swing);
+	FChiffonDiagnostics Result;
+	if (!BuildChiffonDiagnostics(Mesh, bHasBody ? &Body : nullptr, Settings, Deformer->WeldTolerance, Result, Error))
+	{
+		UKismetSystemLibrary::RaiseScriptError(Error);
+		return {};
+	}
+	return Result;
 }
 
 FChiffonAutomationState UChiffonAutomationLibrary::GetState(UChiffonDeformer* Deformer)
