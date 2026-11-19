@@ -99,6 +99,7 @@ StructuredBuffer<uint4> Meta;
 StructuredBuffer<int> Mapping;
 StructuredBuffer<FConstraint> Constraints;
 StructuredBuffer<float4> Groups;
+StructuredBuffer<uint2> ShapeRanges;
 StructuredBuffer<uint4> Ranges;
 StructuredBuffer<uint> Adjacency;
 StructuredBuffer<float4> SkinPositions;
@@ -290,6 +291,11 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	[unroll] for (uint K = 0; K < 4; ++K) Corrections[CI * 4 + K] = 0;
 #endif
 	if (!Active(Id.x)) return;
+#if CJ_EARLY_STIFFNESS
+	float4 G = GroupParams(Id.x);
+	float Stiffness = Count == 2 ? G.x : G.y;
+	if (Stiffness <= 0) return;
+#endif
 	float3 X[4], Grad[4]; float Weight[4];
 	[unroll] for (uint K = 0; K < 4; ++K) { X[K] = Positions[Id[K]].xyz; Grad[K] = 0; Weight[K] = K < Count ? InvMass(Id[K]) : 0; }
 	float Value = 0;
@@ -314,9 +320,11 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		Grad[1] = -T2 * Grad[2] - T3 * Grad[3];
 		Grad[0] = -Grad[1] - Grad[2] - Grad[3];
 	}
+#if !CJ_EARLY_STIFFNESS
 	float4 G = GroupParams(Id.x);
 	float Stiffness = Count == 2 ? G.x : G.y;
 	if (Stiffness <= 0) return;
+#endif
 	float Dt = FrameStep / G.w;
 	float Compliance = (1 - Stiffness) / max(Stiffness, 1.e-4) * (Count == 2 ? 1.e-5 : 1.e-4);
 	float Alpha = Compliance / (Dt * Dt), Denom = Alpha;
@@ -334,11 +342,14 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		Positions[Id[K]] = float4(X[K] + Delta, 1);
 #endif
 	}
-#elif CJ_PASS == 21 || CJ_PASS == 22 // Local shape: compliant edge vectors, with no absolute-position attraction.
+#elif CJ_PASS == 21 || CJ_PASS == 22 || CJ_PASS == 38 // Local shape: compliant edge vectors, with no absolute-position attraction.
 	if (I >= RangeCount) return;
 	uint CI = RangeStart + I;
 #if CJ_PASS == 21
 	[unroll] for (uint K = 0; K < 4; ++K) Corrections[CI * 4 + K] = 0;
+#elif CJ_PASS == 38
+	Corrections[CI * 2] = 0;
+	Corrections[CI * 2 + 1] = 0;
 #endif
 	FConstraint C = Constraints[CI];
 	if (C.Rest.y > 0 || !Active(C.Indices.x)) return;
@@ -365,6 +376,9 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #if CJ_PASS == 21
 	Corrections[CI * 4] = float4(WA * DLambda, 1);
 	Corrections[CI * 4 + 1] = float4(-WB * DLambda, 1);
+#elif CJ_PASS == 38
+	Corrections[CI * 2] = float4(WA * DLambda, 1);
+	Corrections[CI * 2 + 1] = float4(-WB * DLambda, 1);
 #else
 	Positions[A] += float4(WA * DLambda, 0);
 	Positions[B] -= float4(WB * DLambda, 0);
@@ -417,6 +431,11 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float3 Gathered = Source.xyz + Sum / max(1.0, Count);
 	Gathered = InvMass(I) > 0 ? ProjectPin(I, PushCapsules(I, Gathered, Center, Time), Center) : Center;
 	Positions[I] = float4(Gathered, 1);
+#elif CJ_PASS == 39 // Distance-only shape gather, preserving the reference correction order.
+	if (I >= NumParticles || !Active(I)) return;
+	uint2 R = ShapeRanges[I]; float3 Sum = 0; float Count = 0;
+	for (uint K = 0; K < R.y; ++K) { float4 C = Corrections[Adjacency[R.x + K]]; Sum += C.xyz; Count += C.w; }
+	Positions[I] = float4(Positions[I].xyz + Sum / max(1.0, Count), 1);
 #elif CJ_PASS == 3 || CJ_PASS == 30 // Jacobi gather: one thread writes each particle, no floating-point atomics.
 	if (I >= NumParticles || !Active(I)) return;
 	uint4 R = Ranges[I]; float3 Sum = 0; float Count = 0;

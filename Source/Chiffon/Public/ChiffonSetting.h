@@ -7,6 +7,13 @@
 class USkeletalMesh;
 
 UENUM(BlueprintType)
+enum class EChiffonReductionMode : uint8
+{
+	Distance UMETA(DisplayName="Distance (cm)"),
+	Percentage UMETA(DisplayName="Reduction (%)")
+};
+
+UENUM(BlueprintType)
 enum class EChiffonSelection : uint8
 {
 	MaterialSections UMETA(DisplayName="Material Sections", ToolTip="Simulate every vertex of the listed material slots (all slots when the list is empty)."),
@@ -250,11 +257,25 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Swing Distance (cm)", ClampMin="0",
 		ToolTip="How far a fully free vertex (mask 1) may move away from its skinned position. Mask 0.5 allows half of it."))
-	float MaxDistance = 10;
+	float MaxDistance = 50;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Simulation Reduction Mode", CookInput,
+		ToolTip="Reduce the simulation mesh by spacing or by a target percentage. Both preserve pinned vertices, boundaries and narrow features."))
+	EChiffonReductionMode SimulationReductionMode = EChiffonReductionMode::Distance;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Simulation Vertex Spacing (cm)", ClampMin="0", ClampMax="50", CookInput,
+		EditCondition="SimulationReductionMode == EChiffonReductionMode::Distance", EditConditionHides,
 		ToolTip="0 keeps the original welded simulation mesh. Larger values reduce interior vertices; pinned vertices, boundaries and narrow features are protected. Render detail is retained using cached surface bindings."))
 	float SimulationVertexSpacing = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Simulation Reduction (%)", ClampMin="0", ClampMax="100", CookInput,
+		EditCondition="SimulationReductionMode == EChiffonReductionMode::Percentage", EditConditionHides,
+		ToolTip="Target percentage removed from this swing's original welded particles. 0 = no reduction, 50 = target half remaining, 100 = maximum safe reduction. Protected geometry may prevent reaching the target; see the actual particle count."))
+	float SimulationReductionPercent = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Mask Difference Tolerance (%)", ClampMin="0", ClampMax="100", CookInput,
+		ToolTip="Higher values allow more reduction across differences in the pin mask. 0 = original protection (maximum mask difference 0.05); 100 = no mask difference limit. Pins, tether anchors, stitches and boundaries remain protected. Applies to both reduction modes."))
+	float SimulationMaskTolerancePercent = 0;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Physics Asset", ToolTip="Push the cloth out of the spheres and capsules of the component's physics asset."))
 	bool bPhysicsAssetCollision = true;

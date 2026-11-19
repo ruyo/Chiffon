@@ -17,7 +17,7 @@
 #define CHIFFON_PASS_STATS(X) \
 	X(0, Targets) X(1, Verlet) X(2, Jacobi) X(3, Gather) X(4, Colored) X(5, PinAndCapsule) \
 	X(6, Output) X(7, StoreTargets) X(8, ResetLambda) X(9, Tangents) X(10, Hash) \
-	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact) X(21, ShapeJacobi) X(22, ShapeColored) X(23, ShapePose) X(24, ContactBuild) X(25, ContactSolve) X(26, ContactApply) X(27, ContactClamp) X(28, EdgeJacobi) X(29, StrainJacobi) X(30, StrainGather) X(31, EdgeContactBuild) X(32, EdgeContactSolve) X(33, EdgeCandidates) X(34, EdgeNarrowPhase) X(35, EdgeBounds) X(36, EdgeBoundsRefit) X(37, StrainParticle)
+	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact) X(21, ShapeJacobi) X(22, ShapeColored) X(23, ShapePose) X(24, ContactBuild) X(25, ContactSolve) X(26, ContactApply) X(27, ContactClamp) X(28, EdgeJacobi) X(29, StrainJacobi) X(30, StrainGather) X(31, EdgeContactBuild) X(32, EdgeContactSolve) X(33, EdgeCandidates) X(34, EdgeNarrowPhase) X(35, EdgeBounds) X(36, EdgeBoundsRefit) X(37, StrainParticle) X(38, ShapeDistance) X(39, ShapeGather)
 #define DECLARE_CJ_STAT(Index, Name) DECLARE_GPU_STAT_NAMED(Chiffon##Name, TEXT("Chiffon." #Name));
 CHIFFON_PASS_STATS(DECLARE_CJ_STAT)
 #undef DECLARE_CJ_STAT
@@ -31,6 +31,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogChiffonSolver, Log, All);
 namespace
 {
 constexpr uint32 ThreadGroupSize = 64;
+TAutoConsoleVariable<int32> CVarCompactShape(TEXT("chiffon.CompactShape"), 1, TEXT("1 distance-only Jacobi shape corrections and adjacency, 0 reference"), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarEarlyStiffness(TEXT("chiffon.EarlyStiffness"), -1, TEXT("-1 early exit when all bend stiffnesses are zero, 0 reference, 1 force early exit"), ECVF_RenderThreadSafe);
 constexpr float FixedFrameStep = 1.0f / 60.0f;
 // Up to 8 fixed ticks per frame (down to 7.5 fps) before the cloth falls behind the animation.
 constexpr int32 MaxCatchupTicks = 8;
@@ -67,6 +69,7 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 	const FChiffonCookedData& Cook = Cache.Data;
 	if (Cache.FormatVersion != UChiffonCookCache::CurrentFormatVersion || Cache.Fingerprint.IsEmpty() || Cache.BuiltSettings != Deformer.Settings || Cook.Particles.IsEmpty()) return nullptr;
 	auto Out = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>();
+	Out->OriginalParticleCount = FMath::Max(Cook.OriginalParticleCount, Cook.Particles.Num());
 	Out->Name = Cache.GetName(); Out->RenderToParticle = Cook.RenderToParticle;
 	Out->NormalMapping = Cook.RenderNormalGroups.IsEmpty() ? Cook.RenderToParticle : Cook.RenderNormalGroups;
 	Out->BindingWeights = Cook.RenderBindingWeights;
@@ -297,10 +300,11 @@ class FChiffonSimulationCS : public FGlobalShader
 	DECLARE_GLOBAL_SHADER(FChiffonSimulationCS);
 	SHADER_USE_PARAMETER_STRUCT(FChiffonSimulationCS, FGlobalShader);
 public:
-	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 38);
+	class FPass : SHADER_PERMUTATION_INT("CJ_PASS", 40);
 	class FCompactCollision : SHADER_PERMUTATION_BOOL("CJ_COMPACT_COLLISION");
 	class FCandidateCache : SHADER_PERMUTATION_BOOL("CJ_CANDIDATE_CACHE");
-	using FPermutationDomain = TShaderPermutationDomain<FPass, FCompactCollision, FCandidateCache>;
+	class FEarlyStiffness : SHADER_PERMUTATION_BOOL("CJ_EARLY_STIFFNESS");
+	using FPermutationDomain = TShaderPermutationDomain<FPass, FCompactCollision, FCandidateCache, FEarlyStiffness>;
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER(uint32, NumParticles)
 		SHADER_PARAMETER(uint32, NumVertices)
@@ -401,6 +405,7 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int>, Mapping)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FConstraint>, Constraints)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Groups)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, ShapeRanges)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, Ranges)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, Adjacency)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, SkinPositions)
@@ -419,7 +424,8 @@ public:
 		const int32 Pass = Permutation.Get<FPass>();
 		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM6) &&
 			(!Permutation.Get<FCompactCollision>() || Pass == 10 || Pass == 11 || Pass == 19 || Pass == 20) &&
-			(!Permutation.Get<FCandidateCache>() || Pass == 10 || Pass == 11 || Pass == 19);
+			(!Permutation.Get<FCandidateCache>() || Pass == 10 || Pass == 11 || Pass == 19) &&
+			(!Permutation.Get<FEarlyStiffness>() || Pass == 2 || Pass == 4);
 	}
 	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& Environment)
 	{
@@ -825,6 +831,22 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				}
 				Range.W = (Adjacency.Num() - Range.Z) / 2;
 			}
+			// Keep the original summation order, omitting the zero bend corrections.
+			TArray<FIntPoint> ShapeRanges;
+			for (const FChiffonUInt4& Range : Data->AdjacencyRanges)
+			{
+				const int32 Start = Adjacency.Num();
+				for (uint32 K = 0; K < Range.Y; ++K)
+				{
+					const uint32 Entry = Data->Adjacency[Range.X + K];
+					if (Data->Constraints[Entry / 4].Rest.Y == 0 && Entry % 4 < 2)
+					{
+						Adjacency.Add((Entry / 4) * 2 + Entry % 4);
+					}
+				}
+				ShapeRanges.Emplace(Start, Adjacency.Num() - Start);
+			}
+			State.Static->ShapeRanges = Upload(ShapeRanges, TEXT("Chiffon.ShapeRanges"));
 			State.Static->Ranges = Upload(Ranges, TEXT("Chiffon.AdjRanges")); State.Static->Adjacency = Upload(Adjacency, TEXT("Chiffon.Adjacency"));
 			Data->GPU = State.Static;
 		}
@@ -1084,6 +1106,19 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 #endif
 	const int32 Mode = CVarSolverMode.GetValueOnRenderThread(); const bool bColored = Mode < 0 ? Frame.bColored : Mode != 0;
+	const bool bShapeEnabled = Frame.ShapeStiffness.ContainsByPredicate([](float Value) { return Value > 0 && Value < 1; });
+	const bool bCompactShape = bShapeEnabled && !bColored && CVarCompactShape.GetValueOnRenderThread() != 0;
+	const uint32 DistanceCount = Data->NumDistanceColors > 0
+		? Data->ColorRanges[Data->NumDistanceColors - 1].X + Data->ColorRanges[Data->NumDistanceColors - 1].Y : 0;
+	FRDGBufferUAVRef ShapeCorrections = bCompactShape ? GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(
+		FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), FMath::Max(1u, DistanceCount * 2)), TEXT("Chiffon.ShapeCorrections"))) : nullptr;
+	Common.ShapeRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->ShapeRanges));
+	// The early permutation helps when bends are disabled, but is slightly slower for
+	// mixed stiffnesses on the measured workload. Keep that case on the reference shader.
+	bool bAllBendsDisabled = true;
+	for (int32 G = 1; G < Frame.SolverGroups.Num(); G += 2) bAllBendsDisabled &= Frame.SolverGroups[G].Y <= 0;
+	const int32 EarlyStiffnessMode = CVarEarlyStiffness.GetValueOnRenderThread();
+	const bool bEarlyStiffness = EarlyStiffnessMode < 0 ? bAllBendsDisabled : EarlyStiffnessMode != 0;
 	const int32 ParallelStrain = CVarParallelStrain.GetValueOnRenderThread();
 	const bool bFusedStrain = bStrainEnabled && !bColored && ParallelStrain >= 2;
 	FRDGBufferRef StrainScratch = bFusedStrain ? GraphBuilder.CreateBuffer(
@@ -1102,9 +1137,11 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		FChiffonSimulationCS::FPermutationDomain Permutation; Permutation.Set<FChiffonSimulationCS::FPass>(Type);
 		Permutation.Set<FChiffonSimulationCS::FCompactCollision>(bCompactCollision && bContactPass);
 		Permutation.Set<FChiffonSimulationCS::FCandidateCache>(bCandidateCache && (Type == 10 || Type == 11 || Type == 19));
+		Permutation.Set<FChiffonSimulationCS::FEarlyStiffness>(bEarlyStiffness && (Type == 2 || Type == 4));
 		TShaderMapRef<FChiffonSimulationCS> Shader(GetGlobalShaderMap(FeatureLevel), Permutation);
 		auto* Parameters = GraphBuilder.AllocParameters<FChiffonSimulationCS::FParameters>(); *Parameters = Common;
 		Parameters->RangeStart = Start; Parameters->RangeCount = Count;
+		if (Type == 38 || Type == 39) Parameters->Corrections = ShapeCorrections;
 		if (bRecordCollisionWork && bContactPass)
 		{
 			++ContactDispatches;
@@ -1159,7 +1196,6 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	bool bSkinnedContacts = false;
 	for (int32 G = 0; G < Frame.MotionGroups.Num(); ++G)
 		bSkinnedContacts |= Frame.CollisionRules[G * (Frame.MotionGroups.Num() + 2)] != 0 || Frame.CollisionRules[G * (Frame.MotionGroups.Num() + 2) + Frame.MotionGroups.Num() + 1] != 0;
-	const bool bShapeEnabled = Frame.ShapeStiffness.ContainsByPredicate([](float Value) { return Value > 0 && Value < 1; });
 	// Where each tick ends between the previous frame's pose (0) and this frame's pose (1). Using this
 	// frame's pose for every tick would advance the skin unevenly whenever the frame rate is not 60.
 	const double Leftover = State.Accumulator;
@@ -1203,6 +1239,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 						for (int32 Color = 0; Color < Data->NumDistanceColors; ++Color)
 							Pass(22, Data->ColorRanges[Color].Y, Data->ColorRanges[Color].X);
 					}
+					else if (bCompactShape) { Pass(38, DistanceCount); Pass(39, ParticleCount); }
 					else if (ConstraintCount) { Pass(21, ConstraintCount); Pass(3, ParticleCount); }
 				}
 				if (bColored) { for (const FIntPoint& Range : Data->ColorRanges) Pass(4, Range.Y, Range.X); }

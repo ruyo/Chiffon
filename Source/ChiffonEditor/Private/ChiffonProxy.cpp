@@ -32,8 +32,26 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 {
 	const int32 Count=Data.Particles.Num();
 	Data.OriginalParticleCount=Count;
-	bool Enabled=false;
-	for (const auto* Setting:Settings) Enabled |= Setting && FMath::IsFinite(Setting->SimulationVertexSpacing) && Setting->SimulationVertexSpacing>0;
+	TArray<int32> Remaining, Targets;
+	Remaining.Init(0, Settings.Num());
+	for (const auto& Particle : Data.Particles) ++Remaining[Particle.Group];
+	Targets = Remaining;
+	bool Enabled = false;
+	for (int32 Group = 0; Group < Settings.Num(); ++Group)
+	{
+		const UChiffonSetting* Setting = Settings[Group];
+		if (!Setting) continue;
+		if (Setting->SimulationReductionMode == EChiffonReductionMode::Percentage)
+		{
+			const float Percent = FMath::IsFinite(Setting->SimulationReductionPercent) ? FMath::Clamp(Setting->SimulationReductionPercent, 0.f, 100.f) : 0.f;
+			Targets[Group] = FMath::Max(1, FMath::CeilToInt(Remaining[Group] * (1.0 - double(Percent) / 100.0)));
+			Enabled |= Remaining[Group] > Targets[Group];
+		}
+		else
+		{
+			Enabled |= FMath::IsFinite(Setting->SimulationVertexSpacing) && Setting->SimulationVertexSpacing > 0;
+		}
+	}
 	if (!Enabled || Count<4) return true;
 	const auto Original=Data.Particles;
 	const auto OriginalMap=Data.RenderToParticle;
@@ -81,14 +99,22 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 		{
 			const auto& E=Edges[EdgeKey]; int32 A=E.A,B=E.B;
 			if (Locked[A] || Locked[B] || Boundary[A] || Boundary[B] || Touched.Contains(A) || Touched.Contains(B) || E.Faces.Num()!=2) continue;
-			if (Original[A].Group!=Original[B].Group || FMath::Abs(Original[A].Mask-Original[B].Mask)>0.05f) continue;
-			const float Spacing=FMath::Clamp(Settings[Original[A].Group]->SimulationVertexSpacing,0.f,50.f);
-			if (Spacing<=0 || FVector3f::DistSquared(Original[A].Position,Original[B].Position)>=Spacing*Spacing) continue;
+			if (Original[A].Group!=Original[B].Group) continue;
+			const int32 Group = Original[A].Group;
+			const UChiffonSetting* Setting = Settings[Group];
+			if (!Setting) continue;
+			const float MaskPercent = FMath::IsFinite(Setting->SimulationMaskTolerancePercent) ? FMath::Clamp(Setting->SimulationMaskTolerancePercent, 0.f, 100.f) : 0.f;
+			const float MaskTolerance = FMath::Lerp(0.05f, 1.0f, MaskPercent / 100.f);
+			if (FMath::Abs(Original[A].Mask - Original[B].Mask) > MaskTolerance) continue;
+			const bool bPercentage = Setting->SimulationReductionMode == EChiffonReductionMode::Percentage;
+			const float Spacing = FMath::IsFinite(Setting->SimulationVertexSpacing) ? FMath::Clamp(Setting->SimulationVertexSpacing, 0.f, 50.f) : 0.f;
+			if (bPercentage ? Remaining[Group] <= Targets[Group] :
+				(Spacing <= 0 || FVector3f::DistSquared(Original[A].Position, Original[B].Position) >= Spacing * Spacing)) continue;
 			// Link condition: only the two opposite corners may be shared neighbors.
 			int32 Shared=0; for (int32 V:Neighbors[A]) Shared+=Neighbors[B].Contains(V)?1:0;
 			if (Shared!=2) continue;
 			bool Safe=true;
-			for (int32 V:Cluster[B]) if (FVector3f::DistSquared(Original[A].Position,Original[V].Position)>Spacing*Spacing) { Safe=false; break; }
+			if (!bPercentage) for (int32 V:Cluster[B]) if (FVector3f::DistSquared(Original[A].Position,Original[V].Position)>Spacing*Spacing) { Safe=false; break; }
 			if (!Safe) continue;
 			for (int32 F:Faces[B])
 			{
@@ -101,6 +127,7 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			if (!Safe) continue;
 			Parent[B]=A; Cluster[A].Append(Cluster[B]); Cluster[B].Reset();
 			Touched.Add(A); Touched.Add(B); for (int32 V:Neighbors[A]) Touched.Add(V); for (int32 V:Neighbors[B]) Touched.Add(V);
+			--Remaining[Group];
 			++Collapsed;
 		}
 		if (!Collapsed) break;

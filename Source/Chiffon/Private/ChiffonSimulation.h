@@ -17,6 +17,7 @@ struct FChiffonGPUConstraint
 
 struct FChiffonStaticBuffers
 {
+	TRefCountPtr<FRDGPooledBuffer> ShapeRanges;
 	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves;
 	uint32 EdgeLeafCount = 0, EdgeLeafBase = 1;
 	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
@@ -27,6 +28,7 @@ struct FChiffonStaticBuffers
 /** Immutable CPU snapshot: no UObject access by the render thread. */
 struct FChiffonSimulationData
 {
+	uint32 OriginalParticleCount = 0;
 	TArray<FChiffonUInt4> Particles;
 	TArray<int32> RenderToParticle;
 	TArray<int32> NormalMapping;

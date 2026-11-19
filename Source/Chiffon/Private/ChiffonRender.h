@@ -31,12 +31,12 @@ struct FChiffonRenderState
 	{
 		FRHIPooledRenderQuery Begin, End;
 		bool bPending = false;
-		uint32 Particles = 0;
+		uint32 Particles = 0, OriginalParticles = 0;
 	};
 	FRenderQueryPoolRHIRef PreviewQueryPool;
 	FPreviewQuery PreviewQueries[8];
 	double PreviewWindowStart = 0, PreviewSumMs = 0, PreviewPeakMs = 0;
-	uint32 PreviewSamples = 0, PreviewParticleCount = 0;
+	uint32 PreviewSamples = 0, PreviewParticleCount = 0, PreviewOriginalParticleCount = 0;
 #endif
 #if !UE_BUILD_SHIPPING
 	TUniquePtr<FRHIGPUBufferReadback> PositionReadback;

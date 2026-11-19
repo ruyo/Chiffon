@@ -1,0 +1,279 @@
+#include "ChiffonSimulation.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "HAL/IConsoleManager.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "RenderGraphBuilder.h"
+#include "RenderGraphUtils.h"
+#include "RenderingThread.h"
+#include "RHICommandList.h"
+
+namespace
+{
+// Two triangulated strips with real dihedral constraints, partial pins and different groups.
+TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> MakeOptimizationMesh(int32 Side)
+{
+	auto Data = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>();
+	Data->Name = TEXT("OptimizationMesh");
+	Data->Groups = { FVector4f(0, 0, -980, 0.05f), FVector4f(0.9f, 0.2f, 30, 4),
+		FVector4f(0, 0, -980, 0.05f), FVector4f(0.7f, 0, 30, 2) };
+	struct FEdge { uint32 A, B; TArray<uint32> Opposite; };
+	TMap<uint64, FEdge> Edges;
+	for (uint32 Group = 0; Group < 2; ++Group)
+	{
+		const uint32 Base = Data->Particles.Num();
+		for (int32 Y = 0; Y < Side; ++Y) for (int32 X = 0; X < Side; ++X)
+		{
+			const uint32 P = Data->Particles.Num();
+			Data->RestPositions.Emplace(Group * 100.f + X * 0.5f, 0, -Y * 0.5f);
+			const float Mask = Y == 0 ? 0.f : Y == 1 ? 0.5f : 1.f;
+			uint32 Bits; FMemory::Memcpy(&Bits, &Mask, sizeof(Bits));
+			Data->Particles.Add({ P, Group, Bits, Bits });
+			Data->RenderToParticle.Add(P);
+			Data->Tethers.Emplace(-1, 0);
+		}
+		auto Face = [&](uint32 A, uint32 B, uint32 C)
+		{
+			Data->Faces.Add({ A, B, C, Group + 1 });
+			Data->FaceEdges.Add(0);
+			const uint32 V[] = { A, B, C };
+			for (int32 K = 0; K < 3; ++K)
+			{
+				const uint32 Low = FMath::Min(V[K], V[(K + 1) % 3]), High = FMath::Max(V[K], V[(K + 1) % 3]);
+				FEdge& E = Edges.FindOrAdd((uint64(Low) << 32) | High);
+				E.A = Low; E.B = High; E.Opposite.Add(V[(K + 2) % 3]);
+			}
+		};
+		for (int32 Y = 0; Y + 1 < Side; ++Y) for (int32 X = 0; X + 1 < Side; ++X)
+		{
+			const uint32 A = Base + Y * Side + X;
+			Face(A, A + 1, A + Side); Face(A + 1, A + Side + 1, A + Side);
+		}
+	}
+	TArray<uint64> Keys; Edges.GetKeys(Keys); Keys.Sort();
+	TArray<FChiffonGPUConstraint> Distances, Bends;
+	for (uint64 Key : Keys)
+	{
+		const FEdge& E = Edges[Key];
+		Distances.Add({ { E.A, E.B, 0, 0 }, FVector4f(FVector3f::Distance(Data->RestPositions[E.A], Data->RestPositions[E.B]), 0, 0, 0) });
+		if (E.Opposite.Num() == 2) Bends.Add({ { E.A, E.B, E.Opposite[0], E.Opposite[1] }, FVector4f(0, 1, 0, 0) });
+	}
+	auto Color = [&](const TArray<FChiffonGPUConstraint>& Constraints, int32 Corners)
+	{
+		TArray<TSet<int32>> Used; Used.SetNum(Data->Particles.Num());
+		TArray<TArray<FChiffonGPUConstraint>> Colors;
+		for (const auto& C : Constraints)
+		{
+			const uint32 V[] = { C.Indices.X, C.Indices.Y, C.Indices.Z, C.Indices.W };
+			int32 ColorIndex = 0;
+			for (;; ++ColorIndex)
+			{
+				bool bConflict = false;
+				for (int32 K = 0; K < Corners; ++K) bConflict |= Used[V[K]].Contains(ColorIndex);
+				if (!bConflict) break;
+			}
+			if (Colors.Num() <= ColorIndex) Colors.SetNum(ColorIndex + 1);
+			Colors[ColorIndex].Add(C);
+			for (int32 K = 0; K < Corners; ++K) Used[V[K]].Add(ColorIndex);
+		}
+		for (const auto& List : Colors)
+		{
+			Data->ColorRanges.Emplace(Data->Constraints.Num(), List.Num());
+			Data->Constraints.Append(List);
+		}
+	};
+	Color(Distances, 2); Data->NumDistanceColors = Data->ColorRanges.Num(); Color(Bends, 4);
+	TArray<TArray<uint32>> Adjacency; Adjacency.SetNum(Data->Particles.Num());
+	for (int32 C = 0; C < Data->Constraints.Num(); ++C)
+	{
+		const auto& Constraint = Data->Constraints[C];
+		const uint32 V[] = { Constraint.Indices.X, Constraint.Indices.Y, Constraint.Indices.Z, Constraint.Indices.W };
+		for (int32 K = 0; K < (Constraint.Rest.Y > 0 ? 4 : 2); ++K) Adjacency[V[K]].Add(C * 4 + K);
+	}
+	for (const auto& List : Adjacency)
+	{
+		Data->AdjacencyRanges.Add({ uint32(Data->Adjacency.Num()), uint32(List.Num()), 0, 0 });
+		Data->Adjacency.Append(List);
+	}
+	// A UV seam duplicate checks that render scatter remains unchanged.
+	Data->RenderToParticle.Add(Side + 1);
+	return Data;
+}
+
+struct FOptimizationRun
+{
+	TArray<TArray<FVector4f>> Particles;
+	TArray<TArray<FVector3f>> Render;
+	TArray<double> Times;
+	bool bOK = true;
+};
+
+FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
+	int32 Mode, bool bColored, int32 Scenario, int32 Frames, bool bReadback)
+{
+	TGuardConsoleVariable<int32> Shape(TEXT("chiffon.CompactShape"), Mode == 4 ? 1 : Mode & 1, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> Early(TEXT("chiffon.EarlyStiffness"), Mode == 4 ? -1 : (Mode >> 1) & 1, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> Solver(TEXT("chiffon.SolverMode"), bColored ? 1 : 0, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> Tethers(TEXT("chiffon.Tethers"), -1, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> Simulate(TEXT("chiffon.Simulate"), 1, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> Collision(TEXT("chiffon.Collision"), -1, ECVF_SetByConsole);
+	FOptimizationRun Result;
+	ENQUEUE_RENDER_COMMAND(ChiffonOptimizationTest)([&](FRHICommandListImmediate& RHICmdList)
+	{
+		FChiffonFrame Frame;
+		Frame.Iterations = 4; Frame.bColored = bColored; Frame.SolverGroups = Data->Groups;
+		Frame.MotionGroups = { FVector4f(1, 0, 0, 1), FVector4f(1, 0, 1, 1) };
+		Frame.ShapeStiffness = { 0.6f, 0.35f }; Frame.TetherSlack = { 0.05f, -1.f };
+		Frame.Thickness = { 0.2f, 0.2f }; Frame.EdgeContacts = { 0, 0 };
+		Frame.CollisionRules.Init(0, 8);
+		Frame.Capsules = { FVector4f(2, 0, -3, 1), FVector4f(2, 0, -3, 0), FVector4f(102, 0, -3, 1), FVector4f(102, 0, -3, 0) };
+		FChiffonSimulationState State;
+		const uint32 Count = Data->Particles.Num(), RenderCount = Data->RenderToParticle.Num();
+		auto Pool = RHICreateRenderQueryPool(RQT_AbsoluteTime, Frames * 2);
+		TArray<FRHIPooledRenderQuery> Queries;
+		TArray<TUniquePtr<FRHIGPUBufferReadback>> Readbacks, RenderReadbacks;
+		for (int32 Tick = 0; Tick < Frames; ++Tick)
+		{
+			if (Scenario == 1) { Frame.SolverGroups[1].Y = 0; Frame.SolverGroups[3].Y = 0; }
+			if (Scenario == 2)
+			{
+				// Live settings toggle both zero stiffness and kinematic endpoints without a reset.
+				Frame.SolverGroups[1].X = Tick % 24 < 12 ? 0 : 0.9f;
+				Frame.SolverGroups[1].Y = Tick % 20 < 10 ? 0 : 0.2f;
+				Frame.SolverGroups[3].Y = Tick % 18 < 9 ? 0.3f : 0;
+				Frame.ShapeStiffness[0] = Tick < 12 ? 0 : Tick < 24 ? 1 : 0.6f;
+				Frame.ShapeStiffness[1] = Tick >= 36 && Tick < 48 ? 1 : 0.35f;
+				Frame.SolverGroups[1].W = Tick < 30 ? 1 : 4;
+			}
+			TArray<FVector4f> Skin;
+			for (int32 V = 0; V < int32(RenderCount); ++V)
+			{
+				const uint32 P = Data->RenderToParticle[V];
+				FVector3f X = Data->RestPositions[P];
+				X.Y = 2.f * FMath::Sin(Tick * 0.11f) + 0.4f * FMath::Sin(X.Z * 0.3f + Tick * 0.17f);
+				X.X += FMath::Sin(Tick * 0.13f);
+				Skin.Emplace(X, 1);
+			}
+			FRDGBuilder GraphBuilder(RHICmdList);
+			auto* Targets = CreateStructuredBuffer(GraphBuilder, TEXT("Optimization.Skin"), sizeof(FVector4f), Skin.Num(), Skin.GetData(), Skin.Num() * sizeof(FVector4f));
+			auto* Output = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4, RenderCount * 3), TEXT("Optimization.Output"));
+			GraphBuilder.ConvertToExternalBuffer(Output);
+			auto* Tangents = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(8, RenderCount * 2), TEXT("Optimization.Tangents"));
+			Queries.Add(Pool->AllocateQuery()); Queries.Add(Pool->AllocateQuery());
+			FRHIRenderQuery* Begin = Queries[2 * Tick].GetQuery(); FRHIRenderQuery* End = Queries[2 * Tick + 1].GetQuery();
+			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.Begin"), ERDGPassFlags::None, [Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
+			State.LastFrame = MAX_uint64;
+			const float Dt = Scenario == 2 && Tick % 8 < 2 ? 1.f / 120.f : Scenario == 2 && Tick % 8 == 2 ? 1.f / 30.f : 1.f / 60.f;
+			AddChiffonSimulationPasses(GraphBuilder, ERHIFeatureLevel::SM6, State, Data, Targets, Output, Tangents, nullptr, Dt, Tick == 0, Frame);
+			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.End"), ERDGPassFlags::None, [End](FRHICommandList& Cmd) { Cmd.EndRenderQuery(End); });
+			if (bReadback)
+			{
+				auto Readback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Optimization.Particles"));
+				AddEnqueueCopyPass(GraphBuilder, Readback.Get(), GraphBuilder.RegisterExternalBuffer(State.Positions), Count * sizeof(FVector4f));
+				Readbacks.Add(MoveTemp(Readback));
+				auto RenderReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Optimization.Render"));
+				AddEnqueueCopyPass(GraphBuilder, RenderReadback.Get(), Output, RenderCount * 3 * sizeof(float));
+				RenderReadbacks.Add(MoveTemp(RenderReadback));
+			}
+			GraphBuilder.Execute();
+		}
+		RHICmdList.SubmitAndBlockUntilGPUIdle();
+		for (int32 Tick = 0; Tick < Frames; ++Tick)
+		{
+			uint64 Begin = 0, End = 0;
+			Result.bOK &= RHIGetRenderQueryResult(Queries[2 * Tick].GetQuery(), Begin, true) && RHIGetRenderQueryResult(Queries[2 * Tick + 1].GetQuery(), End, true) && End >= Begin;
+			if (!Result.bOK) break;
+			Result.Times.Add(double(End - Begin) / 1000.0);
+			if (bReadback)
+			{
+				if (!Readbacks[Tick]->IsReady() || !RenderReadbacks[Tick]->IsReady()) { Result.bOK = false; break; }
+				const auto* P = static_cast<const FVector4f*>(Readbacks[Tick]->Lock(Count * sizeof(FVector4f)));
+				Result.Particles.AddDefaulted_GetRef().Append(P, Count); Readbacks[Tick]->Unlock();
+				const auto* R = static_cast<const float*>(RenderReadbacks[Tick]->Lock(RenderCount * 3 * sizeof(float)));
+				auto& Render = Result.Render.AddDefaulted_GetRef();
+				for (uint32 V = 0; V < RenderCount; ++V) Render.Emplace(R[3 * V], R[3 * V + 1], R[3 * V + 2]);
+				RenderReadbacks[Tick]->Unlock();
+			}
+		}
+	});
+	FlushRenderingCommands();
+	return Result;
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSolverOptimizationTest, "Chiffon.Solver.OptimizationEquivalence", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonSolverOptimizationTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
+	const auto Data = MakeOptimizationMesh(9);
+	for (bool bColored : { false, true }) for (int32 Scenario : { 0, 1, 2 })
+	{
+		const auto Reference = RunOptimizationMesh(Data, 0, bColored, Scenario, 72, true);
+		if (!TestTrue(TEXT("Reference readback completes"), Reference.bOK && Reference.Particles.Num() == 72)) return false;
+		for (int32 Mode : { 1, 2, 3, 4 })
+		{
+			const auto Optimized = RunOptimizationMesh(Data, Mode, bColored, Scenario, 72, true);
+			if (!TestTrue(TEXT("Optimized readback completes"), Optimized.bOK && Optimized.Particles.Num() == 72)) return false;
+			float MaxParticle = 0, MaxRender = 0, MaxSeam = 0;
+			for (int32 T = 0; T < 72; ++T)
+			{
+				for (int32 P = 0; P < Data->Particles.Num(); ++P)
+				{
+					const auto& A = Reference.Particles[T][P]; const auto& B = Optimized.Particles[T][P];
+					if (!TestTrue(TEXT("Finite particles"), !A.ContainsNaN() && !B.ContainsNaN())) return false;
+					MaxParticle = FMath::Max(MaxParticle, FVector3f(A - B).Size());
+				}
+				for (int32 V = 0; V < Data->RenderToParticle.Num(); ++V)
+				{
+					const auto& A = Reference.Render[T][V]; const auto& B = Optimized.Render[T][V];
+					if (!TestTrue(TEXT("Finite render output"), !A.ContainsNaN() && !B.ContainsNaN())) return false;
+					MaxRender = FMath::Max(MaxRender, FVector3f(A - B).Size());
+				}
+				MaxSeam = FMath::Max(MaxSeam, FVector3f::Distance(Optimized.Render[T].Last(), Optimized.Render[T][10]));
+			}
+			AddInfo(FString::Printf(TEXT("Optimization colored=%d scenario=%d mode=%d particleCm=%.9f renderCm=%.9f seamCm=%.9f"), bColored, Scenario, Mode, MaxParticle, MaxRender, MaxSeam));
+			TestTrue(TEXT("Particle and render motion agree within 0.01 mm"), MaxParticle < 0.001f && MaxRender < 0.001f);
+			TestTrue(TEXT("Welded seam remains exact"), MaxSeam == 0);
+		}
+	}
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSolverOptimizationBenchmark, "Chiffon.Solver.OptimizationBenchmark", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonSolverOptimizationBenchmark::RunTest(const FString& Parameters)
+{
+	FString Path;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("ChiffonOptimizationCSV="), Path)) { AddInfo(TEXT("No benchmark output requested; skipped.")); return true; }
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
+	FString CSV(TEXT("side,particles,scenario,round,mode,frame,gpu_ms\n"));
+	for (int32 Side : { 18, 71 })
+	{
+		const auto Data = MakeOptimizationMesh(Side);
+		for (int32 Scenario : { 0, 1 })
+		{
+			TArray<double> Times[5];
+			for (int32 Round = 0; Round < 4; ++Round) for (int32 Slot = 0; Slot < 5; ++Slot)
+			{
+				const int32 Mode = Round % 2 ? 4 - Slot : Slot;
+				const auto Run = RunOptimizationMesh(Data, Mode, false, Scenario, 48, false);
+				if (!TestTrue(TEXT("Benchmark queries complete"), Run.bOK && Run.Times.Num() == 48)) return false;
+				for (int32 T = 16; T < 48; ++T)
+				{
+					Times[Mode].Add(Run.Times[T]);
+					CSV += FString::Printf(TEXT("%d,%d,%d,%d,%d,%d,%.6f\n"), Side, Data->Particles.Num(), Scenario, Round, Mode, T, Run.Times[T]);
+				}
+			}
+			for (int32 Mode = 0; Mode < 5; ++Mode)
+			{
+				Times[Mode].Sort();
+				AddInfo(FString::Printf(TEXT("Optimization benchmark particles=%d scenario=%d mode=%d n=%d medianMs=%.6f p95Ms=%.6f"),
+					Data->Particles.Num(), Scenario, Mode, Times[Mode].Num(), Times[Mode][Times[Mode].Num() / 2], Times[Mode][FMath::FloorToInt(Times[Mode].Num() * 0.95f)]));
+			}
+		}
+	}
+	return TestTrue(TEXT("Benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));
+}
+#endif

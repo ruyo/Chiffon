@@ -12,6 +12,7 @@ struct FChiffonPreviewPerformance
 	double PeakMs = 0;
 	double UpdatedAt = 0;
 	uint32 Particles = 0;
+	uint32 OriginalParticles = 0;
 	uint32 Samples = 0;
 	bool bSupported = true;
 };

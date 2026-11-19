@@ -84,6 +84,8 @@ public:
 	virtual void AddReferencedObjects(FReferenceCollector& Collector) override;
 	virtual FString GetReferencerName() const override { return TEXT("FChiffonSettingEditor"); }
 
+	TSharedRef<SWidget> BuildPostProcessNotification();
+
 	// Viewport interface
 	void DrawOverlay(FPrimitiveDrawInterface* PDI);
 	void DrawHud(FCanvas& Canvas) const;
@@ -122,6 +124,7 @@ public:
 
 private:
 	friend class UChiffonEditorTestLibrary;
+	friend class FChiffonAnimationScrubTest;
 	friend class FChiffonEditorModule;
 	void ReleaseEditorHooks();
 	void ResolveTarget();
@@ -151,6 +154,11 @@ private:
 	void RedrawPreview();
 	FVector GetScreenRight() const;
 	void RestartSimulation();
+	float GetAnimationLength() const;
+	float GetAnimationPosition() const;
+	void BeginAnimationScrub();
+	void EndAnimationScrub();
+	void SeekAnimation(float Fraction);
 	void PlaceComponents();
 	FReply TogglePlay();
 	FReply RestartMotion();
@@ -333,6 +341,7 @@ private:
 	/** The With Cloth checkbox of the Normal view, kept while Side By Side is shown. */
 	bool bClothInNormalView = false;
 	bool bAnimationPlaying = true;
+	bool bAnimationScrubbing = false;
 	float SwayAmplitude = 0.0f;
 	float SwayPeriod = 1.2f;
 	/** Animation play rate in the motion preview. The cloth itself always simulates in real time. */

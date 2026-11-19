@@ -48,6 +48,75 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Reduction deterministic"),FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Reduced,&Again,0));
 	if (!Again.RenderBindingParticles.IsEmpty()) { Again.RenderBindingParticles[0].X=999999; TestFalse(TEXT("Invalid bindings rejected"),FChiffonCooker::Validate(Again,Error)); }
 	AddInfo(FString::Printf(TEXT("Proxy particles %d -> %d, faces %d -> %d"),Full.Particles.Num(),Reduced.Particles.Num(),Full.Triangles.Num(),Reduced.Triangles.Num()));
+	// Percentage is a per-swing target, with the same pin and topology protections.
+	Setting->SimulationReductionMode = EChiffonReductionMode::Percentage;
+	Setting->SimulationReductionPercent = 0;
+	TestTrue(TEXT("Zero percent cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Again, Error));
+	TestTrue(TEXT("Zero percent ignores inactive spacing and keeps full mesh"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Full, &Again, 0));
+	int32 PreviousCount = Full.Particles.Num();
+	for (float Percent : {25.f, 50.f, 100.f})
+	{
+		Setting->SimulationReductionPercent = Percent;
+		if (!TestTrue(TEXT("Percentage cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Reduced, Error))) return false;
+		TestTrue(TEXT("Percentage cache validates"), FChiffonCooker::Validate(Reduced, Error));
+		TestTrue(TEXT("Increasing reduction does not increase particle count"), Reduced.Particles.Num() <= PreviousCount);
+		TestTrue(TEXT("Target never overshot"), Reduced.Particles.Num() >= FMath::Max(1, FMath::CeilToInt(Full.Particles.Num() * (1.0 - double(Percent) / 100.0))));
+		if (Percent == 25.f) TestEqual(TEXT("Reachable percentage target reached"), Reduced.Particles.Num(), Full.Particles.Num() * 3 / 4);
+		PreviousCount = Reduced.Particles.Num();
+		TestEqual(TEXT("Percentage retains original count"), Reduced.OriginalParticleCount, Full.Particles.Num());
+		TestEqual(TEXT("Percentage preserves render detail"), Reduced.RenderTriangles.Num(), Full.RenderTriangles.Num());
+		for (int32 V = 0; V < Mesh.Vertices.Num(); ++V)
+		{
+			const auto& Old = Full.Particles[Full.RenderToParticle[V]];
+			const auto& Current = Reduced.Particles[Reduced.RenderToParticle[V]];
+			const FVector3f Position = Old.Position;
+			if (Old.Mask == 0 || Position.X == 0 || Position.X == (Side - 1) * .5f || Position.Z == 0 || Position.Z == (Side - 1) * .5f)
+				TestTrue(TEXT("Pins and boundaries preserved by percentage"), Position.Equals(Current.Position, 1.e-6f));
+			if (!Reduced.RenderBindingParticles.IsEmpty()) for (int32 K = 0; K < 3; ++K)
+				TestTrue(TEXT("Percentage does not bind across sheets"), FMath::Abs(Reduced.Particles[Reduced.RenderBindingParticles[V][K]].Position.Y - Position.Y) < 1.e-5f);
+		}
+		TestTrue(TEXT("Percentage repeat cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Again, Error));
+		TestTrue(TEXT("Percentage deterministic"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Reduced, &Again, 0));
+		AddInfo(FString::Printf(TEXT("Target %.0f%%: %d / %d particles"), Percent, Reduced.Particles.Num(), Full.Particles.Num()));
+	}
+	UChiffonSetting* Other = DuplicateObject<UChiffonSetting>(Setting, GetTransientPackage());
+	Setting->Selection = Other->Selection = EChiffonSelection::ManualVertices;
+	for (int32 V = 0; V < Side * Side; ++V) { Setting->SelectedVertices.Add(V); Other->SelectedVertices.Add(V + Side * Side); }
+	Setting->SimulationReductionPercent = 25;
+	Other->SimulationReductionMode = EChiffonReductionMode::Distance;
+	Other->SimulationVertexSpacing = 0;
+	TestTrue(TEXT("Mixed reduction modes cook"), FChiffonCooker::Cook(Mesh, nullptr, {Setting, Other}, 0, Reduced, Error));
+	TestTrue(TEXT("Mixed reduction validates"), FChiffonCooker::Validate(Reduced, Error));
+	TestEqual(TEXT("First swing reaches its own target"), Reduced.GroupParticleCounts[0], Side * Side * 3 / 4);
+	TestEqual(TEXT("Disabled second swing stays full"), Reduced.GroupParticleCounts[1], Side * Side);
+
+	// Vary a smooth pin mask, keeping fixed vertices and sheet boundaries protected.
+	Setting->Selection = EChiffonSelection::MaterialSections;
+	Setting->SelectedVertices.Reset();
+	Setting->MaskLayers[0].RangeMax = 7.5f;
+	for (EChiffonReductionMode Mode : {EChiffonReductionMode::Distance, EChiffonReductionMode::Percentage})
+	{
+		Setting->SimulationReductionMode = Mode;
+		Setting->SimulationVertexSpacing = 50;
+		Setting->SimulationReductionPercent = 100;
+		Setting->SimulationMaskTolerancePercent = 0;
+		TestTrue(TEXT("Protected gradient cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Full, Error));
+		Setting->SimulationMaskTolerancePercent = 100;
+		TestTrue(TEXT("Relaxed gradient cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Reduced, Error));
+		TestTrue(TEXT("Relaxing mask tolerance reduces gradient mesh further"), Reduced.Particles.Num() < Full.Particles.Num());
+		TestTrue(TEXT("Relaxed topology validates"), FChiffonCooker::Validate(Reduced, Error));
+		for (int32 V = 0; V < Mesh.Vertices.Num(); ++V)
+		{
+			const FVector3f Position = Mesh.Vertices[V].Position;
+			if (Position.X == 0 || Position.X == (Side - 1) * .5f || Position.Z == 0 || Position.Z == (Side - 1) * .5f)
+				TestTrue(TEXT("Relaxation retains pins and boundaries"), Reduced.Particles[Reduced.RenderToParticle[V]].Position.Equals(Position, 1.e-6f));
+		}
+		Setting->SimulationMaskTolerancePercent = 0;
+		TestTrue(TEXT("Restored protection cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Again, Error));
+		TestTrue(TEXT("Zero restores original protected result"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Full, &Again, 0));
+		AddInfo(FString::Printf(TEXT("Mask tolerance mode %d: 0%% = %d, 100%% = %d particles"), int32(Mode), Full.Particles.Num(), Reduced.Particles.Num()));
+	}
+
 	return true;
 }
 #endif

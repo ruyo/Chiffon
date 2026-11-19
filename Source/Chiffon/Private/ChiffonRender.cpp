@@ -247,6 +247,7 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 				State.PreviewSumMs += Ms;
 				State.PreviewPeakMs = FMath::Max(State.PreviewPeakMs, Ms);
 				State.PreviewParticleCount = Query.Particles;
+				State.PreviewOriginalParticleCount = Query.OriginalParticles;
 				++State.PreviewSamples;
 			}
 		}
@@ -267,7 +268,7 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 		{
 			FScopeLock Lock(&State.PreviewPerformanceMutex);
 			State.PreviewPerformance = {State.PreviewSumMs / State.PreviewSamples, State.PreviewPeakMs,
-				PreviewNow, State.PreviewParticleCount, State.PreviewSamples, true};
+				PreviewNow, State.PreviewParticleCount, State.PreviewOriginalParticleCount, State.PreviewSamples, true};
 			State.PreviewWindowStart = PreviewNow;
 			State.PreviewSumMs = State.PreviewPeakMs = 0;
 			State.PreviewSamples = 0;
@@ -286,6 +287,7 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 			Query.bPending = true;
 			const auto* Data = State.Input ? State.Input->LODs.Find(LODIndex) : nullptr;
 			Query.Particles = Data ? (*Data)->Particles.Num() : 0;
+			Query.OriginalParticles = Data ? (*Data)->OriginalParticleCount : 0;
 			FRHIRenderQuery* Begin = Query.Begin.GetQuery();
 			PreviewEnd = Query.End.GetQuery();
 			GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.PreviewTimeBegin"), ERDGPassFlags::None,

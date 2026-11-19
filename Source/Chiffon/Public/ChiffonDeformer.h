@@ -57,11 +57,13 @@ public:
 	int32 SolverIterations = 4;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", AdvancedDisplay, meta=(DisplayName="Use Colored Solver", ToolTip="Gauss-Seidel by constraint colors (converges faster) instead of Jacobi (fewer dispatches)."))
-	bool bUseColoredSolver = true;
+	bool bUseColoredSolver = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Teleport Distance (cm)", ClampMin="0",
 		ToolTip="If the component moves farther than this in one frame, the cloth resets to the skin. 0 = never."))
 	float TeleportDistance = 100;
+
+	virtual void Serialize(FArchive& Ar) override;
 
 	virtual UMeshDeformerInstanceSettings* CreateSettingsInstance(UMeshComponent* InMeshComponent) override;
 	virtual UMeshDeformerInstance* CreateInstance(UMeshComponent* InMeshComponent, UMeshDeformerInstanceSettings* InSettings) override;

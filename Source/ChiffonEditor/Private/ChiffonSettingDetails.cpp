@@ -115,7 +115,10 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationReductionMode), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationVertexSpacing), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationReductionPercent), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationMaskTolerancePercent), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);

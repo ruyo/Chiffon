@@ -1,5 +1,6 @@
 #include "ChiffonDeformer.h"
 #include "ChiffonDeformerInstance.h"
+#include "Serialization/CustomVersion.h"
 #include "Components/SkinnedMeshComponent.h"
 #if WITH_EDITOR
 #include "Misc/DataValidation.h"
@@ -8,6 +9,23 @@
 #if WITH_EDITOR
 UChiffonDeformer::FOnCheckCaches UChiffonDeformer::OnCheckCaches;
 #endif
+
+namespace
+{
+const FGuid ChiffonDeformerVersion(0x7B37E6C1, 0x2A2845DC, 0x95E908D6, 0x468FCBD2);
+FCustomVersionRegistration RegisterChiffonDeformerVersion(ChiffonDeformerVersion, 1, TEXT("ChiffonDeformer"));
+}
+
+void UChiffonDeformer::Serialize(FArchive& Ar)
+{
+	Ar.UsingCustomVersion(ChiffonDeformerVersion);
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonDeformerVersion) < 1)
+	{
+		// Old assets may omit the former default; saved overrides load afterwards.
+		bUseColoredSolver = true;
+	}
+	Super::Serialize(Ar);
+}
 
 UMeshDeformerInstanceSettings* UChiffonDeformer::CreateSettingsInstance(UMeshComponent* InMeshComponent)
 {

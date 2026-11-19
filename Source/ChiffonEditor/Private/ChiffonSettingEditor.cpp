@@ -45,6 +45,11 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "SEditorViewport.h"
+#include "ToolMenus.h"
+#include "ViewportToolbar/UnrealEdViewportToolbar.h"
+#include "Subsystems/AssetEditorSubsystem.h"
+#include "Widgets/SOverlay.h"
+#include "EditorFontGlyphs.h"
 #include "SceneView.h"
 #include "ScopedTransaction.h"
 #include "SkeletalMeshTypes.h"
@@ -60,6 +65,7 @@
 #include "Widgets/Input/SSearchBox.h"
 #include "Widgets/Input/SSegmentedControl.h"
 #include "Widgets/Input/SSpinBox.h"
+#include "Widgets/Input/SSlider.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -249,6 +255,35 @@ public:
 	TSharedPtr<FChiffonSettingViewportClient> GetClient() const { return Client; }
 
 protected:
+	virtual TSharedPtr<SWidget> BuildViewportToolbar() override
+	{
+		const FName MenuName(TEXT("Chiffon.ViewportToolbar"));
+		if (!UToolMenus::Get()->IsMenuRegistered(MenuName))
+		{
+			UToolMenu* Menu = UToolMenus::Get()->RegisterMenu(MenuName, NAME_None, EMultiBoxType::SlimHorizontalToolBar);
+			Menu->StyleName = "ViewportToolbar";
+			FToolMenuSection& Section = Menu->AddSection("View");
+			Section.Alignment = EToolMenuSectionAlign::Last;
+			Section.AddEntry(UE::UnrealEd::CreateCameraSubmenu(UE::UnrealEd::FViewportCameraMenuOptions().ShowAll()));
+			Section.AddEntry(UE::UnrealEd::CreateViewModesSubmenu());
+		}
+		FToolMenuContext Context;
+		Context.AppendCommandList(GetCommandList());
+		Context.AddObject(UE::UnrealEd::CreateViewportToolbarDefaultContext(SharedThis(this)));
+		return UToolMenus::Get()->GenerateWidget(MenuName, Context);
+	}
+
+	virtual void PopulateViewportOverlays(TSharedRef<SOverlay> Overlay) override
+	{
+		if (const TSharedPtr<FChiffonSettingEditor> Owner = Editor.Pin())
+		{
+			Overlay->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(8.0f)
+			[
+				Owner->BuildPostProcessNotification()
+			];
+		}
+	}
+
 	virtual TSharedRef<FEditorViewportClient> MakeEditorViewportClient() override
 	{
 		Client = MakeShared<FChiffonSettingViewportClient>(Editor, Scene.Get(), SharedThis(this));
@@ -871,7 +906,7 @@ void FChiffonSettingEditor::UpdateMotionPreview()
 	}
 	if (Single)
 	{
-		Single->SetPlaying(PreviewAnimation && bAnimationPlaying);
+		Single->SetPlaying(PreviewAnimation && bAnimationPlaying && !bAnimationScrubbing);
 		Single->SetPlayRate(AnimationSpeed);
 	}
 
@@ -942,7 +977,7 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 		// Sway was turned on or off from its spin box: switch between the mask overlay and the posed model.
 		UpdateMotionPreview();
 	}
-	if (bAnimationPlaying && SwayAmplitude > 0.0f)
+	if (bAnimationPlaying && !bAnimationScrubbing && SwayAmplitude > 0.0f)
 	{
 		SwayTime += DeltaSeconds;
 	}
@@ -952,6 +987,48 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 		Single->SetPlayRate(AnimationSpeed);
 	}
 	PlaceComponents();
+}
+
+float FChiffonSettingEditor::GetAnimationLength() const
+{
+	UAnimSingleNodeInstance* Single = PreviewAnimation && PreviewComponent ? PreviewComponent->GetSingleNodeInstance() : nullptr;
+	return Single ? Single->GetLength() : 0.0f;
+}
+
+float FChiffonSettingEditor::GetAnimationPosition() const
+{
+	UAnimSingleNodeInstance* Single = PreviewAnimation && PreviewComponent ? PreviewComponent->GetSingleNodeInstance() : nullptr;
+	return Single ? Single->GetCurrentTime() : 0.0f;
+}
+
+void FChiffonSettingEditor::BeginAnimationScrub()
+{
+	bAnimationScrubbing = true;
+	if (UAnimSingleNodeInstance* Single = PreviewComponent ? PreviewComponent->GetSingleNodeInstance() : nullptr)
+	{
+		Single->SetPlaying(false);
+	}
+}
+
+void FChiffonSettingEditor::EndAnimationScrub()
+{
+	bAnimationScrubbing = false;
+	if (UAnimSingleNodeInstance* Single = PreviewComponent ? PreviewComponent->GetSingleNodeInstance() : nullptr)
+	{
+		Single->SetPlaying(PreviewAnimation && bAnimationPlaying);
+	}
+}
+
+void FChiffonSettingEditor::SeekAnimation(float Fraction)
+{
+	if (!FMath::IsFinite(Fraction)) return;
+	if (UAnimSingleNodeInstance* Single = PreviewAnimation && PreviewComponent ? PreviewComponent->GetSingleNodeInstance() : nullptr)
+	{
+		// The comparison follows this component's pose. Keep the existing deformer
+		// and its simulation state, and do not fire notifies for skipped frames.
+		Single->SetPosition(FMath::Clamp(Fraction, 0.0f, 1.0f) * Single->GetLength(), false);
+		RedrawPreview();
+	}
 }
 
 void FChiffonSettingEditor::RestartSimulation()
@@ -3105,11 +3182,94 @@ TSharedRef<SWidget> MakeBarSpin(const FText& Label, const FText& ToolTip, float 
 const FLinearColor IssueColor(1.0f, 0.75f, 0.3f);
 }
 
+TSharedRef<SWidget> FChiffonSettingEditor::BuildPostProcessNotification()
+{
+	auto GetBlueprint = [this]() -> UClass*
+	{
+		return Mesh && !Mesh->IsCompiling() ? Mesh->GetPostProcessAnimBlueprint() : nullptr;
+	};
+	auto IsDisabled = [this]() { return PreviewComponent && PreviewComponent->GetDisablePostProcessBlueprint(); };
+	auto GetText = [this, GetBlueprint, IsDisabled]()
+	{
+		UClass* Blueprint = GetBlueprint();
+		const FText Name = FText::FromString(Blueprint && Blueprint->ClassGeneratedBy ? Blueprint->ClassGeneratedBy->GetName() : GetNameSafe(Blueprint));
+		if (IsDisabled()) return FText::Format(LOCTEXT("PostProcessDisabled", "Post process Animation Blueprint '{0}' is disabled."), Name);
+		return FText::Format(LOCTEXT("PostProcessRunning", "Post process Animation Blueprint '{0}' is running. {1}"), Name,
+			PreviewComponent && PreviewComponent->GetPostProcessInstance() && PreviewComponent->GetPostProcessInstance()->HasActiveCurves()
+				? LOCTEXT("PostProcessCurves", "Post process modifies curves.") : FText::GetEmpty());
+	};
+	return SNew(SBorder)
+		.BorderImage(FAppStyle::GetBrush("AnimViewport.Notification.Warning"))
+		.Visibility_Lambda([GetBlueprint]() { return GetBlueprint() ? EVisibility::Visible : EVisibility::Collapsed; })
+		.Padding(4.0f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 4, 0)
+			[
+				SNew(STextBlock).TextStyle(FAppStyle::Get(), "AnimViewport.MessageText")
+				.Font(FAppStyle::Get().GetFontStyle("FontAwesome.9")).Text(FEditorFontGlyphs::Exclamation_Triangle)
+			]
+			+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(0, 0, 4, 0)
+			[
+				SNew(STextBlock).TextStyle(FAppStyle::Get(), "AnimViewport.MessageText").AutoWrapText(true)
+				.Text_Lambda(GetText).ToolTipText_Lambda(GetText)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(2, 0)
+			[
+				SNew(SButton).ButtonStyle(FAppStyle::Get(), "FlatButton.Success").ForegroundColor(FSlateColor::UseForeground())
+				.ToolTipText_Lambda([IsDisabled]() { return IsDisabled() ? LOCTEXT("EnablePostProcessTip", "Enable post process animation blueprint.") : LOCTEXT("DisablePostProcessTip", "Disable post process animation blueprint."); })
+				.OnClicked_Lambda([this, IsDisabled]()
+				{
+					const bool bDisable = !IsDisabled();
+					if (PreviewComponent) PreviewComponent->SetDisablePostProcessBlueprint(bDisable);
+					if (CompareComponent) CompareComponent->SetDisablePostProcessBlueprint(bDisable);
+					RestartSimulation();
+					RedrawPreview();
+					return FReply::Handled();
+				})
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 4, 0)
+					[SNew(STextBlock).TextStyle(FAppStyle::Get(), "AnimViewport.MessageText").Font(FAppStyle::Get().GetFontStyle("FontAwesome.9"))
+					.Text_Lambda([IsDisabled]() { return IsDisabled() ? FEditorFontGlyphs::Check : FEditorFontGlyphs::Times; })]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[SNew(STextBlock).TextStyle(FAppStyle::Get(), "AnimViewport.MessageText")
+					.Text_Lambda([IsDisabled]() { return IsDisabled() ? LOCTEXT("EnablePostProcess", "Enable") : LOCTEXT("DisablePostProcess", "Disable"); })]
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(2, 0)
+			[
+				SNew(SButton).ButtonStyle(FAppStyle::Get(), "FlatButton").ForegroundColor(FSlateColor::UseForeground())
+				.ToolTipText(LOCTEXT("EditPostProcessTip", "Edit the post process Animation Blueprint."))
+				.IsEnabled_Lambda([GetBlueprint]() { return GetBlueprint() && GetBlueprint()->ClassGeneratedBy; })
+				.OnClicked_Lambda([GetBlueprint]()
+				{
+					if (UClass* Blueprint = GetBlueprint(); Blueprint && Blueprint->ClassGeneratedBy && GEditor)
+					{
+						GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->OpenEditorForAssets(TArray<UObject*>({Blueprint->ClassGeneratedBy}));
+					}
+					return FReply::Handled();
+				})
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 4, 0)
+					[SNew(STextBlock).TextStyle(FAppStyle::Get(), "AnimViewport.MessageText").Font(FAppStyle::Get().GetFontStyle("FontAwesome.9")).Text(FEditorFontGlyphs::Pencil)]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[SNew(STextBlock).TextStyle(FAppStyle::Get(), "AnimViewport.MessageText").Text(LOCTEXT("EditPostProcess", "Edit"))]
+				]
+			]
+		];
+}
+
+
 TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 {
 	const FMargin Gap(0, 2, 12, 2);
 	return SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder"))).Padding(FMargin(8, 4))
 	[
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[
 		SNew(SWrapBox).UseAllottedSize(true)
 		+ SWrapBox::Slot().Padding(FMargin(0, 2, 4, 2)).VAlign(VAlign_Center)
 		[
@@ -3160,10 +3320,39 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)[MakeBarSpin(LOCTEXT("AnimationSpeedShort", "Speed"),
 			LOCTEXT("AnimationSpeedTip", "Play rate of the preview animation. 1 = normal, 0.5 = half speed. The cloth still simulates in real time, so slower playback means gentler motion."),
 			0.05f, 3.0f, &AnimationSpeed)]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+			[
+				SNew(SSlider)
+				.IsEnabled_Lambda([this]() { return GetAnimationLength() > 0.0f; })
+				.ToolTipText(LOCTEXT("AnimationSeekTip", "Scrub the animation without resetting the cloth. Playback pauses while dragging and resumes its previous state afterwards."))
+				.Value_Lambda([this]() { const float Length = GetAnimationLength(); return Length > 0.0f ? GetAnimationPosition() / Length : 0.0f; })
+				.OnMouseCaptureBegin_Raw(this, &FChiffonSettingEditor::BeginAnimationScrub)
+				.OnMouseCaptureEnd_Raw(this, &FChiffonSettingEditor::EndAnimationScrub)
+				.OnControllerCaptureBegin_Raw(this, &FChiffonSettingEditor::BeginAnimationScrub)
+				.OnControllerCaptureEnd_Raw(this, &FChiffonSettingEditor::EndAnimationScrub)
+				.OnValueChanged_Raw(this, &FChiffonSettingEditor::SeekAnimation)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12, 0, 0, 0)
+			[
+				SNew(STextBlock)
+				.Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("%.2f / %.2f s"), GetAnimationPosition(), GetAnimationLength())); })
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+		[
+		SNew(SWrapBox).UseAllottedSize(true)
 		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)[MakeBarSpin(LOCTEXT("SwayAmplitude", "Sway (cm)"),
 			LOCTEXT("SwayAmplitudeTip", "Moves the preview from side to side so the cloth swings without an animation. 0 = off."), 0.0f, 100.0f, &SwayAmplitude)]
 		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)[MakeBarSpin(LOCTEXT("SwayPeriod", "Sway Period (s)"),
 			LOCTEXT("SwayPeriodTip", "Time of one sway back and forth."), 0.2f, 5.0f, &SwayPeriod)]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+		[
+		SNew(SWrapBox).UseAllottedSize(true)
 		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
 		[
 			SNew(SCheckBox)
@@ -3214,6 +3403,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 				RedrawPreview();
 			})
 			[SNew(STextBlock).Text(LOCTEXT("ShowGPUTime", "Show GPU Time"))]
+		]
 		]
 	];
 }
@@ -3467,8 +3657,8 @@ FText FChiffonSettingEditor::GetPerformanceText() const
 		return LOCTEXT("GPUCostWaiting", "Chiffon GPU: waiting for preview frames...");
 	FNumberFormattingOptions Format;
 	Format.SetMinimumFractionalDigits(2).SetMaximumFractionalDigits(2);
-	return FText::Format(LOCTEXT("GPUCostValue", "Chiffon GPU: {0} ms average / {1} ms peak\nParticles: {2} (all swings)"),
-		FText::AsNumber(Sample.AverageMs, &Format), FText::AsNumber(Sample.PeakMs, &Format), FText::AsNumber(Sample.Particles));
+	return FText::Format(LOCTEXT("GPUCostValue", "Chiffon GPU: {0} ms average / {1} ms peak\nParticles: {2} / {3} (all swings)"),
+		FText::AsNumber(Sample.AverageMs, &Format), FText::AsNumber(Sample.PeakMs, &Format), FText::AsNumber(Sample.Particles), FText::AsNumber(Sample.OriginalParticles));
 }
 
 TArray<FName> FChiffonSettingEditor::GetPhysicsAssetBones() const

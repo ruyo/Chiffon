@@ -4,7 +4,7 @@
 namespace
 {
 const FGuid ChiffonSettingVersion(0xDDAE15C3, 0x94F74481, 0xA5840239, 0x0C1A5BE7);
-FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 2, TEXT("ChiffonSetting"));
+FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 3, TEXT("ChiffonSetting"));
 }
 
 void UChiffonSetting::Serialize(FArchive& Ar)
@@ -24,6 +24,10 @@ void UChiffonSetting::Serialize(FArchive& Ar)
 	{
 		// Version 1 used 0.05 as its default and may omit that value on disk.
 		Damping = 0.05f;
+	}
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 3)
+	{
+		MaxDistance = 10.0f;
 	}
 	Super::Serialize(Ar);
 }
