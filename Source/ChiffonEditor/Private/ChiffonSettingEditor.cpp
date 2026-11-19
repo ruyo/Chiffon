@@ -104,6 +104,7 @@ public:
 		, Editor(InEditor)
 	{
 		SetRealtime(true);
+		ViewFOV = FOVAngle = 45.0f;
 		// Front three-quarter view for models facing +X as well as +Y.
 		SetViewLocation(FVector(250.0, 150.0, 100.0));
 		SetViewRotation(FRotator(-10.0, -150.0, 0.0));
@@ -1032,7 +1033,7 @@ void FChiffonSettingEditor::UpdatePreviewPlayback()
 
 void FChiffonSettingEditor::SetReferencePose(bool bEnabled)
 {
-	bReferencePose = bEnabled || !PreviewAnimation;
+	bReferencePose = bEnabled;
 	// Retain the chosen animation, playback position and requested play/pause state.
 	UpdatePreviewPlayback();
 	RedrawPreview();
@@ -3309,14 +3310,12 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 		]
 		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
 		[
-			SNew(SSegmentedControl<bool>)
-			.IsEnabled_Lambda([this]() { return PreviewAnimation != nullptr; })
-			.Value_Lambda([this]() { return bReferencePose || !PreviewAnimation; })
-			.OnValueChanged_Raw(this, &FChiffonSettingEditor::SetReferencePose)
-			+ SSegmentedControl<bool>::Slot(false).Text(LOCTEXT("PoseAnimation", "Animation"))
-				.ToolTip(LOCTEXT("PoseAnimationTip", "Return to the selected animation at the retained playback position."))
-			+ SSegmentedControl<bool>::Slot(true).Text(LOCTEXT("PoseReference", "Reference Pose"))
-				.ToolTip(LOCTEXT("PoseReferenceTip", "Show the reference pose while keeping the animation selection and cloth preview settings."))
+			SNew(SCheckBox)
+			.IsEnabled_Lambda([this]() { return Mesh != nullptr && Mesh->GetSkeleton() != nullptr; })
+			.IsChecked_Lambda([this]() { return bReferencePose ? ECheckBoxState::Unchecked : ECheckBoxState::Checked; })
+			.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { SetReferencePose(State != ECheckBoxState::Checked); })
+			.ToolTipText(LOCTEXT("EnableAnimationTip", "Enable the selected animation. Off shows the reference pose and retains the animation selection and playback position."))
+			[SNew(STextBlock).Text(LOCTEXT("EnableAnimation", "Animation"))]
 		]
 		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
 		[
@@ -3324,7 +3323,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 			.ToolTipText(LOCTEXT("AnimationTip", "Animation played in the preview. Only animations of the target mesh's skeleton are listed."))
 			[
 				SNew(SObjectPropertyEntryBox)
-				.IsEnabled_Lambda([this]() { return Mesh != nullptr && Mesh->GetSkeleton() != nullptr; })
+				.IsEnabled_Lambda([this]() { return !bReferencePose && Mesh != nullptr && Mesh->GetSkeleton() != nullptr; })
 				.AllowedClass(UAnimationAsset::StaticClass())
 				.AllowClear(true)
 				.DisplayThumbnail(false)
@@ -3337,7 +3336,6 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 				.OnObjectChanged_Lambda([this](const FAssetData& Asset)
 				{
 					PreviewAnimation = Cast<UAnimationAsset>(Asset.GetAsset());
-					bReferencePose = PreviewAnimation == nullptr;
 					bAnimationPlaying = true;
 					UpdateMotionPreview();
 					RestartSimulation();

@@ -17,6 +17,9 @@ bool FChiffonAnimationScrubTest::RunTest(const FString& Parameters)
 	// Balance the toolkit destructor without opening an editor window.
 	GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->NotifyAssetOpened(Editor.Deformer, &Editor);
 	TestEqual(TEXT("No animation has no duration"), Editor.GetAnimationLength(), 0.0f);
+	Editor.SetReferencePose(true);
+	Editor.SetReferencePose(false);
+	TestFalse(TEXT("Animation can be enabled before choosing an asset"), Editor.bReferencePose);
 	Editor.SeekAnimation(0.5f);
 	Editor.PreviewComponent = NewObject<USkeletalMeshComponent>();
 	Editor.CompareComponent = NewObject<USkeletalMeshComponent>();
