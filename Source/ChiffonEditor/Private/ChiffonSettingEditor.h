@@ -20,6 +20,7 @@ class UProceduralMeshComponent;
 class UMaterial;
 class UAnimationAsset;
 class UChiffonDeformer;
+class UPhysicsAsset;
 class FPrimitiveDrawInterface;
 class FCanvas;
 class UFont;
@@ -126,6 +127,7 @@ public:
 private:
 	friend class UChiffonEditorTestLibrary;
 	friend class UChiffonAutomationLibrary;
+	friend class FChiffonPhysicsAssetTest;
 	friend class FChiffonAnimationScrubTest;
 	friend class FChiffonEditorModule;
 	void ReleaseEditorHooks();
@@ -228,6 +230,12 @@ private:
 	void SetActiveTab(int32 Tab);
 	/** Step 4: capsules and spheres of the preview's physics asset that this swing collides with. */
 	void DrawCollisionShapes(FPrimitiveDrawInterface* PDI) const;
+	void ConfigurePhysicsAssetDetails();
+	UPhysicsAsset* GetEffectivePhysicsAsset() const;
+	FReply CreatePhysicsAsset();
+	FReply EditPhysicsAsset();
+	/** ObjectPath is the save dialog result (/Mount/Folder/Asset.Asset). Only successful generation changes the assignment. */
+	bool CreateAndAssignPhysicsAsset(const FString& ObjectPath, bool bSphere, float MinBoneSize, FText& OutError);
 	TArray<FName> GetPhysicsAssetBones() const;
 	FReply SetBonesFromPhysicsAsset();
 	class UChiffonDeformerInstance* GetPreviewDeformerInstance() const;

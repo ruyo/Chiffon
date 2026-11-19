@@ -1,6 +1,7 @@
 #include "Modules/ModuleManager.h"
 #include "AssetToolsModule.h"
 #include "ChiffonCooker.h"
+#include "ChiffonPhysicsAssetEditor.h"
 #include "ChiffonDeformer.h"
 #include "ChiffonSetting.h"
 #include "ChiffonSettingDetails.h"
@@ -23,6 +24,7 @@ class FChiffonEditorModule : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		ChiffonPhysicsAssetEditor::RegisterExitHandler();
 		auto& Properties = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
 		Properties.RegisterCustomClassLayout(TEXT("ChiffonSetting"), FOnGetDetailCustomizationInstance::CreateStatic(&FChiffonSettingDetails::MakeInstance));
 		// Characters in levels keep their cooked cloth data up to date by themselves.
@@ -39,6 +41,7 @@ public:
 
 	virtual void ShutdownModule() override
 	{
+		ChiffonPhysicsAssetEditor::UnregisterExitHandler();
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
 		UChiffonDeformer::OnCheckCaches.Unbind();

@@ -1400,6 +1400,11 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 			RebuildSelectionBones();
 		}
 	}
+	else if (const UPhysicsAsset* Physics = GetEffectivePhysicsAsset(); Physics && (Object == Physics || Object->IsIn(Physics)))
+	{
+		// Changes made in the standard Physics Asset Editor appear in the cloth preview.
+		ResetCloth();
+	}
 	else if (Mesh && Object == Mesh)
 	{
 		LoadMesh();
@@ -1829,6 +1834,7 @@ void FChiffonSettingEditor::PostUndo(bool bSuccess)
 {
 	if (bSuccess && Deformer)
 	{
+		ResetCloth();
 		// Swings, layers and cache objects may all have changed.
 		ResolveTarget();
 		RefreshSwingList();
@@ -2539,6 +2545,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildSwingPanel()
 	Args.bAllowSearch = false;
 	Args.bShowOptions = false;
 	CharacterDetails = PropertyModule.CreateDetailView(Args);
+	ConfigurePhysicsAssetDetails();
 	CharacterDetails->SetObject(Deformer);
 
 	SAssignNew(SwingList, SListView<TSharedPtr<int32>>)
@@ -3737,7 +3744,7 @@ FText FChiffonSettingEditor::GetPerformanceText() const
 TArray<FName> FChiffonSettingEditor::GetPhysicsAssetBones() const
 {
 	TArray<FName> Bones;
-	const UPhysicsAsset* Asset = Deformer && Deformer->PhysicsAsset ? Deformer->PhysicsAsset.Get() : PreviewComponent ? PreviewComponent->GetPhysicsAsset() : nullptr;
+	const UPhysicsAsset* Asset = GetEffectivePhysicsAsset();
 	if (Asset && PreviewComponent) for (const USkeletalBodySetup* BodySetup : Asset->SkeletalBodySetups)
 	{
 		if (BodySetup && (!BodySetup->AggGeom.SphereElems.IsEmpty() || !BodySetup->AggGeom.SphylElems.IsEmpty())
@@ -3764,7 +3771,7 @@ FReply FChiffonSettingEditor::SetBonesFromPhysicsAsset()
 
 void FChiffonSettingEditor::DrawCollisionShapes(FPrimitiveDrawInterface* PDI) const
 {
-	const UPhysicsAsset* Asset = Deformer && Deformer->PhysicsAsset ? Deformer->PhysicsAsset.Get() : PreviewComponent ? PreviewComponent->GetPhysicsAsset() : nullptr;
+	const UPhysicsAsset* Asset = GetEffectivePhysicsAsset();
 	if (!Asset || !Setting || !PreviewComponent)
 	{
 		return;
