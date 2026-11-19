@@ -7,6 +7,7 @@
 #include "UObject/GCObject.h"
 #include "ChiffonCooker.h"
 #include "ChiffonSetting.h"
+#include "ChiffonPreviewGuard.h"
 
 class FAdvancedPreviewScene;
 class IDetailsView;
@@ -242,6 +243,11 @@ private:
 	TArray<FPerformancePoint> PerformanceHistory;
 	TWeakObjectPtr<class UChiffonDeformerInstance> PerformanceSource;
 	void UpdatePerformanceHistory();
+	void UpdatePreviewGuard();
+	bool bAutoDisableHeavyCloth = true;
+	FChiffonPreviewGuard PreviewGuard;
+	TWeakObjectPtr<class UChiffonDeformerInstance> GuardSource;
+	FText PreviewGuardWarning;
 	/** Returns the occupied HUD height. Uses only the existing half-second samples. */
 	double DrawPerformanceGraph(FCanvas& Canvas, double Y, const UFont* Font) const;
 	/** Under the preview: play controls, animation, sway, and the cloth view mode. */
@@ -342,11 +348,12 @@ private:
 	bool bHasLastDab = false;
 	FVector LastDab = FVector::ZeroVector;
 
-	EChiffonClothPreview ClothPreview = EChiffonClothPreview::Off;
+	EChiffonClothPreview ClothPreview = EChiffonClothPreview::Simulated;
 	/** The With Cloth checkbox of the Normal view, kept while Side By Side is shown. */
-	bool bClothInNormalView = false;
+	bool bClothInNormalView = true;
 	bool bAnimationPlaying = true;
 	bool bReferencePose = false;
+	bool bPostProcessNotificationDismissed = false;
 	bool bAnimationScrubbing = false;
 	float SwayAmplitude = 0.0f;
 	float SwayPeriod = 1.2f;

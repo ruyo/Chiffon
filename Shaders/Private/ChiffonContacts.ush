@@ -171,6 +171,9 @@ void BuildClothContacts(uint I)
 				}
 			}
 			if (all(Cell==EndCell)) break;
+			// Completed axes must not step past EndCell at a boundary tie. Each
+			// remaining step then moves one cell closer to the destination.
+			Next=float3(Cell.x==EndCell.x?1.e30:Next.x,Cell.y==EndCell.y?1.e30:Next.y,Cell.z==EndCell.z?1.e30:Next.z);
 			uint Axis=Next.x<Next.y ? (Next.x<Next.z?0:2) : (Next.y<Next.z?1:2);
 			Cell[Axis]+=Step[Axis]; Next[Axis]+=Delta[Axis];
 			}

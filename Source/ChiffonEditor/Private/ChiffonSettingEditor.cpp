@@ -899,6 +899,10 @@ void FChiffonSettingEditor::UpdateMotionPreview()
 		return;
 	}
 
+	if (ClothPreview != EChiffonClothPreview::Off) PreviewGuardWarning = FText::GetEmpty();
+	PreviewGuard.Reset();
+	GuardSource.Reset();
+
 	// Animation: single-node playback of the chosen asset, or the reference pose.
 	UAnimSingleNodeInstance* Single = PreviewComponent->GetSingleNodeInstance();
 	if (!Single || Single->GetCurrentAsset() != PreviewAnimation)
@@ -963,9 +967,10 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 {
 	if (UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance())
 	{
-		Instance->SetCollectPreviewPerformance(bShowPerformance && ClothPreview != EChiffonClothPreview::Off);
+		Instance->SetCollectPreviewPerformance((bShowPerformance || bAutoDisableHeavyCloth) && ClothPreview != EChiffonClothPreview::Off);
 	}
 	UpdatePerformanceHistory();
+	UpdatePreviewGuard();
 	if (RebuildDueTime > 0.0 && FPlatformTime::Seconds() >= RebuildDueTime && !bStroking && !bStrengthSliding && !(GEditor && GEditor->IsTransactionActive()))
 	{
 		RebuildPreviewCache();
@@ -3235,10 +3240,20 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPostProcessNotification()
 	};
 	return SNew(SBorder)
 		.BorderImage(FAppStyle::GetBrush("AnimViewport.Notification.Warning"))
-		.Visibility_Lambda([GetBlueprint]() { return GetBlueprint() ? EVisibility::Visible : EVisibility::Collapsed; })
+		.Visibility_Lambda([this, GetBlueprint]() { return !bPostProcessNotificationDismissed && GetBlueprint() ? EVisibility::Visible : EVisibility::Collapsed; })
 		.Padding(4.0f)
 		[
 			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(0, 0, 4, 0)
+			[
+				SNew(SButton).ButtonStyle(FAppStyle::Get(), "AnimViewport.Notification.CloseButton")
+				.ToolTipText(LOCTEXT("DismissPostProcessNotification", "Dismiss this notification."))
+				.OnClicked_Lambda([this]()
+				{
+					bPostProcessNotificationDismissed = true;
+					return FReply::Handled();
+				})
+			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 4, 0)
 			[
 				SNew(STextBlock).TextStyle(FAppStyle::Get(), "AnimViewport.MessageText")
@@ -3430,7 +3445,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 		+ SWrapBox::Slot().Padding(FMargin(12, 2, 0, 2)).VAlign(VAlign_Center)
 		[
 			SNew(SCheckBox)
-			.ToolTipText(LOCTEXT("ShowGPUTimeTip", "Shows this character's Chiffon GPU time, particle count and 10-second history inside the preview. Average and peak are sampled every half second, including all swings, skinning and output. The graph marks the 5 ms target. Off also stops GPU timing."))
+			.ToolTipText(LOCTEXT("ShowGPUTimeTip", "Shows this character's Chiffon GPU time, particle count and 10-second history inside the preview. Average and peak are sampled every half second, including all swings, skinning and output. The graph marks the 5 ms target. Timing continues while Auto Disable Heavy Cloth is enabled."))
 			.IsChecked_Lambda([this]() { return bShowPerformance ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
 			{
@@ -3438,12 +3453,31 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 				if (!bShowPerformance) PerformanceHistory.Reset();
 				if (UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance())
 				{
-					Instance->SetCollectPreviewPerformance(bShowPerformance && ClothPreview != EChiffonClothPreview::Off);
+					Instance->SetCollectPreviewPerformance((bShowPerformance || bAutoDisableHeavyCloth) && ClothPreview != EChiffonClothPreview::Off);
 				}
 				RedrawPreview();
 			})
 			[SNew(STextBlock).Text(LOCTEXT("ShowGPUTime", "Show GPU Time"))]
 		]
+		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
+		[
+			SNew(SCheckBox)
+			.ToolTipText(LOCTEXT("AutoDisableHeavyClothTip", "Warns and turns off cloth when its average GPU time stays at or above 1 second for 5 seconds. Enabled each time this editor opens. Requires GPU timing support."))
+			.IsChecked_Lambda([this]() { return bAutoDisableHeavyCloth ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+			{
+				bAutoDisableHeavyCloth = State == ECheckBoxState::Checked;
+				PreviewGuard.Reset();
+				GuardSource.Reset();
+			})
+			[SNew(STextBlock).Text(LOCTEXT("AutoDisableHeavyCloth", "Auto Disable Heavy Cloth"))]
+		]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+		[
+			SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FLinearColor(1.0f, 0.6f, 0.1f))
+			.Visibility_Lambda([this]() { return PreviewGuardWarning.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+			.Text_Lambda([this]() { return PreviewGuardWarning; })
 		]
 	];
 }
@@ -3610,6 +3644,30 @@ UChiffonDeformerInstance* FChiffonSettingEditor::GetPreviewDeformerInstance() co
 {
 	UMeshDeformerInstance* Instance = PreviewComponent ? PreviewComponent->GetMeshDeformerInstanceForLOD(LOD) : nullptr;
 	return Instance ? Cast<UChiffonDeformerInstance>(Instance->GetInstanceForSourceDeformer()) : nullptr;
+}
+
+void FChiffonSettingEditor::UpdatePreviewGuard()
+{
+	UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance();
+	if (!bAutoDisableHeavyCloth || ClothPreview == EChiffonClothPreview::Off || !Instance)
+	{
+		PreviewGuard.Reset();
+		GuardSource.Reset();
+		return;
+	}
+	if (GuardSource.Get() != Instance)
+	{
+		PreviewGuard.Reset();
+		GuardSource = Instance;
+	}
+	if (PreviewGuard.Observe(Instance->GetPreviewPerformance(), FPlatformTime::Seconds()))
+	{
+		PreviewGuardWarning = LOCTEXT("ClothAutoDisabledWarning", "Cloth preview was turned off: its average GPU time stayed at or above 1 second for 5 seconds. Reduce the load, then enable With Cloth to retry. Auto Disable Heavy Cloth can be unchecked to bypass this protection.");
+		ClothPreview = EChiffonClothPreview::Off;
+		bClothInNormalView = false;
+		UpdateMotionPreview();
+		RedrawPreview();
+	}
 }
 
 void FChiffonSettingEditor::UpdatePerformanceHistory()

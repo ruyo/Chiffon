@@ -4,7 +4,7 @@
 namespace
 {
 const FGuid ChiffonSettingVersion(0xDDAE15C3, 0x94F74481, 0xA5840239, 0x0C1A5BE7);
-FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 3, TEXT("ChiffonSetting"));
+FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 4, TEXT("ChiffonSetting"));
 }
 
 void UChiffonSetting::Serialize(FArchive& Ar)
@@ -28,6 +28,12 @@ void UChiffonSetting::Serialize(FArchive& Ar)
 	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 3)
 	{
 		MaxDistance = 10.0f;
+	}
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 4)
+	{
+		// Preserve defaults omitted by existing assets; saved overrides load below.
+		bSelfCollision = false;
+		bContinuousCollisionDetection = true;
 	}
 	Super::Serialize(Ar);
 }

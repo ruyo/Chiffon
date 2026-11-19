@@ -13,6 +13,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonAnimationScrubTest, "Chiffon.Editor.Ani
 bool FChiffonAnimationScrubTest::RunTest(const FString& Parameters)
 {
 	FChiffonSettingEditor Editor;
+	TestTrue(TEXT("New preview enables cloth"), Editor.ClothPreview == EChiffonClothPreview::Simulated && Editor.bClothInNormalView);
+	TestTrue(TEXT("New preview enables overload protection"), Editor.bAutoDisableHeavyCloth);
+	TestFalse(TEXT("New preview shows post-process notification"), Editor.bPostProcessNotificationDismissed);
 	Editor.Deformer = NewObject<UChiffonDeformer>();
 	// Balance the toolkit destructor without opening an editor window.
 	GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->NotifyAssetOpened(Editor.Deformer, &Editor);
@@ -76,6 +79,8 @@ bool FChiffonAnimationScrubTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Seek clamps end"), Editor.GetAnimationPosition(), 2.0f);
 	TestFalse(TEXT("New deformer uses Jacobi"), NewObject<UChiffonDeformer>()->bUseColoredSolver);
 	TestEqual(TEXT("New swing distance"), NewObject<UChiffonSetting>()->MaxDistance, 50.0f);
+	TestTrue(TEXT("New swing enables self collision"), NewObject<UChiffonSetting>()->bSelfCollision);
+	TestFalse(TEXT("New swing disables cloth CCD"), NewObject<UChiffonSetting>()->bContinuousCollisionDetection);
 	return true;
 }
 #endif

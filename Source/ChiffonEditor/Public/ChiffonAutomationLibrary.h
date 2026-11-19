@@ -64,6 +64,8 @@ struct FChiffonPreviewOptions
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon") bool bPostProcessEnabled = true;
 	/** Enable asynchronous Chiffon GPU timing; allow warmup before collecting samples. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon") bool bCollectPerformance = false;
+	/** Disable cloth after average GPU time stays at or above 1000 ms for 5 seconds. Resets to true on editor open. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon") bool bAutoDisableHeavyCloth = true;
 	/** Side-to-side translation amplitude in centimeters. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon", meta=(ClampMin="0", ClampMax="100")) float SwayAmplitude = 0;
 	/** Seconds per sway cycle. */

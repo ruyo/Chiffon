@@ -100,6 +100,7 @@ FChiffonPreviewOptions UChiffonAutomationLibrary::GetPreview(UChiffonDeformer* D
 	Result.FOV = Editor->GetPreviewFOV();
 	Result.bPostProcessEnabled = Editor->PreviewComponent && !Editor->PreviewComponent->GetDisablePostProcessBlueprint();
 	Result.bCollectPerformance = Editor->bShowPerformance;
+	Result.bAutoDisableHeavyCloth = Editor->bAutoDisableHeavyCloth;
 	Result.SwayAmplitude = Editor->SwayAmplitude;
 	Result.SwayPeriod = Editor->SwayPeriod;
 	return Result;
@@ -147,6 +148,7 @@ FChiffonPreviewOptions UChiffonAutomationLibrary::ConfigurePreview(UChiffonDefor
 	Editor->SwayAmplitude = Options.SwayAmplitude;
 	Editor->SwayPeriod = Options.SwayPeriod;
 	Editor->bShowPerformance = Options.bCollectPerformance;
+	Editor->bAutoDisableHeavyCloth = Options.bAutoDisableHeavyCloth;
 	if (!Options.bCollectPerformance) Editor->PerformanceHistory.Reset();
 	Editor->PreviewComponent->SetDisablePostProcessBlueprint(!Options.bPostProcessEnabled);
 	Editor->CompareComponent->SetDisablePostProcessBlueprint(!Options.bPostProcessEnabled);

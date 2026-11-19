@@ -70,6 +70,20 @@ class ChiffonToolTests(ToolCallTestCase):
         self.assertTrue(self.call('save_assets', {'asset_paths':[self.deformer.get_path_name()]}, 'editor_toolset.toolsets.asset.AssetTools'))
         self.assertFalse(self.call('get_state', {'deformer': self.ref(self.deformer)})['bUnsaved'])
 
+    def test_preview_guard_resets_on_reopen(self):
+        options = ChiffonTools.get_preview(self.deformer)
+        options.set_editor_property('auto_disable_heavy_cloth', False)
+        options.set_editor_property('mode', unreal.ChiffonPreviewMode.NORMAL)
+        got = ChiffonTools.configure_preview(self.deformer, options)
+        self.assertFalse(got.get_editor_property('auto_disable_heavy_cloth'))
+        self.assertEqual(got.get_editor_property('mode'), unreal.ChiffonPreviewMode.NORMAL)
+        self.assertTrue(self.call('save_assets', {'asset_paths': [self.deformer.get_path_name()]}, 'editor_toolset.toolsets.asset.AssetTools'))
+        self.editors.close_all_editors_for_asset(self.deformer)
+        self.assertTrue(self.editors.open_editor_for_assets([self.deformer]))
+        reopened = ChiffonTools.get_preview(self.deformer)
+        self.assertTrue(reopened.get_editor_property('auto_disable_heavy_cloth'))
+        self.assertEqual(reopened.get_editor_property('mode'), unreal.ChiffonPreviewMode.WITH_CLOTH)
+
     def test_preview_roundtrip_and_reset(self):
         options = ChiffonTools.get_preview(self.deformer)
         options.set_editor_property('fov', 60.0)
