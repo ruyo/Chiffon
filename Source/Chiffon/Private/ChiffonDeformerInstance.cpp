@@ -24,6 +24,7 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 	Frame.TeleportDistance = Deformer.TeleportDistance;
 	Frame.Iterations = FMath::Clamp(Deformer.SolverIterations, 1, 32);
 	Frame.bColored = Deformer.bUseColoredSolver;
+	Frame.bLargeEdgeCandidateLists = Deformer.bLargeEdgeCandidateLists;
 	const USkeletalMesh* BodyMesh = nullptr;
 	for (const UChiffonCookCache* Cache : Deformer.CookCaches)
 	{
@@ -95,7 +96,7 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 			}
 		}
 		Frame.Thickness.Add(FMath::Max(0.f, Setting->CollisionThickness));
-		Frame.EdgeContacts.Add(Setting->bEdgeCollision ? 1 : 0);
+		Frame.EdgeContacts.Add(Setting->bEdgeCollision ? (Setting->bEdgeContactsBordersOnly ? 2 : 1) : 0);
 		Frame.ContinuousContacts.Add(Setting->bContinuousCollisionDetection ? 1 : 0);
 		Frame.TetherSlack.Add(Setting->bUseTethers ? FMath::Max(0.f, Setting->MaxStretch) : -1.f);
 		Frame.ShapeStiffness.Add(FMath::IsFinite(Setting->ShapeStiffness) ? FMath::Clamp(Setting->ShapeStiffness, 0.f, 1.f) : 0.f);

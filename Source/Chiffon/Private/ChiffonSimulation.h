@@ -19,6 +19,8 @@ struct FChiffonStaticBuffers
 {
 	TRefCountPtr<FRDGPooledBuffer> ShapeRanges;
 	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves;
+	/** Per constraint: 1 = a border or fold edge (queries when its group uses Borders and Folds Only). */
+	TRefCountPtr<FRDGPooledBuffer> EdgeQueryFlags;
 	uint32 EdgeLeafCount = 0, EdgeLeafBase = 1;
 	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
 	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, FaceEdges, UV, Corners, CornerRanges;
@@ -65,8 +67,21 @@ struct FChiffonSimulationData
 	mutable TWeakPtr<FChiffonStaticBuffers, ESPMode::ThreadSafe> GPU;
 };
 
+#if WITH_DEV_AUTOMATION_TESTS
+/** Optional per-dispatch timestamps; the diagnostic owns these until the GPU completes. */
+struct FChiffonPassTiming
+{
+	FRenderQueryPoolRHIRef Pool;
+	TArray<FRHIPooledRenderQuery> Queries;
+	TArray<int32> Types;
+};
+#endif
+
 struct FChiffonFrame
 {
+#if WITH_DEV_AUTOMATION_TESTS
+	FChiffonPassTiming* PassTiming = nullptr;
+#endif
 #if WITH_EDITOR
 	bool bCollectPreviewPerformance = false;
 #endif
@@ -75,11 +90,13 @@ struct FChiffonFrame
 	float TeleportDistance = 0;
 	int32 Iterations = 1;
 	bool bColored = false;
+	/** Edge contact candidate lists of 256 instead of 64 per edge (fewer edges fall back to the serial search). */
+	bool bLargeEdgeCandidateLists = true;
 	TArray<FVector4f> Capsules;
 	TArray<FVector4f> MotionGroups;
 	TArray<FVector4f> SolverGroups;
 	TArray<float> Thickness;
-	/** Per group: 1 = its edges are also tested against cloth edges. */
+	/** Per group: 0 = no edge contacts, 1 = every edge is tested against cloth edges, 2 = only border and fold edges. */
 	TArray<uint32> EdgeContacts;
 	/** Per group: enable continuous cloth contacts. Empty retains the default (enabled). */
 	TArray<uint32> ContinuousContacts;
@@ -156,7 +173,7 @@ struct FChiffonSimulationState
 TSharedPtr<const FChiffonInstanceData, ESPMode::ThreadSafe> BuildChiffonInstanceData(
 	const UChiffonDeformer* Deformer, const USkinnedMeshComponent* Component);
 
-/** Returns whether a teleport reset occurred. Optional diagnostic output is 13 uint counters (contacts then candidate-cache work). */
+/** Returns whether a teleport reset occurred. Optional diagnostic output is 18 uint counters (contacts, legacy/edge work, then conservative cloth-cache work). */
 bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel,
 	FChiffonSimulationState& State, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
 	FRDGBufferRef SkinPositions, FRDGBufferRef OutputPositions, FRDGBufferRef OutputTangents, FRDGBufferRef BoneRows,

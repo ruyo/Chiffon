@@ -525,7 +525,9 @@ bool FChiffonSettingEditor::SavePreviewImage(const FString& Path, FString& OutIn
 
 void FChiffonSettingEditor::SetView(EChiffonMaskView NewView)
 {
+	if (bStroking) EndStroke();
 	View = NewView;
+	ClearHover();
 	if (View == EChiffonMaskView::Layer)
 	{
 		// The layer's own value is computed on demand.
@@ -533,6 +535,7 @@ void FChiffonSettingEditor::SetView(EChiffonMaskView NewView)
 		RefreshMask();
 		return;
 	}
+	UpdateMotionPreview();
 	RebuildOverlayColors();
 }
 
@@ -859,7 +862,8 @@ void FChiffonSettingEditor::RedrawPreview()
 
 bool FChiffonSettingEditor::IsMotionPreview() const
 {
-	return ClothPreview != EChiffonClothPreview::Off || PreviewAnimation != nullptr || SwayAmplitude > 0.0f;
+	return View == EChiffonMaskView::Model &&
+		(ClothPreview != EChiffonClothPreview::Off || (!bReferencePose && PreviewAnimation != nullptr) || SwayAmplitude > 0.0f);
 }
 
 void FChiffonSettingEditor::SetMotionPreview(EChiffonClothPreview NewMode, UAnimationAsset* NewAnimation, float NewSwayAmplitude, float NewAnimationSpeed)
@@ -874,7 +878,7 @@ void FChiffonSettingEditor::SetMotionPreview(EChiffonClothPreview NewMode, UAnim
 	bReferencePose = NewAnimation == nullptr;
 	SwayAmplitude = FMath::Max(0.0f, NewSwayAmplitude);
 	bAnimationPlaying = true;
-	UpdateMotionPreview();
+	SetView(EChiffonMaskView::Model);
 	RestartSimulation();
 }
 
@@ -915,7 +919,7 @@ void FChiffonSettingEditor::UpdateMotionPreview()
 
 	// Cloth: the character's own deformer runs on the preview.
 	const bool bCanSimulate = Cache && Cache->Mesh == Mesh && Cache->LOD == LOD && !Cache->BuiltSettings.IsEmpty();
-	const bool bSimulate = bCanSimulate && ClothPreview != EChiffonClothPreview::Off;
+	const bool bSimulate = View == EChiffonMaskView::Model && bCanSimulate && ClothPreview != EChiffonClothPreview::Off;
 	if (bSimulate)
 	{
 		if (DeformerState != 1 || DeformerMesh != Mesh)
@@ -935,7 +939,7 @@ void FChiffonSettingEditor::UpdateMotionPreview()
 	bWasMotionPreview = IsMotionPreview();
 
 	// Side by side: a plain copy following the same pose; simulated on the screen-right, plain on the screen-left.
-	const bool bCompare = ClothPreview == EChiffonClothPreview::SideBySide;
+	const bool bCompare = View == EChiffonMaskView::Model && ClothPreview == EChiffonClothPreview::SideBySide;
 	CompareComponent->SetVisibility(bCompare);
 	CompareComponent->SetLeaderPoseComponent(bCompare ? PreviewComponent.Get() : nullptr);
 	CompareOffset = FVector::ZeroVector;
@@ -957,7 +961,7 @@ void FChiffonSettingEditor::PlaceComponents()
 	{
 		return;
 	}
-	const FVector Sway = SwayAmplitude > 0.0f
+	const FVector Sway = View == EChiffonMaskView::Model && SwayAmplitude > 0.0f
 		? SwayAxis * (SwayAmplitude * FMath::Sin(UE_TWO_PI * SwayTime / FMath::Max(SwayPeriod, 0.1f)))
 		: FVector::ZeroVector;
 	PreviewComponent->SetWorldLocation(Sway + CompareOffset);
@@ -981,7 +985,7 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 		// Sway was turned on or off from its spin box: switch between the mask overlay and the posed model.
 		UpdateMotionPreview();
 	}
-	if (bAnimationPlaying && !bAnimationScrubbing && SwayAmplitude > 0.0f)
+	if (View == EChiffonMaskView::Model && bAnimationPlaying && !bAnimationScrubbing && SwayAmplitude > 0.0f)
 	{
 		SwayTime += DeltaSeconds;
 	}
@@ -1022,7 +1026,7 @@ void FChiffonSettingEditor::EndAnimationScrub()
 
 void FChiffonSettingEditor::UpdatePreviewPlayback()
 {
-	const bool bForceReference = bReferencePose || !PreviewAnimation;
+	const bool bForceReference = View != EChiffonMaskView::Model || bReferencePose || !PreviewAnimation;
 	for (USkeletalMeshComponent* Component : {PreviewComponent.Get(), CompareComponent.Get()})
 	{
 		if (Component && bool(Component->bForceRefpose) != bForceReference)
@@ -1114,7 +1118,7 @@ void FChiffonSettingEditor::DrawHud(FCanvas& Canvas) const
 		Canvas.DrawShadowedString(10.0, Y, Text.ToString(), Font, FLinearColor::White);
 		Y += 16.0;
 	};
-	if (bShowPerformance)
+	if (bShowPerformance && View == EChiffonMaskView::Model)
 	{
 		TArray<FString> Lines;
 		GetPerformanceText().ToString().ParseIntoArrayLines(Lines);
@@ -1150,7 +1154,7 @@ void FChiffonSettingEditor::DrawHud(FCanvas& Canvas) const
 		}
 		Line(LOCTEXT("PickHelp", "Click: add or remove the bone under the mouse   Shift: with the bones below it   Alt + drag / right drag: camera"));
 	}
-	if (ClothPreview == EChiffonClothPreview::SideBySide)
+	if (View == EChiffonMaskView::Model && ClothPreview == EChiffonClothPreview::SideBySide)
 	{
 		Line(LOCTEXT("HudSideBySide", "Left: normal skinning   Right: simulated"));
 	}
@@ -2011,14 +2015,13 @@ void FChiffonSettingEditor::ToggleSolo(int32 Index)
 	if (View == EChiffonMaskView::Layer && SoloLayer == Index)
 	{
 		SoloLayer = INDEX_NONE;
-		View = EChiffonMaskView::FinalMask;
+		SetView(EChiffonMaskView::FinalMask);
 	}
 	else
 	{
 		SoloLayer = Index;
-		View = EChiffonMaskView::Layer;
+		SetView(EChiffonMaskView::Layer);
 	}
-	RefreshMask();
 }
 
 FReply FChiffonSettingEditor::ImportPaintFromVertexColors()
@@ -3121,18 +3124,18 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 			.MaxSegmentsPerLine(3)
 			.Value_Lambda([this]() { return View; })
 			.OnValueChanged_Lambda([this](EChiffonMaskView NewView) { SetView(NewView); })
+			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::Model).Text(LOCTEXT("ViewModel", "Model"))
+				.ToolTip(LOCTEXT("ViewModelTip", "The mesh with its own materials."))
+			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::Selection).Text(LOCTEXT("ViewSelection", "Simulated"))
+				.ToolTip(LOCTEXT("ViewSelectionTip", "Which vertices this setting simulates."))
+			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::SkinWeight).Text(LOCTEXT("ViewWeight", "Skin Weight"))
+				.ToolTip(LOCTEXT("ViewWeightTip", "Summed skin weight of the bones of the first Skin Weight layer, or of Only Vertices Weighted To."))
 			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::FinalMask).Text(LOCTEXT("ViewFinal", "Final Mask"))
 				.ToolTip(LOCTEXT("ViewFinalTip", "Pin mask after all layers. This is what the simulation uses."))
 			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::PresetMask).Text(LOCTEXT("ViewPreset", "Presets Only"))
 				.ToolTip(LOCTEXT("ViewPresetTip", "Pin mask from the non-painted layers only."))
 			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::Layer).Text(LOCTEXT("ViewLayer", "Selected Layer"))
 				.ToolTip(LOCTEXT("ViewLayerTip", "The value of one layer alone, before it is combined. The eye button of a layer chooses it."))
-			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::Selection).Text(LOCTEXT("ViewSelection", "Simulated"))
-				.ToolTip(LOCTEXT("ViewSelectionTip", "Which vertices this setting simulates."))
-			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::SkinWeight).Text(LOCTEXT("ViewWeight", "Skin Weight"))
-				.ToolTip(LOCTEXT("ViewWeightTip", "Summed skin weight of the bones of the first Skin Weight layer, or of Only Vertices Weighted To."))
-			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::Model).Text(LOCTEXT("ViewModel", "Model"))
-				.ToolTip(LOCTEXT("ViewModelTip", "The mesh with its own materials."))
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 8)
 		[
@@ -3298,6 +3301,8 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 {
 	const FMargin Gap(0, 2, 12, 2);
 	return SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder"))).Padding(FMargin(8, 4))
+		.IsEnabled_Lambda([this]() { return View == EChiffonMaskView::Model; })
+		.ToolTipText(LOCTEXT("MaskPausesMotion", "Mask views pause animation and cloth for editing. Select Model to resume the preview."))
 	[
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()

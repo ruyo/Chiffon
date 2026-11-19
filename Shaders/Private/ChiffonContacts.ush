@@ -64,9 +64,31 @@ bool SweepPointTriangle(float3 X0,float3 X1,float3 A0,float3 A1,float3 B0,float3
 	}
 	return false;
 }
+// A common reference epoch bounds relative motion by Margin: each particle and
+// both endpoints of every target sweep move at most Margin/2. Cache all faces
+// whose swept AABB overlaps the expanded query, before any geometric rejection.
+// Reference snapshots and lists live only inside this frame's RDG graph.
+bool ContactNeighbor(uint I, uint PA, uint PB, uint PC)
+{
+	uint2 Adj = ShapeRanges[I];
+	for (uint J = 0; J < Adj.y; ++J)
+	{
+		FConstraint E = Constraints[Adjacency[Adj.x + J] / 2];
+		uint Other = E.Indices.x == I ? E.Indices.y : E.Indices.x;
+		if (Other == PA || Other == PB || Other == PC) return true;
+	}
+	return false;
+}
 void BuildClothContacts(uint I)
 {
 	if (I >= NumParticles) return;
+	uint CacheBase = I * (ContactCacheCapacity + 1);
+	bool WriteCache = false;
+	uint BuildCount = 0;
+#if CJ_CONTACT_CACHE
+	WriteCache = ContactCacheMotionRead[0] != 0;
+	if (WriteCache) ContactCacheLists[CacheBase] = 0;
+#endif
 	uint Chosen[CHIFFON_CONTACT_SLOTS]; float Scores[CHIFFON_CONTACT_SLOTS]; float4 Normals[CHIFFON_CONTACT_SLOTS]; float3 Barys[CHIFFON_CONTACT_SLOTS];
 	[unroll] for (uint K=0; K<CHIFFON_CONTACT_SLOTS; ++K) { Chosen[K]=0xffffffffu; Scores[K]=1.e30; }
 	uint G=Meta[I].y;
@@ -76,7 +98,18 @@ void BuildClothContacts(uint I)
 	if (Active(I) && InvMass(I)>0 && Radius>0)
 	{
 		if (CountContacts) InterlockedAdd(ContactTotals[5],1);
-		uint Levels=~Heads[HashMask+1];
+		bool UseCache = false;
+		bool CacheAvailable = false;
+		uint CachedCount = 0;
+#if CJ_CONTACT_CACHE
+		CacheAvailable = !WriteCache && ContactCacheLists[CacheBase] <= ContactCacheCapacity;
+		UseCache = CacheAvailable && ContactCacheValidate == 0;
+		CachedCount = UseCache ? ContactCacheLists[CacheBase] : 0;
+		if (CountContacts && CacheAvailable) InterlockedAdd(ContactTotals[14], 1);
+		if (CountContacts && WriteCache) InterlockedAdd(ContactTotals[13], 1);
+		if (CountContacts && !WriteCache && !CacheAvailable) InterlockedAdd(ContactTotals[16], 1);
+#endif
+		uint Levels = UseCache ? 1u : ~Heads[HashMask+1];
 		while (Levels != 0)
 		{
 			uint L=firstbitlow(Levels); Levels &= Levels-1;
@@ -88,14 +121,14 @@ void BuildClothContacts(uint I)
 			Next=float3(Step.x!=0?Next.x:1.e30,Step.y!=0?Next.y:1.e30,Step.z!=0?Next.z:1.e30);
 			while (true)
 			{
-			uint Node=Heads[CellHash(Cell,L)];
+			uint Node = UseCache ? (CachedCount > 0 ? 0u : 0xffffffffu) : Heads[CellHash(Cell,L)];
 			while (Node!=0xffffffffu)
 			{
-				uint Current=Node; Node=Links[Node];
+				uint Current=Node; Node = UseCache ? (Node + 1 < CachedCount ? Node + 1 : 0xffffffffu) : Links[Node];
 				if (CountContacts) InterlockedAdd(ContactTotals[7],1);
 				// Reject hash aliases and duplicate entries before loading geometry.
-				if (any(HashCells[Current]!=int4(Cell,L))) continue;
-				uint Face=Current/8; uint4 F=Faces[Face];
+				if (!UseCache && any(HashCells[Current]!=int4(Cell,L))) continue;
+				uint Face = UseCache ? ContactCacheLists[CacheBase + 1 + Current] : Current / 8; uint4 F=Faces[Face];
 				if (!ClothFace(F) || CollisionRules[G*(GroupCount+2)+F.w]==0) continue;
 				uint PA=uint(Mapping[F.x]), PB=uint(Mapping[F.y]), PC=uint(Mapping[F.z]);
 				if (I==PA || I==PB || I==PC) continue;
@@ -103,6 +136,22 @@ void BuildClothContacts(uint I)
 				float3 OldA=FacePrevious[3*Face].xyz, OldB=FacePrevious[3*Face+1].xyz, OldC=FacePrevious[3*Face+2].xyz;
 				float3 Lo=min(min(A,min(B,C)),min(OldA,min(OldB,OldC)))-Radius;
 				float3 Hi=max(max(A,max(B,C)),max(OldA,max(OldB,OldC)))+Radius;
+#if CJ_CONTACT_CACHE
+				if (any(max(X, X0) < Lo - ContactCacheMargin) || any(min(X, X0) > Hi + ContactCacheMargin)) continue;
+				if (!UseCache && ContactNeighbor(I, PA, PB, PC)) continue;
+				if (WriteCache && BuildCount <= ContactCacheCapacity)
+				{
+					bool Duplicate = false;
+					if (any(Cell != int3(floor(X0 / CellSize))))
+						for (uint J = 0; J < BuildCount; ++J) Duplicate |= ContactCacheLists[CacheBase + 1 + J] == Face;
+					if (!Duplicate)
+					{
+						if (BuildCount < ContactCacheCapacity) ContactCacheLists[CacheBase + 1 + BuildCount] = Face;
+						else if (CountContacts) InterlockedAdd(ContactTotals[15], 1);
+						++BuildCount;
+					}
+				}
+#endif
 				if (any(max(X,X0)<Lo) || any(min(X,X0)>Hi)) continue;
 				float3 RN=cross(B-A,C-A); float NL=length(RN);
 				if (NL<1.e-8) continue;
@@ -112,9 +161,10 @@ void BuildClothContacts(uint I)
 				bool Swept=false;
 				if (CCD) Swept=SweepPointTriangle(X0,X,OldA,A,OldB,B,OldC,C,TOI,SweepBary,SweepNormal);
 				if (Distance>=Radius && !Swept) continue;
+#if !CJ_CONTACT_CACHE
 				// Adjacent mesh edges are structural constraints, never contacts.
 				bool Neighbor=false; uint4 Adj=Ranges[I];
-				for (uint J=0; J<Adj.y; ++J)
+				for (uint J=0; !UseCache && J<Adj.y; ++J)
 				{
 					FConstraint E=Constraints[Adjacency[Adj.x+J]/4];
 					if (E.Rest.y!=0) continue;
@@ -122,6 +172,7 @@ void BuildClothContacts(uint I)
 					Neighbor |= Other==PA || Other==PB || Other==PC;
 				}
 				if (Neighbor) continue;
+#endif
 				float3 RA=RestPositions[PA], RB=RestPositions[PB], RC=RestPositions[PC];
 				float3 RestDelta=RestPositions[I]-ClosestTriangle(RestPositions[I],RA,RB,RC);
 				float RestDistance=length(RestDelta);
@@ -146,6 +197,14 @@ void BuildClothContacts(uint I)
 				if (Swept) { N=SweepNormal; Bary=SweepBary; Q=A*Bary.x+B*Bary.y+C*Bary.z; D=X-Q; }
 				float Depth=Gap-dot(D,N);
 				if (Depth<=0 && !Swept) continue;
+#if CJ_CONTACT_CACHE
+				if (ContactCacheValidate != 0 && CacheAvailable && CountContacts)
+				{
+					bool Found = false;
+					for (uint J = 0; J < ContactCacheLists[CacheBase]; ++J) Found |= ContactCacheLists[CacheBase + 1 + J] == Face;
+					if (!Found) InterlockedAdd(ContactTotals[17], 1);
+				}
+#endif
 				float Score=Swept ? -100000+TOI : -Depth;
 				uint Slot=CHIFFON_CONTACT_SLOTS; float Worst=-1.e30; uint WorstSlot=0;
 				// Reduce only adjacent, similarly oriented triangles of the same patch.
@@ -170,7 +229,7 @@ void BuildClothContacts(uint I)
 					[unroll] for (uint K=0; K<4; ++K) if (ContactMass(P[K])>0) InterlockedMin(ContactTimes[P[K]],asuint(SafeTime));
 				}
 			}
-			if (all(Cell==EndCell)) break;
+			if (UseCache || all(Cell==EndCell)) break;
 			// Completed axes must not step past EndCell at a boundary tie. Each
 			// remaining step then moves one cell closer to the destination.
 			Next=float3(Cell.x==EndCell.x?1.e30:Next.x,Cell.y==EndCell.y?1.e30:Next.y,Cell.z==EndCell.z?1.e30:Next.z);
@@ -179,6 +238,9 @@ void BuildClothContacts(uint I)
 			}
 		}
 	}
+#if CJ_CONTACT_CACHE
+	if (WriteCache) ContactCacheLists[CacheBase] = BuildCount;
+#endif
 	[unroll] for (uint K=0; K<CHIFFON_CONTACT_SLOTS; ++K)
 	{
 		uint Slot=K*NumParticles+I;

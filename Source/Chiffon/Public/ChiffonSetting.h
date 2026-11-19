@@ -305,4 +305,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Edge Contacts",
 		ToolTip="Also keeps the edges of this swing from crossing the edges of the cloth it collides with (itself with Self Collision, and the checked swings). Helps coarse meshes that still pass through. Costs much more GPU time than Self Collision alone."))
 	bool bEdgeCollision = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Borders and Folds Only", EditCondition="bEdgeCollision",
+		ToolTip="Edge Contacts: only the border edges (hems, openings) and the edges of sharp folds look for crossing edges. Much cheaper; flat inner areas rely on the particle-triangle contacts. Changing this does not require rebuilding the cache."))
+	bool bEdgeContactsBordersOnly = false;
 };

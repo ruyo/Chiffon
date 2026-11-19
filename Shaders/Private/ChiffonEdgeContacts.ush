@@ -104,12 +104,12 @@ bool EdgeKeyLess(uint2 A,uint2 B)
 void BuildEdgeContacts(uint I)
 {
 	if (I>=NumConstraints) return;
-	if (EdgeCandidateCapacity>0) { if (EdgeCandidateCounts[I]<=EdgeCandidateCapacity) return; }
+	if (EdgeCandidateCapacity>0 && EdgeCandidateCounts[I]!=0xffffffffu) return; // Only overflowing lists.
 	[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K) EdgeContactParticles[K*NumConstraints+I]=0xffffffffu;
 	FConstraint Edge=Constraints[I];
 	if (Edge.Rest.y!=0) return;
 	uint A=Edge.Indices.x, B=Edge.Indices.y, G=Meta[A].y;
-	if (EdgeContacts[G]==0 || ContactMass(A)+ContactMass(B)<=0) return;
+	if (!EdgeQueries(G,EdgeQueryFlags[I]!=0) || ContactMass(A)+ContactMass(B)<=0) return;
 	bool CCD=ContinuousContacts[G]!=0;
 	float3 A1=Positions[A].xyz, B1=Positions[B].xyz;
 	float3 A0=CCD?PreviousPositions[A].xyz:A1, B0=CCD?PreviousPositions[B].xyz:B1;
@@ -145,7 +145,7 @@ void BuildEdgeContacts(uint I)
 					uint Next=(E+1)%3, C=Corners[E], D=Corners[Next];
 					if (A==C || A==D || B==C || B==D) continue;
 					uint TG=Meta[C].y;
-					bool OtherQueries=EdgeContacts[TG]!=0 && ContactMass(C)+ContactMass(D)>0 && CollisionRules[TG*(GroupCount+2)+G+1]!=0;
+					bool OtherQueries=EdgeQueries(TG,(FaceEdges[Face]&(8u<<E))!=0) && ContactMass(C)+ContactMass(D)>0 && CollisionRules[TG*(GroupCount+2)+G+1]!=0;
 					uint2 SourceKey=uint2(min(A,B),max(A,B)), TargetKey=uint2(min(C,D),max(C,D));
 					// Give the continuous query ownership when only one group enables CCD.
 					bool OtherCCD=ContinuousContacts[TG]!=0;
@@ -175,22 +175,28 @@ void BuildEdgeContacts(uint I)
 }
 
 #if CJ_PASS == 34
-groupshared float EdgeScores[CHIFFON_THREAD_GROUP_SIZE];
-groupshared uint2 EdgeKeys[CHIFFON_THREAD_GROUP_SIZE];
+groupshared float EdgeScores[CHIFFON_EDGE_MAX_CANDIDATES];
+groupshared uint2 EdgeKeys[CHIFFON_EDGE_MAX_CANDIDATES];
 groupshared uint EdgeWinners[CHIFFON_EDGE_CONTACT_SLOTS];
+// One workgroup per source edge. Each lane scores every CHIFFON_THREAD_GROUP_SIZE-th candidate, so a list can
+// be longer than the group; the lanes of the winners evaluate them again to write the contacts.
+uint2 EdgeCandidateAt(uint I,uint J)
+{
+	return J<EdgeCandidateCapacity ? EdgeCandidates[I*EdgeCandidateCapacity+J] : EdgeCandidatePool[EdgePoolIndex[I]*(CHIFFON_EDGE_MAX_CANDIDATES-EdgeCandidateCapacity)+J-EdgeCandidateCapacity];
+}
 void BuildParallelEdgeContacts(uint I,uint Lane)
 {
 	if (I>=NumConstraints) return;
 	uint Count=EdgeCandidateCounts[I];
-	if (Count==0 || Count>EdgeCandidateCapacity) return; // Uniform for the entire group.
-	uint2 Source=Constraints[I].Indices.xy, Target=0;
-	float4 W=0,Plane=0; float Score=1.e30;
-	if (Lane<Count)
+	if (Count==0 || Count==0xffffffffu) return; // Uniform for the entire group; overflow is serial.
+	uint2 Source=Constraints[I].Indices.xy;
+	for (uint J=Lane; J<Count; J+=CHIFFON_THREAD_GROUP_SIZE)
 	{
-		Target=EdgeCandidates[I*EdgeCandidateCapacity+Lane];
+		uint2 Target=EdgeCandidateAt(I,J);
+		float4 W=0,Plane=0; float Score=1.e30;
 		EvaluateEdgeContact(Source.x,Source.y,Target.x,Target.y,W,Plane,Score);
+		EdgeScores[J]=Score; EdgeKeys[J]=Target;
 	}
-	EdgeScores[Lane]=Score; EdgeKeys[Lane]=Target;
 	GroupMemoryBarrierWithGroupSync();
 	if (Lane==0)
 	{
@@ -203,9 +209,12 @@ void BuildParallelEdgeContacts(uint I,uint Lane)
 		}
 	}
 	GroupMemoryBarrierWithGroupSync();
-	[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K) if (EdgeWinners[K]==Lane)
+	if (Lane<CHIFFON_EDGE_CONTACT_SLOTS && EdgeWinners[Lane]!=0xffffffffu)
 	{
-		uint Slot=K*NumConstraints+I; uint4 P=uint4(Source,Target);
+		uint2 Target=EdgeKeys[EdgeWinners[Lane]];
+		float4 W=0,Plane=0; float Score=1.e30;
+		EvaluateEdgeContact(Source.x,Source.y,Target.x,Target.y,W,Plane,Score);
+		uint Slot=Lane*NumConstraints+I; uint4 P=uint4(Source,Target);
 		EdgeContactParticles[Slot]=P; EdgeContactWeights[Slot]=W; EdgeContactPlanes[Slot]=Plane; EdgeContactLambdas[Slot]=0;
 		[unroll] for (uint J=0; J<4; ++J) if (ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
 		if (CountContacts) InterlockedAdd(ContactTotals[10],1);

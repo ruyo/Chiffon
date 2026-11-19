@@ -33,6 +33,13 @@ StructuredBuffer<int> NormalMapping;
 StructuredBuffer<uint4> BindingParticles;
 StructuredBuffer<float4> BindingWeights;
 uint StableContacts;
+StructuredBuffer<uint> ContactCacheMotionRead;
+uint ContactCacheCapacity;
+uint ContactCacheValidate;
+RWStructuredBuffer<uint> ContactCacheLists;
+float ContactCacheMargin;
+RWStructuredBuffer<uint> ContactCacheMotion;
+RWStructuredBuffer<float4> ContactCacheReference;
 RWStructuredBuffer<int4> HashCells;
 RWStructuredBuffer<uint> ContactFaces;
 RWStructuredBuffer<uint> ContactTimes;
@@ -45,6 +52,10 @@ RWStructuredBuffer<float4> EdgeBoundsHigh;
 uint EdgeCandidateCapacity;
 RWStructuredBuffer<uint2> EdgeCandidates;
 RWStructuredBuffer<uint> EdgeCandidateCounts;
+uint EdgePoolEdges;
+RWStructuredBuffer<uint2> EdgeCandidatePool;
+RWStructuredBuffer<uint> EdgePoolIndex;
+RWStructuredBuffer<uint> EdgePoolCounter;
 RWStructuredBuffer<uint4> EdgeContactParticles;
 RWStructuredBuffer<float4> EdgeContactWeights;
 RWStructuredBuffer<float4> EdgeContactPlanes;
@@ -67,6 +78,9 @@ float ClothReach;
 uint ClothContacts;
 StructuredBuffer<float> Thickness;
 StructuredBuffer<uint> EdgeContacts;
+StructuredBuffer<uint> EdgeQueryFlags;
+// Edge contacts of group G: 1 every edge queries, 2 only border and fold edges (Flagged).
+bool EdgeQueries(uint G, bool Flagged) { return EdgeContacts[G]==1 || (EdgeContacts[G]==2 && Flagged); }
 StructuredBuffer<uint> ContinuousContacts;
 StructuredBuffer<uint> CollisionRules;
 StructuredBuffer<uint4> Faces;
@@ -847,7 +861,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	if (!Active(PA)) return;
 	float WA = InvMass(PA), WB = InvMass(PB);
 	uint G = Meta[PA].y;
-	if (WA + WB <= 0 || Meta[PB].y != G || EdgeContacts[G] == 0) return;
+	if (WA + WB <= 0 || Meta[PB].y != G || !EdgeQueries(G, EdgeQueryFlags[CI] != 0)) return;
 	float Radius = Thickness[G];
 	float3 XA = Positions[PA].xyz, XB = Positions[PB].xyz, D1 = XB - XA;
 	float3 Middle = 0.5 * (XA + XB), Sum = 0;
@@ -942,6 +956,15 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	BuildParallelEdgeContacts(I/CHIFFON_THREAD_GROUP_SIZE,I%CHIFFON_THREAD_GROUP_SIZE);
 #elif CJ_PASS == 32
 	SolveEdgeContact(I);
+#elif CJ_PASS == 40
+	if (I >= NumParticles) return;
+	// Both sweep endpoints must stay inside the common reference envelope.
+	float3 Reference = ContactCacheReference[I].xyz;
+	if (any(abs(Positions[I].xyz - Reference) > ContactCacheMargin * 0.5) ||
+		any(abs(PreviousPositions[I].xyz - Reference) > ContactCacheMargin * 0.5))
+		InterlockedOr(ContactCacheMotion[0], 1u);
+#elif CJ_PASS == 41
+	if (I < NumParticles && ContactCacheMotion[0] != 0) ContactCacheReference[I] = Positions[I];
 #elif CJ_PASS == 24
 	BuildClothContacts(I);
 #elif CJ_PASS == 25

@@ -3,10 +3,13 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Animation/AnimComposite.h"
 #include "Animation/AnimSingleNodeInstance.h"
+#include "Animation/Skeleton.h"
 #include "Editor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "ChiffonDeformer.h"
+#include "Engine/SkeletalMesh.h"
+#include "ProceduralMeshComponent.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonAnimationScrubTest, "Chiffon.Editor.AnimationScrub", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -81,6 +84,102 @@ bool FChiffonAnimationScrubTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("New swing distance"), NewObject<UChiffonSetting>()->MaxDistance, 50.0f);
 	TestTrue(TEXT("New swing enables self collision"), NewObject<UChiffonSetting>()->bSelfCollision);
 	TestFalse(TEXT("New swing disables cloth CCD"), NewObject<UChiffonSetting>()->bContinuousCollisionDetection);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonMaskEditingPreviewTest, "Chiffon.Editor.MaskEditingPreview", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
+{
+	FChiffonSettingEditor Editor;
+	Editor.Deformer = NewObject<UChiffonDeformer>();
+	GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->NotifyAssetOpened(Editor.Deformer, &Editor);
+	Editor.Mesh = NewObject<USkeletalMesh>();
+	Editor.Mesh->SetSkeleton(NewObject<USkeleton>());
+	Editor.PreviewComponent = NewObject<USkeletalMeshComponent>();
+	Editor.CompareComponent = NewObject<USkeletalMeshComponent>();
+	Editor.OverlayComponent = NewObject<UProceduralMeshComponent>();
+	Editor.PreviewComponent->SetSkeletalMeshAsset(Editor.Mesh);
+	Editor.CompareComponent->SetSkeletalMeshAsset(Editor.Mesh);
+	Editor.bAutoRebuild = false;
+	Editor.Setting = NewObject<UChiffonSetting>(Editor.Deformer, NAME_None, RF_Transactional);
+	Editor.Deformer->Settings.Add(Editor.Setting);
+	Editor.Setting->StitchDistance = 0;
+	FChiffonMaskLayer& Paint = Editor.Setting->MaskLayers.AddDefaulted_GetRef();
+	Paint.Source = EChiffonMaskSource::VertexColor;
+	Paint.PaintValues = {1.f, 1.f, 1.f};
+	Paint.PaintPositions = {FVector3f(0, 0, 0), FVector3f(2, 0, 0), FVector3f(0, 2, 0)};
+	for (int32 Vertex = 0; Vertex < 3; ++Vertex)
+	{
+		FChiffonCookVertex& Input = Editor.CookMesh.Vertices.AddDefaulted_GetRef();
+		Input.Position = Paint.PaintPositions[Vertex];
+		Editor.OverlayPositions.Add(FVector(Input.Position));
+		Editor.OverlayNormals.Add(FVector::UpVector);
+		Editor.WeldRoot.Add(Vertex);
+		Editor.WeldMembers.Add(Vertex, {Vertex});
+	}
+	Editor.CookMesh.Triangles.Add(FIntVector(0, 1, 2));
+	Editor.bMeshValid = true;
+	Editor.SelectedLayer = 0;
+	Editor.PropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(&Editor, &FChiffonSettingEditor::OnObjectPropertyChanged);
+	TestTrue(TEXT("New editor defaults to Model"), Editor.View == EChiffonMaskView::Model);
+	Editor.SetView(EChiffonMaskView::FinalMask);
+	TestTrue(TEXT("Final mask shows with With Cloth requested"), Editor.OverlayComponent->IsVisible() && !Editor.IsMotionPreview());
+	TestEqual(TEXT("Mask mode does not run cloth"), Editor.DeformerState, 0);
+	TestTrue(TEXT("Final mask permits paint"), Editor.IsPaintEnabled());
+
+	UAnimComposite* Animation = NewObject<UAnimComposite>();
+	Animation->SetCompositeLength(2.f);
+	UAnimSingleNodeInstance* Single = NewObject<UAnimSingleNodeInstance>(Editor.PreviewComponent);
+	Editor.PreviewComponent->AnimScriptInstance = Single;
+	Single->CurrentAsset = Animation;
+	Editor.PreviewAnimation = Animation;
+	Editor.ClothPreview = EChiffonClothPreview::SideBySide;
+	Editor.SwayAmplitude = 3.f;
+	Editor.SwayTime = 2.5;
+	Single->SetPosition(0.5f, false);
+	Editor.SetView(EChiffonMaskView::Model);
+	TestTrue(TEXT("Model resumes animation and comparison"), Single->IsPlaying() && Editor.CompareComponent->IsVisible());
+	TestFalse(TEXT("Moving model cannot paint reference geometry"), Editor.IsPaintEnabled());
+	for (EChiffonMaskView View : {EChiffonMaskView::FinalMask, EChiffonMaskView::PresetMask, EChiffonMaskView::Layer, EChiffonMaskView::Selection, EChiffonMaskView::SkinWeight})
+	{
+		Editor.SetView(View);
+		TestTrue(TEXT("Every mask view shows the overlay"), Editor.OverlayComponent->IsVisible());
+		TestFalse(TEXT("Mask view hides animated model"), Editor.PreviewComponent->IsVisible());
+		TestFalse(TEXT("Mask view hides comparison"), Editor.CompareComponent->IsVisible());
+		TestFalse(TEXT("Mask view pauses playback"), Single->IsPlaying());
+		TestTrue(TEXT("Mask view forces reference pose"), bool(Editor.PreviewComponent->bForceRefpose));
+		TestTrue(TEXT("Mask view permits selected painted layer"), Editor.IsPaintEnabled());
+		Editor.TickPreview(0.25f);
+		TestEqual(TEXT("Mask view freezes sway time"), Editor.SwayTime, 2.5);
+		TestTrue(TEXT("Mask editing origin matches picking geometry"), Editor.PreviewComponent->GetComponentLocation().IsNearlyZero());
+		TestEqual(TEXT("Animation time retained"), Single->GetCurrentTime(), 0.5f);
+	}
+	Editor.SetView(EChiffonMaskView::FinalMask);
+	Editor.BrushRadius = 1.f;
+	Editor.BrushStrength = 1.f;
+	Editor.BrushValue = 0.f;
+	Editor.UpdateHover(FVector(0.1, 0.1, 10), FVector(0, 0, -1));
+	TestTrue(TEXT("Brush hits reference mesh"), Editor.bHover);
+	TestTrue(TEXT("Paint stroke starts"), Editor.BeginStroke(false));
+	TestTrue(TEXT("Stroke changes painted value"), Editor.Setting->MaskLayers[0].PaintValues[0] < 0.1f);
+	TestEqual(TEXT("Stroke does not affect distant vertices"), Editor.Setting->MaskLayers[0].PaintValues[1], 1.f);
+	Editor.SetView(EChiffonMaskView::Model);
+	TestFalse(TEXT("Switching views ends the stroke"), Editor.bStroking);
+	TestTrue(TEXT("Final mask reflects paint"), Editor.Preview.Final[0] < 0.1f);
+	TestTrue(TEXT("Model resumes original playback"), Single->IsPlaying());
+	TestTrue(TEXT("Model restores comparison"), Editor.CompareComponent->IsVisible());
+	TestEqual(TEXT("Requested cloth mode retained"), Editor.ClothPreview, EChiffonClothPreview::SideBySide);
+	TestEqual(TEXT("Requested sway retained"), Editor.SwayAmplitude, 3.f);
+	TestEqual(TEXT("Model resumes from same animation position"), Single->GetCurrentTime(), 0.5f);
+	Editor.ToggleSolo(0);
+	TestTrue(TEXT("Layer eye also enters static mask view"), Editor.View == EChiffonMaskView::Layer && Editor.OverlayComponent->IsVisible() && !Single->IsPlaying());
+	Editor.ClothPreview = EChiffonClothPreview::Off;
+	Editor.SwayAmplitude = 0;
+	Editor.SetReferencePose(true);
+	Editor.SetView(EChiffonMaskView::Model);
+	TestFalse(TEXT("Disabled selected animation is not motion"), Editor.IsMotionPreview());
+	Editor.SetReferencePose(false);
+	TestTrue(TEXT("Enabled selected animation is motion"), Editor.IsMotionPreview());
 	return true;
 }
 #endif

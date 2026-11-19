@@ -4,8 +4,8 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Chiffon\n"
-"POT-Creation-Date: 2026-11-19 17:52\n"
-"PO-Revision-Date: 2026-11-19 17:52\n"
+"POT-Creation-Date: 2026-11-19 19:29\n"
+"PO-Revision-Date: 2026-11-19 19:29\n"
 "Language-Team: \n"
 "Language: ja\n"
 "MIME-Version: 1.0\n"
@@ -453,6 +453,20 @@ msgstr "Chiffon デフォーマー"
 msgctxt "UObjectToolTips,ChiffonDeformer"
 msgid "Cloth of one character: the mesh, its swings (skirt, ribbon, ...) and the cooked data, all in this one asset.\nEdit it in the Chiffon editor (double-click the asset)."
 msgstr "キャラクター 1 体分の布。メッシュ、揺れ（スカート、リボンなど）、クック済みデータが、このアセット 1 つに入っている。\nChiffon エディタで編集する（アセットをダブルクリック）。"
+
+#. Key:	ChiffonDeformer:bLargeEdgeCandidateLists
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bLargeEdgeCandidateLists [BoolProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:bLargeEdgeCandidateLists [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:bLargeEdgeCandidateLists"
+msgid "Large Edge Candidate Lists"
+msgstr "辺の候補リストを広げる"
+
+#. Key:	ChiffonDeformer:bLargeEdgeCandidateLists
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bLargeEdgeCandidateLists [BoolProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:bLargeEdgeCandidateLists [BoolProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:bLargeEdgeCandidateLists"
+msgid "Edge Contacts: an edge with more than 64 nearby edges borrows a list of up to 256 from a shared pool, instead of falling back to the slow complete search. Same result, faster in crowded places (skirts, folds). Uses a little more GPU memory (under 1 MB for 1,000 particles)."
+msgstr "辺の接触: 近くの辺が 64 本を超える辺は、遅い全探索に戻る代わりに、共有の領域から最大 256 本のリストを借ります。結果は同じで、混み合った所（スカート、折れ目）で速くなります。GPU メモリが少し増えます（1,000 粒子で 1 MB 未満）。"
 
 #. Key:	ChiffonDeformer:BodyLOD
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyLOD [IntProperty DisplayName meta-data]
@@ -1111,6 +1125,20 @@ msgstr "辺どうしの衝突"
 msgctxt "UObjectToolTips,ChiffonSetting:bEdgeCollision"
 msgid "Also keeps the edges of this swing from crossing the edges of the cloth it collides with (itself with Self Collision, and the checked swings). Helps coarse meshes that still pass through. Costs much more GPU time than Self Collision alone."
 msgstr "この揺れの辺が、衝突相手の布（セルフコリジョンなら自分自身、チェックした揺れ）の辺と交差しないようにします。粗いメッシュでまだすり抜けるときに効きます。セルフコリジョンだけの場合より、GPU 時間がかなり増えます。"
+
+#. Key:	ChiffonSetting:bEdgeContactsBordersOnly
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:bEdgeContactsBordersOnly [BoolProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonSetting:bEdgeContactsBordersOnly [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonSetting:bEdgeContactsBordersOnly"
+msgid "Borders and Folds Only"
+msgstr "端と折れ目だけ"
+
+#. Key:	ChiffonSetting:bEdgeContactsBordersOnly
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:bEdgeContactsBordersOnly [BoolProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonSetting:bEdgeContactsBordersOnly [BoolProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonSetting:bEdgeContactsBordersOnly"
+msgid "Edge Contacts: only the border edges (hems, openings) and the edges of sharp folds look for crossing edges. Much cheaper; flat inner areas rely on the particle-triangle contacts. Changing this does not require rebuilding the cache."
+msgstr "辺の接触: 端の辺（裾、開口部）と、鋭い折れ目の辺だけが、交差する辺を探します。かなり軽くなります。平らな内側は、点と三角形の接触に任せます。変更してもキャッシュの作り直しは不要です。"
 
 #. Key:	ChiffonSetting:bEnabled
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:bEnabled [BoolProperty DisplayName meta-data]
@@ -3864,242 +3892,242 @@ msgid "Apply Tuning Preset {0}"
 msgstr "調整プリセット {0} を適用"
 
 #. Key:	SetUpFailed
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(103)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(103)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(106)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(106)
 msgctxt "ChiffonEditorModule,SetUpFailed"
 msgid "Could not create {0}."
 msgstr "{0} を作れませんでした。"
 
 #. Key:	SetUpAssign
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(115)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(115)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(118)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(118)
 msgctxt "ChiffonEditorModule,SetUpAssign"
 msgid "{0} was created.\n\nUse it on every character with the mesh {1}? This sets the mesh's Default Mesh Deformer and modifies the mesh asset.\n\nNo: assign it yourself, on the mesh or on a Skeletal Mesh Component (Mesh Deformer)."
 msgstr "{0} を作りました。\n\nメッシュ {1} を使うすべてのキャラクターで使いますか？ メッシュの Default Mesh Deformer に設定し、メッシュのアセットを変更します。\n\nいいえ: メッシュか Skeletal Mesh Component（Mesh Deformer）に、自分で割り当てます。"
 
 #. Key:	AssignDeformer
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(120)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(120)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(123)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(123)
 msgctxt "ChiffonEditorModule,AssignDeformer"
 msgid "Set Default Mesh Deformer"
 msgstr "Default Mesh Deformer を設定"
 
 #. Key:	ChiffonSection
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(62)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(62)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(65)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(65)
 msgctxt "ChiffonEditorModule,ChiffonSection"
 msgid "Chiffon"
 msgstr "Chiffon"
 
 #. Key:	CreateChiffon
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(71)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(71)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(74)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(74)
 msgctxt "ChiffonEditorModule,CreateChiffon"
 msgid "Chiffon Cloth"
 msgstr "Chiffon の布"
 
 #. Key:	CreateChiffonTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(72)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(72)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(75)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(75)
 msgctxt "ChiffonEditorModule,CreateChiffonTip"
 msgid "Creates a Chiffon Cloth asset for this mesh with a first swing, and opens it."
 msgstr "このメッシュ用の Chiffon の布アセットを、最初の揺れ付きで作って開く。"
 
 #. Key:	ChiffonKinds
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(75)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(75)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(78)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(78)
 msgctxt "ChiffonEditorModule,ChiffonKinds"
 msgid "First Swing"
 msgstr "最初の揺れ"
 
 #. Key:	KindSkirt
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(83)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(83)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
 msgctxt "ChiffonEditorModule,KindSkirt"
 msgid "Skirt"
 msgstr "スカート"
 
 #. Key:	KindSkirtTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(83)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(83)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
 msgctxt "ChiffonEditorModule,KindSkirtTip"
 msgid "Pinned at the top, free from 60% of its height down."
 msgstr "上端で固定。高さの 60% より下は自由。"
 
 #. Key:	KindLong
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(84)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(84)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(87)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(87)
 msgctxt "ChiffonEditorModule,KindLong"
 msgid "Cape / Long Cloth"
 msgstr "マント・長い布"
 
 #. Key:	KindLongTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(84)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(84)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(87)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(87)
 msgctxt "ChiffonEditorModule,KindLongTip"
 msgid "Pinned only near the top."
 msgstr "上端の近くだけ固定。"
 
 #. Key:	KindEdges
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(85)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(85)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(88)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(88)
 msgctxt "ChiffonEditorModule,KindEdges"
 msgid "Frills / Free Edges"
 msgstr "フリル・縁を自由に"
 
 #. Key:	KindEdgesTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(85)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(85)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(88)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(88)
 msgctxt "ChiffonEditorModule,KindEdgesTip"
 msgid "Open edges are free; the inside is pinned."
 msgstr "開いた縁は自由。内側は固定。"
 
 #. Key:	KindEmpty
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(89)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(89)
 msgctxt "ChiffonEditorModule,KindEmpty"
 msgid "No Swing Yet"
 msgstr "揺れなし"
 
 #. Key:	KindEmptyTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(86)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(89)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(89)
 msgctxt "ChiffonEditorModule,KindEmptyTip"
 msgid "Only the asset; add swings in the editor."
 msgstr "アセットだけ作る。揺れはエディタで足す。"
 
-#. Key:	CreateTitle
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(119)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(119)
-msgctxt "ChiffonPhysicsAssetEditor,CreateTitle"
-msgid "Create Chiffon Physics Asset"
-msgstr "Chiffon 用 Physics Asset を作成"
-
-#. Key:	Mesh
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(127)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(127)
-msgctxt "ChiffonPhysicsAssetEditor,Mesh"
-msgid "Mesh: {0}"
-msgstr "メッシュ: {0}"
-
-#. Key:	Capsule
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(133)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(133)
-msgctxt "ChiffonPhysicsAssetEditor,Capsule"
-msgid "Capsule"
-msgstr "カプセル"
-
-#. Key:	Sphere
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(134)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(134)
-msgctxt "ChiffonPhysicsAssetEditor,Sphere"
-msgid "Sphere"
-msgstr "球"
-
-#. Key:	MinBoneSize
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(140)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(140)
-msgctxt "ChiffonPhysicsAssetEditor,MinBoneSize"
-msgid "Minimum Bone Size (cm)"
-msgstr "最小ボーンサイズ (cm)"
-
-#. Key:	GenerationHint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(151)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(151)
-msgctxt "ChiffonPhysicsAssetEditor,GenerationHint"
-msgid "Shapes are fitted to LOD 0 skin weights. Clothing in the same mesh may enlarge them. Use Edit after creation to adjust the fit. Choose the destination and name next; save both assets when finished."
-msgstr "LOD 0 のスキンウェイトから形状を生成します。同じメッシュの衣服によって形状が大きくなる場合があります。作成後に「編集」で調整できます。次に保存先と名前を選びます。作業が終わったら両方のアセットを保存してください。"
-
-#. Key:	ChooseDestination
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(157)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(157)
-msgctxt "ChiffonPhysicsAssetEditor,ChooseDestination"
-msgid "Choose Destination"
-msgstr "保存先を選ぶ"
-
-#. Key:	Cancel
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(160)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(160)
-msgctxt "ChiffonPhysicsAssetEditor,Cancel"
-msgid "Cancel"
-msgstr "キャンセル"
-
-#. Key:	SaveTitle
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(174)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(174)
-msgctxt "ChiffonPhysicsAssetEditor,SaveTitle"
-msgid "Create and Assign Physics Asset"
-msgstr "Physics Asset を作成して割り当て"
-
-#. Key:	InvalidInput
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(204)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(204)
-msgctxt "ChiffonPhysicsAssetEditor,InvalidInput"
-msgid "Choose a skeletal mesh and a valid minimum bone size, and stop Play before creating a Physics Asset."
-msgstr "スケルタルメッシュと有効な最小ボーンサイズを指定し、プレイを終了してから作成してください。"
-
-#. Key:	InvalidDestination
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(219)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(219)
-msgctxt "ChiffonPhysicsAssetEditor,InvalidDestination"
-msgid "Choose an existing content folder and a matching package and asset name."
-msgstr "既存のコンテンツフォルダを選び、パッケージ名とアセット名を一致させてください。"
-
-#. Key:	AlreadyExists
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(224)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(224)
-msgctxt "ChiffonPhysicsAssetEditor,AlreadyExists"
-msgid "An asset or package already exists at this destination. Choose a different name."
-msgstr "保存先にアセットまたはパッケージが存在します。別の名前を指定してください。"
-
-#. Key:	InvalidMesh
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(233)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(233)
-msgctxt "ChiffonPhysicsAssetEditor,InvalidMesh"
-msgid "The mesh needs LOD 0 vertices and a reference skeleton to generate collision shapes."
-msgstr "衝突形状を生成するには、LOD 0 の頂点と参照スケルトンが必要です。"
-
-#. Key:	PublishFailed
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(251)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(251)
-msgctxt "ChiffonPhysicsAssetEditor,PublishFailed"
-msgid "Could not create the Physics Asset at the selected destination."
-msgstr "指定された保存先に Physics Asset を作成できませんでした。"
-
-#. Key:	AssignTransaction
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(258)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(258)
-msgctxt "ChiffonPhysicsAssetEditor,AssignTransaction"
-msgid "Assign Chiffon Physics Asset"
-msgstr "Chiffon の Physics Asset を割り当て"
-
 #. Key:	CreateAssign
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(79)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(79)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(122)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(122)
 msgctxt "ChiffonPhysicsAssetEditor,CreateAssign"
 msgid "Create and Assign"
 msgstr "作成して割り当て"
 
 #. Key:	CreateAssignTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(80)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(80)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(123)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(123)
 msgctxt "ChiffonPhysicsAssetEditor,CreateAssignTip"
 msgid "Generate spheres or capsules from this mesh and assign the new Physics Asset to this Chiffon asset."
 msgstr "このメッシュから球またはカプセルを生成し、新しい Physics Asset をこの Chiffon アセットに割り当てます。"
 
 #. Key:	Edit
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(86)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(86)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(129)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(129)
 msgctxt "ChiffonPhysicsAssetEditor,Edit"
 msgid "Edit"
 msgstr "編集"
 
 #. Key:	EditTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(87)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(87)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(130)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(130)
 msgctxt "ChiffonPhysicsAssetEditor,EditTip"
 msgid "Open the Physics Asset used by this preview in Unreal's Physics Asset Editor. Editing a shared asset affects all its users."
 msgstr "プレビューで使用している Physics Asset を UE 標準エディタで開きます。共有アセットの編集は、ほかの使用先にも反映されます。"
+
+#. Key:	CreateTitle
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(165)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(165)
+msgctxt "ChiffonPhysicsAssetEditor,CreateTitle"
+msgid "Create Chiffon Physics Asset"
+msgstr "Chiffon 用 Physics Asset を作成"
+
+#. Key:	Mesh
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(173)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(173)
+msgctxt "ChiffonPhysicsAssetEditor,Mesh"
+msgid "Mesh: {0}"
+msgstr "メッシュ: {0}"
+
+#. Key:	Capsule
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(179)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(179)
+msgctxt "ChiffonPhysicsAssetEditor,Capsule"
+msgid "Capsule"
+msgstr "カプセル"
+
+#. Key:	Sphere
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(180)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(180)
+msgctxt "ChiffonPhysicsAssetEditor,Sphere"
+msgid "Sphere"
+msgstr "球"
+
+#. Key:	MinBoneSize
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(186)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(186)
+msgctxt "ChiffonPhysicsAssetEditor,MinBoneSize"
+msgid "Minimum Bone Size (cm)"
+msgstr "最小ボーンサイズ (cm)"
+
+#. Key:	GenerationHint
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(197)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(197)
+msgctxt "ChiffonPhysicsAssetEditor,GenerationHint"
+msgid "Shapes are fitted to LOD 0 skin weights. Clothing in the same mesh may enlarge them. Use Edit after creation to adjust the fit. Choose the destination and name next; save both assets when finished."
+msgstr "LOD 0 のスキンウェイトから形状を生成します。同じメッシュの衣服によって形状が大きくなる場合があります。作成後に「編集」で調整できます。次に保存先と名前を選びます。作業が終わったら両方のアセットを保存してください。"
+
+#. Key:	ChooseDestination
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(203)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(203)
+msgctxt "ChiffonPhysicsAssetEditor,ChooseDestination"
+msgid "Choose Destination"
+msgstr "保存先を選ぶ"
+
+#. Key:	Cancel
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(206)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(206)
+msgctxt "ChiffonPhysicsAssetEditor,Cancel"
+msgid "Cancel"
+msgstr "キャンセル"
+
+#. Key:	SaveTitle
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(220)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(220)
+msgctxt "ChiffonPhysicsAssetEditor,SaveTitle"
+msgid "Create and Assign Physics Asset"
+msgstr "Physics Asset を作成して割り当て"
+
+#. Key:	InvalidInput
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(250)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(250)
+msgctxt "ChiffonPhysicsAssetEditor,InvalidInput"
+msgid "Choose a skeletal mesh and a valid minimum bone size, and stop Play before creating a Physics Asset."
+msgstr "スケルタルメッシュと有効な最小ボーンサイズを指定し、プレイを終了してから作成してください。"
+
+#. Key:	InvalidDestination
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(265)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(265)
+msgctxt "ChiffonPhysicsAssetEditor,InvalidDestination"
+msgid "Choose an existing content folder and a matching package and asset name."
+msgstr "既存のコンテンツフォルダを選び、パッケージ名とアセット名を一致させてください。"
+
+#. Key:	AlreadyExists
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(270)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(270)
+msgctxt "ChiffonPhysicsAssetEditor,AlreadyExists"
+msgid "An asset or package already exists at this destination. Choose a different name."
+msgstr "保存先にアセットまたはパッケージが存在します。別の名前を指定してください。"
+
+#. Key:	InvalidMesh
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(279)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(279)
+msgctxt "ChiffonPhysicsAssetEditor,InvalidMesh"
+msgid "The mesh needs LOD 0 vertices and a reference skeleton to generate collision shapes."
+msgstr "衝突形状を生成するには、LOD 0 の頂点と参照スケルトンが必要です。"
+
+#. Key:	PublishFailed
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(297)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(297)
+msgctxt "ChiffonPhysicsAssetEditor,PublishFailed"
+msgid "Could not create the Physics Asset at the selected destination."
+msgstr "指定された保存先に Physics Asset を作成できませんでした。"
+
+#. Key:	AssignTransaction
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(304)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonPhysicsAssetEditor.cpp(304)
+msgctxt "ChiffonPhysicsAssetEditor,AssignTransaction"
+msgid "Assign Chiffon Physics Asset"
+msgstr "Chiffon の Physics Asset を割り当て"
 
 #. Key:	DeformerAssetName
 #. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingAssetDefinition.cpp(9)

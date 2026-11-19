@@ -141,6 +141,10 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollision));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bContinuousCollisionDetection)).IsEnabled(HasClothTargets);
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeCollision)).IsEnabled(HasClothTargets);
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeContactsBordersOnly)).IsEnabled(TAttribute<bool>::CreateLambda([Setting]()
+	{
+		return Setting.IsValid() && Setting->bEdgeCollision && (Setting->bSelfCollision || !Setting->CollisionGroups.IsEmpty());
+	}));
 }
 
 #undef LOCTEXT_NAMESPACE

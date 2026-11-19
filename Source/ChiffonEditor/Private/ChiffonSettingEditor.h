@@ -121,7 +121,7 @@ public:
 	void SetMotionPreview(EChiffonClothPreview NewMode, UAnimationAsset* NewAnimation, float NewSwayAmplitude, float NewAnimationSpeed = 1.0f);
 	/** Called by the viewport before the preview world ticks. */
 	void TickPreview(float DeltaSeconds);
-	/** True when the preview is posed or simulated, so the reference-pose mask overlay is hidden. */
+	/** True only in Model view when animation, cloth or sway is active. Mask views always edit the reference pose. */
 	bool IsMotionPreview() const;
 
 private:
@@ -129,6 +129,7 @@ private:
 	friend class UChiffonAutomationLibrary;
 	friend class FChiffonPhysicsAssetTest;
 	friend class FChiffonAnimationScrubTest;
+	friend class FChiffonMaskEditingPreviewTest;
 	friend class FChiffonEditorModule;
 	void ReleaseEditorHooks();
 	void ResolveTarget();
@@ -340,7 +341,7 @@ private:
 	TArray<FLinearColor> OverlayColors;
 	bool bOverlayCreated = false;
 
-	EChiffonMaskView View = EChiffonMaskView::FinalMask;
+	EChiffonMaskView View = EChiffonMaskView::Model;
 	EChiffonBrushMode BrushMode = EChiffonBrushMode::Paint;
 	bool bPaintMode = true;
 	float BrushRadius = 4.0f;
