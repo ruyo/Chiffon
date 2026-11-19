@@ -8,3 +8,7 @@
 !/Content/
 /Content/*
 !/Content/Localization/
+
+!/Content/Python/
+/Content/Python/**/__pycache__/
+/Content/Python/**/*.pyc

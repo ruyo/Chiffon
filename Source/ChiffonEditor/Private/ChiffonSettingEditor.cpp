@@ -1062,6 +1062,21 @@ void FChiffonSettingEditor::RestartSimulation()
 	ResetCloth();
 }
 
+float FChiffonSettingEditor::GetPreviewFOV() const
+{
+	const auto Client = Viewport ? Viewport->GetClient() : nullptr;
+	return Client ? Client->ViewFOV : 45.0f;
+}
+
+void FChiffonSettingEditor::SetPreviewFOV(float Degrees)
+{
+	if (const auto Client = Viewport ? Viewport->GetClient() : nullptr)
+	{
+		Client->ViewFOV = Client->FOVAngle = Degrees;
+		Client->Invalidate();
+	}
+}
+
 void FChiffonSettingEditor::ResetCloth()
 {
 	if (PreviewComponent && DeformerState == 1)

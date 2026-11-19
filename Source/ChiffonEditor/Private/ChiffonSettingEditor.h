@@ -124,6 +124,7 @@ public:
 
 private:
 	friend class UChiffonEditorTestLibrary;
+	friend class UChiffonAutomationLibrary;
 	friend class FChiffonAnimationScrubTest;
 	friend class FChiffonEditorModule;
 	void ReleaseEditorHooks();
@@ -155,6 +156,8 @@ private:
 	FVector GetScreenRight() const;
 	void RestartSimulation();
 	void ResetCloth();
+	float GetPreviewFOV() const;
+	void SetPreviewFOV(float Degrees);
 	void SetReferencePose(bool bEnabled);
 	void UpdatePreviewPlayback();
 	float GetAnimationLength() const;
