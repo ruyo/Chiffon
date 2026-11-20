@@ -44,6 +44,10 @@ RWStructuredBuffer<int4> HashCells;
 RWStructuredBuffer<uint> ContactFaces;
 RWStructuredBuffer<uint> ContactTimes;
 uint DispatchStride;
+uint NumQueryEdges;
+uint UseBorderEdgeIndices;
+StructuredBuffer<uint> BorderEdgeIndices;
+uint EdgeConstraintIndex(uint Query) { return UseBorderEdgeIndices != 0 ? BorderEdgeIndices[Query] : Query; }
 uint EdgeLeafCount;
 uint EdgeLeafBase;
 StructuredBuffer<uint4> EdgeLeaves;
@@ -258,6 +262,7 @@ float3 ClosestTriangle(float3 X, float3 A, float3 B, float3 C)
 	float3 Best = dot(AB-X,AB-X)<dot(BC-X,BC-X) ? AB : BC;
 	return dot(Best-X,Best-X)<dot(CA-X,CA-X) ? Best : CA;
 }
+#include "/Plugin/Chiffon/Private/ChiffonContactRegions.ush"
 #include "/Plugin/Chiffon/Private/ChiffonContacts.ush"
 #include "/Plugin/Chiffon/Private/ChiffonEdgeContacts.ush"
 #include "/Plugin/Chiffon/Private/ChiffonEdgeBVH.ush"
@@ -956,6 +961,14 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	BuildParallelEdgeContacts(I/CHIFFON_THREAD_GROUP_SIZE,I%CHIFFON_THREAD_GROUP_SIZE);
 #elif CJ_PASS == 32
 	SolveEdgeContact(I);
+#elif CJ_PASS == 45
+	BuildRegionFaceBounds(I);
+#elif CJ_PASS == 42
+	BuildRegionBounds(I);
+#elif CJ_PASS == 44
+	if (I < RangeCount) ValidateRegionFace(I);
+#elif CJ_PASS == 43
+	BuildRegionPairs(I);
 #elif CJ_PASS == 40
 	if (I >= NumParticles) return;
 	// Both sweep endpoints must stay inside the common reference envelope.

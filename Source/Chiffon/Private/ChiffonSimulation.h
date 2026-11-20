@@ -18,7 +18,11 @@ struct FChiffonGPUConstraint
 struct FChiffonStaticBuffers
 {
 	TRefCountPtr<FRDGPooledBuffer> ShapeRanges;
-	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves;
+	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves, BorderEdgeIndices;
+	uint32 BorderEdgeCount = 0;
+	bool bTriedContactRegions = false;
+	uint32 NumContactRegions = 0;
+	TRefCountPtr<FRDGPooledBuffer> RegionOwners, RegionRanges, RegionEntries;
 	/** Per constraint: 1 = a border or fold edge (queries when its group uses Borders and Folds Only). */
 	TRefCountPtr<FRDGPooledBuffer> EdgeQueryFlags;
 	uint32 EdgeLeafCount = 0, EdgeLeafBase = 1;
@@ -26,6 +30,9 @@ struct FChiffonStaticBuffers
 	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, FaceEdges, UV, Corners, CornerRanges;
 	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
 };
+
+struct FChiffonSimulationData;
+void BuildChiffonContactRegions(FRDGBuilder& GraphBuilder, const FChiffonSimulationData& Data, FChiffonStaticBuffers& Buffers);
 
 /** Immutable CPU snapshot: no UObject access by the render thread. */
 struct FChiffonSimulationData

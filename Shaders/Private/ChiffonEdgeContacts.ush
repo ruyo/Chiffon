@@ -103,13 +103,14 @@ bool EdgeKeyLess(uint2 A,uint2 B)
 }
 void BuildEdgeContacts(uint I)
 {
-	if (I>=NumConstraints) return;
+	if (I>=NumQueryEdges) return;
 	if (EdgeCandidateCapacity>0 && EdgeCandidateCounts[I]!=0xffffffffu) return; // Only overflowing lists.
-	[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K) EdgeContactParticles[K*NumConstraints+I]=0xffffffffu;
-	FConstraint Edge=Constraints[I];
+	[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K) EdgeContactParticles[K*NumQueryEdges+I]=0xffffffffu;
+	uint ConstraintIndex = EdgeConstraintIndex(I);
+	FConstraint Edge=Constraints[ConstraintIndex];
 	if (Edge.Rest.y!=0) return;
 	uint A=Edge.Indices.x, B=Edge.Indices.y, G=Meta[A].y;
-	if (!EdgeQueries(G,EdgeQueryFlags[I]!=0) || ContactMass(A)+ContactMass(B)<=0) return;
+	if (!EdgeQueries(G,EdgeQueryFlags[ConstraintIndex]!=0) || ContactMass(A)+ContactMass(B)<=0) return;
 	bool CCD=ContinuousContacts[G]!=0;
 	float3 A1=Positions[A].xyz, B1=Positions[B].xyz;
 	float3 A0=CCD?PreviousPositions[A].xyz:A1, B0=CCD?PreviousPositions[B].xyz:B1;
@@ -166,7 +167,7 @@ void BuildEdgeContacts(uint I)
 	}
 	[unroll] for (uint K=0; K<CHIFFON_EDGE_CONTACT_SLOTS; ++K)
 	{
-		uint Slot=K*NumConstraints+I; uint4 P=Chosen[K];
+		uint Slot=K*NumQueryEdges+I; uint4 P=Chosen[K];
 		if (P.x==0xffffffffu) continue;
 		EdgeContactParticles[Slot]=P; EdgeContactWeights[Slot]=Weights[K]; EdgeContactPlanes[Slot]=Planes[K]; EdgeContactLambdas[Slot]=0;
 		[unroll] for (uint J=0; J<4; ++J) if (ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
@@ -186,10 +187,10 @@ uint2 EdgeCandidateAt(uint I,uint J)
 }
 void BuildParallelEdgeContacts(uint I,uint Lane)
 {
-	if (I>=NumConstraints) return;
+	if (I>=NumQueryEdges) return;
 	uint Count=EdgeCandidateCounts[I];
 	if (Count==0 || Count==0xffffffffu) return; // Uniform for the entire group; overflow is serial.
-	uint2 Source=Constraints[I].Indices.xy;
+	uint2 Source=Constraints[EdgeConstraintIndex(I)].Indices.xy;
 	for (uint J=Lane; J<Count; J+=CHIFFON_THREAD_GROUP_SIZE)
 	{
 		uint2 Target=EdgeCandidateAt(I,J);
@@ -214,7 +215,7 @@ void BuildParallelEdgeContacts(uint I,uint Lane)
 		uint2 Target=EdgeKeys[EdgeWinners[Lane]];
 		float4 W=0,Plane=0; float Score=1.e30;
 		EvaluateEdgeContact(Source.x,Source.y,Target.x,Target.y,W,Plane,Score);
-		uint Slot=Lane*NumConstraints+I; uint4 P=uint4(Source,Target);
+		uint Slot=Lane*NumQueryEdges+I; uint4 P=uint4(Source,Target);
 		EdgeContactParticles[Slot]=P; EdgeContactWeights[Slot]=W; EdgeContactPlanes[Slot]=Plane; EdgeContactLambdas[Slot]=0;
 		[unroll] for (uint J=0; J<4; ++J) if (ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
 		if (CountContacts) InterlockedAdd(ContactTotals[10],1);
@@ -223,7 +224,7 @@ void BuildParallelEdgeContacts(uint I,uint Lane)
 #endif
 void SolveEdgeContact(uint Slot)
 {
-	if (Slot>=NumConstraints*CHIFFON_EDGE_CONTACT_SLOTS) return;
+	if (Slot>=NumQueryEdges*CHIFFON_EDGE_CONTACT_SLOTS) return;
 	uint4 P=EdgeContactParticles[Slot]; if (P.x==0xffffffffu) return;
 	float4 W=EdgeContactWeights[Slot], Plane=EdgeContactPlanes[Slot];
 	float4 Mass=float4(ContactMass(P.x),ContactMass(P.y),ContactMass(P.z),ContactMass(P.w));

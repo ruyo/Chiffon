@@ -17,6 +17,7 @@ struct FChiffonPreviewPerformance
 	bool bSupported = true;
 };
 
+struct FChiffonFrameBindings;
 struct FChiffonRenderState;
 struct FChiffonInstanceData;
 class USkinnedMeshComponent;
@@ -55,6 +56,7 @@ private:
 #if WITH_EDITOR
 	bool bCollectPreviewPerformance = false;
 #endif
+	TSharedPtr<FChiffonFrameBindings> FrameBindings;
 	FPrimitiveComponentId ComponentId;
 	TWeakObjectPtr<USkinnedMeshComponent> SourceComponent;
 	TWeakObjectPtr<UChiffonDeformer> SourceDeformer;

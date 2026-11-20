@@ -1,0 +1,142 @@
+uint RegionCount;
+uint RegionWords;
+StructuredBuffer<uint> RegionOwners;
+StructuredBuffer<uint4> RegionRanges;
+StructuredBuffer<uint> RegionEntries;
+RWStructuredBuffer<float4> RegionBoundsOut;
+StructuredBuffer<float4> RegionBoundsIn;
+RWStructuredBuffer<float4> RegionFaceBoundsOut;
+StructuredBuffer<float4> RegionFaceBoundsIn;
+RWStructuredBuffer<uint> RegionPairsOut;
+StructuredBuffer<uint> RegionPairsIn;
+
+void BuildRegionBounds(uint Region)
+{
+	if (Region >= RegionCount) return;
+	uint4 Range = RegionRanges[Region];
+	float3 Low = 1.e30, High = -1.e30;
+	for (uint J = Range.x; J < Range.y; ++J)
+	{
+		uint P = RegionEntries[J];
+		float3 X = Positions[P].xyz, Old = PreviousPositions[P].xyz;
+		Low = min(Low, min(X, Old));
+		High = max(High, max(X, Old));
+	}
+	RegionBoundsOut[2 * Region] = float4(Low, 0);
+	RegionBoundsOut[2 * Region + 1] = float4(High, 0);
+}
+
+void BuildRegionPairs(uint I)
+{
+	if (I >= RegionCount * RegionWords) return;
+	uint Source = I / RegionWords, First = (I % RegionWords) * 32;
+	float3 Low = RegionBoundsIn[2 * Source].xyz - MaxThickness;
+	float3 High = RegionBoundsIn[2 * Source + 1].xyz + MaxThickness;
+	uint Bits = 0;
+	for (uint J = 0; J < min(32u, RegionCount - First); ++J)
+	{
+		uint Target = First + J;
+		if (all(RegionBoundsIn[2 * Target].xyz <= High) && all(RegionBoundsIn[2 * Target + 1].xyz >= Low))
+			Bits |= 1u << J;
+	}
+	RegionPairsOut[I] = Bits;
+}
+
+// Only cloth faces are listed. Keep their swept boxes separate from triangle
+// vertices so rejected faces do not load six positions in every particle/edge lane.
+void BuildRegionFaceBounds(uint Face)
+{
+	if (Face >= RangeCount) return;
+	uint4 F = Faces[Face];
+	if (!ClothFace(F)) return;
+	float3 Low = 1.e30, High = -1.e30;
+	for (uint K = 0; K < 3; ++K)
+	{
+		float3 X = SimPosition(F[K]), Old = SimPreviousPosition(F[K]);
+		Low = min(Low, min(X, Old));
+		High = max(High, max(X, Old));
+	}
+	RegionFaceBoundsOut[2 * Face] = float4(Low, 0);
+	RegionFaceBoundsOut[2 * Face + 1] = float4(High, 0);
+}
+
+struct FRegionFaceIterator
+{
+	uint Row, Word, Bits, Next, End;
+	float3 Low, High;
+};
+
+FRegionFaceIterator QueryRegion(uint Particle, float3 Low, float3 High, float Margin)
+{
+	FRegionFaceIterator It = (FRegionFaceIterator)0;
+	It.Low = Low - Margin;
+	It.High = High + Margin;
+	It.Row = RegionOwners[Particle] * RegionWords;
+	return It;
+}
+
+bool NextRegionFace(inout FRegionFaceIterator It, out uint Face)
+{
+	Face = 0;
+	while (true)
+	{
+		while (It.Next < It.End)
+		{
+			Face = RegionEntries[It.Next++];
+			if (all(RegionFaceBoundsIn[2 * Face].xyz <= It.High) && all(RegionFaceBoundsIn[2 * Face + 1].xyz >= It.Low))
+				return true;
+		}
+		while (It.Bits == 0)
+		{
+			if (It.Word == RegionWords) return false;
+			It.Bits = RegionPairsIn[It.Row + It.Word++];
+		}
+		uint Region = (It.Word - 1) * 32 + firstbitlow(It.Bits);
+		It.Bits &= It.Bits - 1;
+		if (any(RegionBoundsIn[2 * Region].xyz > It.High) || any(RegionBoundsIn[2 * Region + 1].xyz < It.Low)) continue;
+		uint4 Range = RegionRanges[Region];
+		It.Next = Range.z;
+		It.End = Range.w;
+	}
+	return false;
+}
+
+// Diagnostic oracle. Enumerate swept point/face and distance-edge/face bounds
+// without consulting the region bounds, including cross-region edge endpoints.
+void ValidateRegionFace(uint Face)
+{
+	uint4 F = Faces[Face];
+	if (!ClothFace(F)) return;
+	float3 Low = 1.e30, High = -1.e30;
+	for (uint K = 0; K < 3; ++K)
+	{
+		float3 X = SimPosition(F[K]), Old = SimPreviousPosition(F[K]);
+		Low = min(Low, min(X, Old));
+		High = max(High, max(X, Old));
+	}
+	uint Target = RegionOwners[Mapping[F.x]];
+	uint4 Range = RegionRanges[Target];
+	bool Listed = false;
+	for (uint J = Range.z; J < Range.w; ++J) Listed |= RegionEntries[J] == Face;
+	if (!Listed || any(RegionFaceBoundsIn[2 * Face].xyz > Low) || any(RegionFaceBoundsIn[2 * Face + 1].xyz < High) ||
+		any(RegionBoundsIn[2 * Target].xyz > Low) || any(RegionBoundsIn[2 * Target + 1].xyz < High))
+		InterlockedAdd(ContactTotals[17], 1);
+	Low -= MaxThickness;
+	High += MaxThickness;
+	for (uint Q = 0; Q < NumParticles + NumConstraints; ++Q)
+	{
+		uint A = Q, B = Q;
+		if (Q >= NumParticles)
+		{
+			FConstraint C = Constraints[Q - NumParticles];
+			if (C.Rest.y != 0) continue;
+			A = C.Indices.x;
+			B = C.Indices.y;
+		}
+		float3 X = Positions[A].xyz, Y = Positions[B].xyz;
+		float3 OldX = PreviousPositions[A].xyz, OldY = PreviousPositions[B].xyz;
+		if (any(min(min(X, Y), min(OldX, OldY)) > High) || any(max(max(X, Y), max(OldX, OldY)) < Low)) continue;
+		uint Bits = RegionPairsIn[RegionOwners[A] * RegionWords + Target / 32];
+		if ((Bits & (1u << (Target % 32))) == 0) InterlockedAdd(ContactTotals[17], 1);
+	}
+}

@@ -14,11 +14,27 @@
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 
+// Game-thread cache. Body geometry and the component's current pose are read live.
+struct FChiffonFrameBindings
+{
+	struct FGroup
+	{
+		TArray<FName> BoneFilter;
+		TArray<int32> BodyIndices;
+		TArray<int32> CollisionGroups;
+		TArray<uint32> Rules;
+	};
+	TArray<FName> BodyNames;
+	TArray<int32> BoneIndices;
+	TArray<FGroup> Groups;
+};
+
 namespace
 {
-FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer)
+FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer, FChiffonFrameBindings& Bindings)
 {
 	FChiffonFrame Frame;
+	if (Deformer.Settings.Contains(nullptr)) return Frame;
 	Frame.World = Component.GetWorld();
 	Frame.Transform = Component.GetComponentTransform();
 	Frame.TeleportDistance = Deformer.TeleportDistance;
@@ -48,6 +64,7 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 	{
 		RefToLocals.Reset();
 	}
+	Frame.BoneRows.Reserve(3 * RefToLocals.Num());
 	for (const FMatrix44f& M : RefToLocals)
 	{
 		for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -65,18 +82,59 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 		Out = FTransform(FMatrix((*RefBasesInv)[Index].Inverse() * RefToLocals[Index]));
 		return true;
 	};
-	const UPhysicsAsset* Physics = Deformer.PhysicsAsset ? Deformer.PhysicsAsset.Get() : Component.GetPhysicsAsset();
+	const bool bNeedsPhysics = Deformer.Settings.ContainsByPredicate([](const UChiffonSetting* Setting)
+	{
+		return Setting && Setting->bPhysicsAssetCollision;
+	});
+	const UPhysicsAsset* Physics = bNeedsPhysics ? (Deformer.PhysicsAsset ? Deformer.PhysicsAsset.Get() : Component.GetPhysicsAsset()) : nullptr;
+	const int32 BodyCount = Physics ? Physics->SkeletalBodySetups.Num() : 0;
+	bool bBodiesChanged = Bindings.BodyNames.Num() != BodyCount;
+	Bindings.BodyNames.SetNum(BodyCount);
+	Bindings.BoneIndices.SetNum(BodyCount);
+	for (int32 Index = 0; Index < BodyCount; ++Index)
+	{
+		const auto* Body = Physics->SkeletalBodySetups[Index].Get();
+		const FName Name = Body ? Body->BoneName : NAME_None;
+		bBodiesChanged |= Bindings.BodyNames[Index] != Name;
+		Bindings.BodyNames[Index] = Name;
+		// A skeletal mesh can be reimported in place with a different bone order.
+		int32& Bone = Bindings.BoneIndices[Index];
+		if (bBodiesChanged || Bone == INDEX_NONE || Component.GetBoneName(Bone) != Name)
+			Bone = Name.IsNone() ? INDEX_NONE : Component.GetBoneIndex(Name);
+	}
+	const int32 GroupCount = Deformer.Settings.Num();
+	Bindings.Groups.SetNum(GroupCount);
+	Frame.CollisionRules.Reserve(GroupCount * (GroupCount + 2));
+	TMap<FName, FTransform> PosedBones;
 	for (const UChiffonSetting* Setting : Deformer.Settings)
 	{
-		if (!Setting) return {};
+		const int32 Group = Frame.MotionGroups.Num();
+		auto& Binding = Bindings.Groups[Group];
+		if (bBodiesChanged || Binding.Rules.Num() == 0 || Binding.BoneFilter != Setting->CollisionBones)
+		{
+			Binding.BoneFilter = Setting->CollisionBones;
+			Binding.BodyIndices.Reset();
+			for (int32 Index = 0; Index < BodyCount; ++Index)
+			{
+				const FName Name = Bindings.BodyNames[Index];
+				if (!Name.IsNone() && (Binding.BoneFilter.IsEmpty() || Binding.BoneFilter.Contains(Name)))
+					Binding.BodyIndices.Add(Index);
+			}
+		}
 		const int32 Start = Frame.Capsules.Num() / 2;
 		if (Physics && Setting->bPhysicsAssetCollision)
 		{
-			for (const USkeletalBodySetup* Body : Physics->SkeletalBodySetups)
+			for (int32 Index : Binding.BodyIndices)
 			{
-				if (!Body || (!Setting->CollisionBones.IsEmpty() && !Setting->CollisionBones.Contains(Body->BoneName))) continue;
-				FTransform Bone;
-				if (!BoneTransform(Component.GetBoneIndex(Body->BoneName), Bone)) continue;
+				const USkeletalBodySetup* Body = Physics->SkeletalBodySetups[Index];
+				FTransform* Cached = PosedBones.Find(Body->BoneName);
+				if (!Cached)
+				{
+					FTransform Pose;
+					if (!BoneTransform(Bindings.BoneIndices[Index], Pose)) continue;
+					Cached = &PosedBones.Add(Body->BoneName, Pose);
+				}
+				const FTransform& Bone = *Cached;
 				auto Add = [&](FVector A, FVector B, float Radius)
 				{
 					Frame.Capsules.Emplace(FVector3f(A), Radius + Setting->CollisionThickness);
@@ -100,14 +158,17 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 		Frame.ContinuousContacts.Add(Setting->bContinuousCollisionDetection ? 1 : 0);
 		Frame.TetherSlack.Add(Setting->bUseTethers ? FMath::Max(0.f, Setting->MaxStretch) : -1.f);
 		Frame.ShapeStiffness.Add(FMath::IsFinite(Setting->ShapeStiffness) ? FMath::Clamp(Setting->ShapeStiffness, 0.f, 1.f) : 0.f);
-		const int32 Group = Frame.MotionGroups.Num();
-		for (int32 Source = INDEX_NONE; Source < Deformer.Settings.Num(); ++Source)
+		if (Binding.Rules.Num() != GroupCount + 1 || Binding.CollisionGroups != Setting->CollisionGroups)
 		{
-			const bool bCollide = Source == INDEX_NONE ? Setting->bCollideWithBodySections :
-				(Source == Group ? Setting->bSelfCollision : Setting->CollisionGroups.Contains(Source));
-			Frame.CollisionRules.Add(bCollide);
-			Frame.bTriangleCollision |= bCollide;
+			Binding.CollisionGroups = Setting->CollisionGroups;
+			Binding.Rules.Init(0, GroupCount + 1);
+			for (int32 Source : Binding.CollisionGroups)
+				if (Source >= 0 && Source < GroupCount) Binding.Rules[Source + 1] = 1;
 		}
+		Binding.Rules[0] = Setting->bCollideWithBodySections;
+		Binding.Rules[Group + 1] = Setting->bSelfCollision;
+		Frame.CollisionRules.Append(Binding.Rules);
+		Frame.bTriangleCollision |= Binding.Rules.Contains(1u);
 		const auto* Tagged = !Setting->BodyComponentTag.IsNone() && Component.GetOwner() ?
 			Component.GetOwner()->FindComponentByTag<USkinnedMeshComponent>(Setting->BodyComponentTag) : nullptr;
 		const bool bBody = BodyMesh && (Setting->BodyComponentTag.IsNone() || (Tagged && Tagged->GetSkinnedAsset()==BodyMesh));
@@ -123,6 +184,7 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 
 void UChiffonDeformerInstance::Initialize(USkinnedMeshComponent* Component, UChiffonDeformer* Deformer)
 {
+	FrameBindings = MakeShared<FChiffonFrameBindings>();
 	ComponentId = Component->GetPrimitiveSceneId();
 	SourceComponent = Component;
 	SourceDeformer = Deformer;
@@ -184,7 +246,7 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 		FChiffonFrame Frame;
 		if (Component && SourceDeformer.IsValid() && SimulationInput && !SimulationInput->LODs.IsEmpty())
 		{
-			Frame = CaptureFrame(*Component, *SourceDeformer.Get());
+			Frame = CaptureFrame(*Component, *SourceDeformer.Get(), *FrameBindings);
 		}
 #if WITH_EDITOR
 		Frame.bCollectPreviewPerformance = bCollectPreviewPerformance;
