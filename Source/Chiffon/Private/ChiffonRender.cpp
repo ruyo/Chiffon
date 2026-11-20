@@ -143,7 +143,7 @@ void AddGatherBonePasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type Featu
 		Parameters->GatherBoneMap = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.GatherBoneMap"),
 			sizeof(uint32), Map.Num(), Map.GetData(), Map.Num() * sizeof(uint32)));
 		Parameters->GatheredBoneRows = GraphBuilder.CreateUAV(BoneRows);
-		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.GatherBones %d", SectionIndex),
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.GatherBones %d", SectionIndex), GetChiffonComputePassFlags(),
 			Shader, Parameters, FIntVector(FMath::DivideAndRoundUp(uint32(Map.Num()), ThreadGroupSize), 1, 1));
 		if (bUnified)
 		{
@@ -303,7 +303,7 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 		uint64 Last=0;
 		if (RHIGetRenderQueryResult(State.ProfileQueries.Last().GetQuery(),Last,false))
 		{
-			TArray<double> SkinTimes,SolverTimes,TotalTimes; double DeltaSum=0; bool Ready=true;
+			TArray<double> SkinTimes,SolverTimes,TotalTimes,FrameGpuTimes; double DeltaSum=0; bool Ready=true;
 			for (int32 F=0; F<ProfileFrames; ++F)
 			{
 				uint64 T[3];
@@ -311,13 +311,13 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 				if (!Ready) break;
 				if (F<24) continue;
 				SkinTimes.Add(double(T[1]-T[0])/1000.0); SolverTimes.Add(double(T[2]-T[1])/1000.0); TotalTimes.Add(double(T[2]-T[0])/1000.0);
-				DeltaSum+=State.ProfileDeltas[F]*1000.0;
+				DeltaSum+=State.ProfileDeltas[F]*1000.0; FrameGpuTimes.Add(State.ProfileFrameGpu[F]);
 			}
 			if (Ready)
 			{
-				SkinTimes.Sort(); SolverTimes.Sort(); TotalTimes.Sort(); const int32 Mid=TotalTimes.Num()/2,P95=FMath::FloorToInt(TotalTimes.Num()*0.95);
-				UE_LOG(LogChiffon,Display,TEXT("Full GPU profile request=%d vertices=%u samples=%d frameDeltaMs=%.3f skinMedianMs=%.4f solverOutputMedianMs=%.4f totalMedianMs=%.4f totalP95Ms=%.4f"),State.ProfileRequest,VertexCount,TotalTimes.Num(),DeltaSum/TotalTimes.Num(),SkinTimes[Mid],SolverTimes[Mid],TotalTimes[Mid],TotalTimes[P95]);
-				State.ProfileQueries.Reset(); State.ProfileDeltas.Reset(); State.ProfilePool.SafeRelease();
+				SkinTimes.Sort(); SolverTimes.Sort(); TotalTimes.Sort(); FrameGpuTimes.Sort(); const int32 Mid=TotalTimes.Num()/2,P95=FMath::FloorToInt(TotalTimes.Num()*0.95);
+				UE_LOG(LogChiffon,Display,TEXT("Full GPU profile request=%d vertices=%u samples=%d frameDeltaMs=%.3f skinMedianMs=%.4f solverOutputMedianMs=%.4f totalMedianMs=%.4f totalP95Ms=%.4f frameGpuMedianMs=%.3f frameGpuP95Ms=%.3f async=%d"),State.ProfileRequest,VertexCount,TotalTimes.Num(),DeltaSum/TotalTimes.Num(),SkinTimes[Mid],SolverTimes[Mid],TotalTimes[Mid],TotalTimes[P95],FrameGpuTimes[Mid],FrameGpuTimes[P95],GetChiffonComputePassFlags()==ERDGPassFlags::AsyncCompute ? 1 : 0);
+				State.ProfileQueries.Reset(); State.ProfileDeltas.Reset(); State.ProfileFrameGpu.Reset(); State.ProfilePool.SafeRelease();
 			}
 		}
 	}
@@ -332,6 +332,8 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 		const int32 Base=State.ProfileQueries.Num();
 		for (int32 K=0; K<3; ++K) State.ProfileQueries.Add(State.ProfilePool->AllocateQuery());
 		State.ProfileDeltas.Add(Work.DeltaSeconds);
+		// GPU time of the last completed frame, all pipes; the one number that shows async overlap.
+		State.ProfileFrameGpu.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
 		FRHIRenderQuery* Begin=State.ProfileQueries[Base].GetQuery(); ProfileMiddle=State.ProfileQueries[Base+1].GetQuery(); ProfileEnd=State.ProfileQueries[Base+2].GetQuery();
 		GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileBegin"),ERDGPassFlags::None,[Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
 	}
@@ -394,7 +396,7 @@ bool AddSkinningPasses(FComputeContext& Context, const FChiffonWork& Work)
 		Parameters->OutputTangents = GraphBuilder.CreateUAV(OutputTangent, PF_R16G16B16A16_SNORM);
 		Parameters->ParticlePositions = GraphBuilder.CreateUAV(Particles);
 		Parameters->PreviousParticlePositions = GraphBuilder.CreateUAV(PreviousParticles);
-		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.Section %d", SectionIndex),
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.Section %d", SectionIndex), GetChiffonComputePassFlags(),
 			Shader, Parameters, FIntVector(FMath::DivideAndRoundUp(Section.NumVertices, ThreadGroupSize), 1, 1));
 	}
 	#if !UE_BUILD_SHIPPING

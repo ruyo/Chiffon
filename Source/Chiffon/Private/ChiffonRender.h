@@ -46,6 +46,7 @@ struct FChiffonRenderState
 	FRenderQueryPoolRHIRef ProfilePool;
 	TArray<FRHIPooledRenderQuery> ProfileQueries;
 	TArray<float> ProfileDeltas;
+	TArray<float> ProfileFrameGpu;
 	int32 ProfileRequest = 0;
 
 #endif

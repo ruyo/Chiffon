@@ -173,6 +173,9 @@ struct FChiffonSimulationState
 TSharedPtr<const FChiffonInstanceData, ESPMode::ThreadSafe> BuildChiffonInstanceData(
 	const UChiffonDeformer* Deformer, const USkinnedMeshComponent* Component);
 
+/** Compute pass flags for every Chiffon dispatch and clear: AsyncCompute when chiffon.AsyncCompute is on (render thread). */
+ERDGPassFlags GetChiffonComputePassFlags();
+
 /** Returns whether a teleport reset occurred. Optional diagnostic output is 18 uint counters (contacts, legacy/edge work, then conservative cloth-cache work). */
 bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel,
 	FChiffonSimulationState& State, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,

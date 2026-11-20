@@ -31,6 +31,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogChiffonSolver, Log, All);
 namespace
 {
 constexpr uint32 ThreadGroupSize = 64;
+TAutoConsoleVariable<int32> CVarAsyncCompute(TEXT("chiffon.AsyncCompute"), 0, TEXT("Experimental: 1 runs skinning, solver and output dispatches on the async compute pipe so they can overlap graphics work (falls back to the graphics pipe when unsupported). chiffon.ProfileGPU timings then only show the graphics pipe; compare frameGpuMedianMs."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCompactShape(TEXT("chiffon.CompactShape"), 1, TEXT("1 distance-only Jacobi shape corrections and adjacency, 0 reference"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarEarlyStiffness(TEXT("chiffon.EarlyStiffness"), -1, TEXT("-1 early exit when all bend stiffnesses are zero, 0 reference, 1 force early exit"), ECVF_RenderThreadSafe);
 constexpr float FixedFrameStep = 1.0f / 60.0f;
@@ -509,6 +510,11 @@ public:
 };
 IMPLEMENT_GLOBAL_SHADER(FChiffonSimulationCS, "/Plugin/Chiffon/Private/ChiffonSimulation.usf", "MainCS", SF_Compute);
 
+ERDGPassFlags GetChiffonComputePassFlags()
+{
+	return CVarAsyncCompute.GetValueOnRenderThread() != 0 ? ERDGPassFlags::AsyncCompute : ERDGPassFlags::Compute;
+}
+
 bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel,
 	FChiffonSimulationState& State, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
 	FRDGBufferRef SkinPositions, FRDGBufferRef OutputPositions, FRDGBufferRef OutputTangents, FRDGBufferRef BoneRows,
@@ -516,6 +522,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 {
 	check(IsInRenderingThread());
 	RDG_EVENT_SCOPE(GraphBuilder, "Chiffon.Solver");
+	const ERDGPassFlags PassFlags = GetChiffonComputePassFlags();
 	if (!Data || Data->Particles.IsEmpty()) return false;
 	const uint32 ParticleCount = Data->Particles.Num(), ConstraintCount = Data->Constraints.Num();
 #if !UE_BUILD_SHIPPING
@@ -1029,7 +1036,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	Common.CountContacts=CVarValidateSolver.GetValueOnRenderThread()>0 && CVarValidateSolver.GetValueOnRenderThread()!=State.Request;
 #endif
 	if (OutContactCounters) { *OutContactCounters = Totals; Common.CountContacts = 1; }
-	AddClearUAVPass(GraphBuilder,Common.ContactTotals,0u);
+	AddClearUAVPass(GraphBuilder,Common.ContactTotals,0u, PassFlags);
 	const bool bTriangles = bCollisionEnabled && Frame.bTriangleCollision && !Data->Faces.IsEmpty();
 	const int32 IterationOverride = CVarIterations.GetValueOnRenderThread();
 	const int32 NumIterations = IterationOverride > 0 ? FMath::Min(IterationOverride, 32) : Frame.Iterations;
@@ -1283,7 +1290,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		{
 #define DISPATCH_CJ_STAT(Index, Name) case Index: { \
 			RDG_EVENT_SCOPE_STAT(GraphBuilder, Chiffon##Name, "Chiffon." #Name); \
-			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Dispatch"), Shader, Parameters, DispatchSize); break; }
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Dispatch"), PassFlags, Shader, Parameters, DispatchSize); break; }
 			CHIFFON_PASS_STATS(DISPATCH_CJ_STAT)
 #undef DISPATCH_CJ_STAT
 		default: checkNoEntry(); break;
@@ -1341,12 +1348,12 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		for (int32 Sub = 0; Sub < MaxSubsteps; ++Sub)
 		{
 			Common.Substep = Sub;
-			if (bCandidateCache) AddClearUAVPass(GraphBuilder, Common.CandidateMotion, 0u);
+			if (bCandidateCache) AddClearUAVPass(GraphBuilder, Common.CandidateMotion, 0u, PassFlags);
 			Pass(1, ParticleCount); Pass(8, ConstraintCount);
 			// Rebuild the triangle hash every tick: skinned surfaces are interpolated to the tick's time.
 			if (bTriangles && !bStableContacts && (bMovingSurfaces || Sub == 0))
 			{
-				AddClearUAVPass(GraphBuilder, Common.Heads, MAX_uint32);
+				AddClearUAVPass(GraphBuilder, Common.Heads, MAX_uint32, PassFlags);
 				Pass(10, Data->Faces.Num());
 			}
 			for (int32 Iteration = 0; Iteration < NumIterations; ++Iteration)
@@ -1375,14 +1382,14 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 					{
 						if (Iteration == 0)
 						{
-							AddClearUAVPass(GraphBuilder, Common.Heads, MAX_uint32);
+							AddClearUAVPass(GraphBuilder, Common.Heads, MAX_uint32, PassFlags);
 							Pass(10, Data->Faces.Num());
-							AddClearUAVPass(GraphBuilder, Common.ContactTimes, 0x3f800000u);
-							AddClearUAVPass(GraphBuilder, Common.ContactDegrees, 0u);
+							AddClearUAVPass(GraphBuilder, Common.ContactTimes, 0x3f800000u, PassFlags);
+							AddClearUAVPass(GraphBuilder, Common.ContactDegrees, 0u, PassFlags);
 							if (bContactCache)
 							{
 								const bool bFirstBuild = Tick == 0 && Sub == 0;
-								AddClearUAVPass(GraphBuilder, Common.ContactCacheMotion, bFirstBuild ? 1u : 0u);
+								AddClearUAVPass(GraphBuilder, Common.ContactCacheMotion, bFirstBuild ? 1u : 0u, PassFlags);
 								if (!bFirstBuild) Pass(40, ParticleCount);
 								Pass(41, ParticleCount);
 							}
@@ -1393,14 +1400,14 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 								{
 									Pass(35,Common.EdgeLeafBase);
 									for (uint32 Level=Common.EdgeLeafBase/2; Level>0; Level/=2) Pass(36,Level,Level);
-									AddClearUAVPass(GraphBuilder,Common.EdgePoolCounter,0u);
+									AddClearUAVPass(GraphBuilder,Common.EdgePoolCounter,0u, PassFlags);
 									Pass(33,ConstraintCount); Pass(34,ConstraintCount*ThreadGroupSize);
 								}
 								Pass(31,ConstraintCount); // Complete serial path for overflowing candidate lists.
 							}
 							Pass(27, ParticleCount);
 						}
-						AddClearUAVPass(GraphBuilder, Common.ContactDeltas, 0u);
+						AddClearUAVPass(GraphBuilder, Common.ContactDeltas, 0u, PassFlags);
 						Pass(25, ParticleCount * 12);
 						if (bEdgeManifold) Pass(32,ConstraintCount*4);
 						Pass(26, ParticleCount);
