@@ -44,7 +44,7 @@ void BuildChiffonContactRegions(FRDGBuilder& GraphBuilder, const FChiffonSimulat
 	for (int32 Index = 0; Index < Data.Faces.Num(); ++Index)
 	{
 		const auto F = Data.Faces[Index];
-		if (F.W < 1 || F.W > uint32(Data.Groups.Num() / 2)) continue;
+		if (F.W < 1 || F.W > uint32(Data.NumGroups)) continue;
 		const int32 A = Data.RenderToParticle[F.X], B = Data.RenderToParticle[F.Y], C = Data.RenderToParticle[F.Z];
 		if (A < 0 || B < 0 || C < 0) return;
 		const int32 Owner = Owners[A];

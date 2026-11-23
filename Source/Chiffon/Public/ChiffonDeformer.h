@@ -55,7 +55,7 @@ public:
 	TArray<TObjectPtr<UChiffonCookCache>> CookCaches;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Iterations", ClampMin="1", ClampMax="32", ToolTip="Constraint iterations per substep, for all swings. More = stiffer, slower. Substeps are set per swing (Motion)."))
-	int32 SolverIterations = 4;
+	int32 SolverIterations = 2;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Max Updates Per Frame", ClampMin="1", ClampMax="4", ToolTip="Maximum physics ticks per frame. Each tick targets 60 Hz and can stretch to 20 ms. Excess elapsed time is discarded; substeps and iterations apply within each tick."))
 	int32 MaxUpdatesPerFrame = 1;

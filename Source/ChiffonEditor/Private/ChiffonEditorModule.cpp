@@ -1,4 +1,8 @@
 #include "Modules/ModuleManager.h"
+#include "ActorFactories/ActorFactorySkeletalMesh.h"
+#include "Animation/SkeletalMeshActor.h"
+#include "AssetRegistry/AssetData.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "AssetToolsModule.h"
 #include "ChiffonCooker.h"
 #include "ChiffonPhysicsAssetEditor.h"
@@ -25,6 +29,22 @@ public:
 	virtual void StartupModule() override
 	{
 		ChiffonPhysicsAssetEditor::RegisterExitHandler();
+		UActorFactorySkeletalMesh::RegisterDelegatesForAssetClass(
+			UChiffonDeformer::StaticClass(),
+			FGetSkeletalMeshFromAssetDelegate::CreateLambda([](const FAssetData& Asset) -> USkeletalMesh*
+			{
+				if (!Asset.IsInstanceOf<UChiffonDeformer>()) return nullptr;
+				const UChiffonDeformer* Cloth = Cast<UChiffonDeformer>(Asset.GetAsset());
+				return Cloth ? Cloth->Mesh.Get() : nullptr;
+			}),
+			FPostSkeletalMeshActorSpawnedDelegate::CreateLambda([](AActor* Actor, UObject* Asset)
+			{
+				// The factory may retain its last delegate when placing a plain skeletal mesh.
+				if (UChiffonDeformer* Cloth = Cast<UChiffonDeformer>(Asset))
+				{
+					CastChecked<ASkeletalMeshActor>(Actor)->GetSkeletalMeshComponent()->SetMeshDeformer(Cloth);
+				}
+			}));
 		auto& Properties = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
 		Properties.RegisterCustomClassLayout(TEXT("ChiffonSetting"), FOnGetDetailCustomizationInstance::CreateStatic(&FChiffonSettingDetails::MakeInstance));
 		// Characters in levels keep their cooked cloth data up to date by themselves.
@@ -42,6 +62,7 @@ public:
 	virtual void ShutdownModule() override
 	{
 		ChiffonPhysicsAssetEditor::UnregisterExitHandler();
+		UActorFactorySkeletalMesh::UnregisterDelegatesForAssetClass(UChiffonDeformer::StaticClass());
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
 		UChiffonDeformer::OnCheckCaches.Unbind();

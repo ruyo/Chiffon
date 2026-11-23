@@ -48,7 +48,7 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 	{
 		auto Data = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>();
 		Data->Name = TEXT("ShapeStrip");
-		Data->Groups = { FVector4f(Options.Gravity, Damping), FVector4f(1, 0, Options.MaxDistance, float(Substeps)) };
+		Data->NumGroups = 1;
 		TArray<FVector4f> Skin;
 		for (int32 Row = 0; Row < ShapeRows; ++Row)
 		{
@@ -123,7 +123,7 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 		}
 		FChiffonFrame Frame;
 		Frame.Iterations = 4; Frame.bColored = bColored;
-		Frame.SolverGroups = Data->Groups;
+		Frame.SolverGroups = { FVector4f(Options.Gravity, Damping), FVector4f(1, 0, Options.MaxDistance, float(Substeps)) };
 		Frame.MotionGroups = { FVector4f(1, 0, 0, 0) };
 		Frame.ShapeStiffness = { Shape }; Frame.TetherSlack = { Options.TetherSlack };
 		Frame.CollisionRules = { 0, 0, 0 };

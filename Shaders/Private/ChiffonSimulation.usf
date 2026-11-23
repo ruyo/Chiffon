@@ -270,6 +270,33 @@ float3 ClosestTriangle(float3 X, float3 A, float3 B, float3 C)
 #include "/Plugin/Chiffon/Private/ChiffonEdgeContacts.ush"
 #include "/Plugin/Chiffon/Private/ChiffonEdgeBVH.ush"
 
+// These two paths either store edge corrections in a buffer or consume them immediately.
+// Use identical arithmetic at the storage boundary, including when DXC inlines the fused path.
+#if CJ_PASS == 18 || CJ_PASS == 29 || CJ_PASS == 37
+bool ComputeStrainDelta(float3 Edge, float RestLength, float Slack, float WeightSum, out float3 Delta)
+{
+	precise float Length = length(Edge);
+	precise float Limit = RestLength * (1 + Slack);
+	Delta = 0;
+	if (Length <= Limit || Length < 1.e-8 || WeightSum <= 0) return false;
+	precise float3 Correction = Edge * ((Length - Limit) / (Length * WeightSum));
+	Delta = Correction;
+	return true;
+}
+#endif
+
+#if CJ_PASS == 30 || CJ_PASS == 37
+float3 GatherStrainPosition(uint Particle, float3 Source, float3 Sum, float Count)
+{
+	float3 Center = Anchor(Particle);
+	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(Particle).w);
+	precise float3 Gathered = Source + Sum / max(1.0, Count);
+	precise float3 Projected = InvMass(Particle) > 0 ?
+		ProjectPin(Particle, PushCapsules(Particle, Gathered, Center, Time), Center) : Center;
+	return Projected;
+}
+#endif
+
 [numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
 void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 {
@@ -439,21 +466,15 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		float Slack = TetherSlack[Meta[A].y];
 		if (!Active(A) || Slack < 0) continue;
 		float3 Edge = Corner == 0 ? Source.xyz - StrainPositions[Other].xyz : StrainPositions[Other].xyz - Source.xyz;
-		float Length = length(Edge);
-		float MaxLength = asfloat(Adjacency[R.z + K * 2 + 1]) * (1 + Slack);
-		if (Length <= MaxLength || Length < 1.e-8) continue;
-		float OtherWeight = InvMass(Other);
-		float3 Delta = Edge * ((Length - MaxLength) / (Length * (Weight + OtherWeight)));
+		float3 Delta;
+		if (!ComputeStrainDelta(Edge, asfloat(Adjacency[R.z + K * 2 + 1]), Slack,
+			Weight + InvMass(Other), Delta)) continue;
 		// Match the rounded correction stored by the reference pass before accumulation.
 		precise float3 Correction = (Corner == 0 ? -Weight : Weight) * Delta;
 		Sum += Correction;
 		Count += 1;
 	}
-	float3 Center = Anchor(I);
-	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
-	float3 Gathered = Source.xyz + Sum / max(1.0, Count);
-	Gathered = InvMass(I) > 0 ? ProjectPin(I, PushCapsules(I, Gathered, Center, Time), Center) : Center;
-	Positions[I] = float4(Gathered, 1);
+	Positions[I] = float4(GatherStrainPosition(I, Source.xyz, Sum, Count), 1);
 #elif CJ_PASS == 39 // Distance-only shape gather, preserving the reference correction order.
 	if (I >= NumParticles || !Active(I)) return;
 	uint2 R = ShapeRanges[I]; float3 Sum = 0; float Count = 0;
@@ -461,15 +482,19 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	Positions[I] = float4(Positions[I].xyz + Sum / max(1.0, Count), 1);
 #elif CJ_PASS == 3 || CJ_PASS == 30 // Jacobi gather: one thread writes each particle, no floating-point atomics.
 	if (I >= NumParticles || !Active(I)) return;
-	uint4 R = Ranges[I]; float3 Sum = 0; float Count = 0;
-	for (uint K = 0; K < R.y; ++K) { float4 C = Corrections[Adjacency[R.x + K]]; Sum += C.xyz; Count += C.w; }
-	float3 Gathered=Positions[I].xyz+Sum/max(1.0,Count);
+	uint4 R = Ranges[I];
 #if CJ_PASS == 30
-	float3 Center=Anchor(I);
-	float Time=lerp(TickStartFrac,TickEndFrac,float(Substep+1)/GroupParams(I).w);
-	Gathered=InvMass(I)>0 ? ProjectPin(I,PushCapsules(I,Gathered,Center,Time),Center) : Center;
+	precise float3 Sum = 0;
+#else
+	float3 Sum = 0;
 #endif
-	Positions[I]=float4(Gathered,1);
+	float Count = 0;
+	for (uint K = 0; K < R.y; ++K) { float4 C = Corrections[Adjacency[R.x + K]]; Sum += C.xyz; Count += C.w; }
+#if CJ_PASS == 30
+	Positions[I] = float4(GatherStrainPosition(I, Positions[I].xyz, Sum, Count), 1);
+#else
+	Positions[I] = float4(Positions[I].xyz + Sum / max(1.0, Count), 1);
+#endif
 #elif CJ_PASS == 5 // Zero-compliance XPBD pin sphere (inequality projection).
 	if (I >= NumParticles || !Active(I)) return;
 	float3 Center = Anchor(I);
@@ -823,10 +848,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float WA = InvMass(A), WB = InvMass(B);
 	if (Slack < 0 || WA + WB <= 0) return;
 	float3 XA = Positions[A].xyz, XB = Positions[B].xyz;
-	float3 Edge = XA - XB; float Length = length(Edge);
-	float MaxLength = C.Rest.x * (1 + Slack);
-	if (Length <= MaxLength || Length < 1.e-8) return;
-	float3 Delta = Edge * ((Length - MaxLength) / (Length * (WA + WB)));
+	float3 Delta;
+	if (!ComputeStrainDelta(XA - XB, C.Rest.x, Slack, WA + WB, Delta)) return;
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(A).w);
 #if CJ_PASS == 29
 	Corrections[CI*4]=float4(-WA*Delta,1);

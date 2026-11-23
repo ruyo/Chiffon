@@ -15,6 +15,8 @@ bool FChiffonTuningPresetTest::RunTest(const FString& Parameters)
 	UChiffonSetting* Setting = NewObject<UChiffonSetting>();
 	TestEqual(TEXT("New settings match the default preset"), UChiffonCookLibrary::FindMatchingTuningPreset(*Setting).ToString(), Presets[0].Key.ToString());
 	TestEqual(TEXT("New setting damping"), Setting->Damping, 0.2f);
+	TestEqual(TEXT("New setting substeps"), Setting->Substeps, 2);
+	TestEqual(TEXT("New deformer iterations"), GetDefault<UChiffonDeformer>()->SolverIterations, 2);
 	Setting->Gravity = FVector(0, 0, -980);
 	Setting->MaxDistance = 123;
 	UChiffonCookLibrary::ApplyTuningPreset(*Setting, Presets[1].Value);

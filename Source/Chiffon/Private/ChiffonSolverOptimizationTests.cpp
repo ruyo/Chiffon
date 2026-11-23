@@ -19,8 +19,7 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> MakeOptimizationMesh(int
 {
 	auto Data = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>();
 	Data->Name = TEXT("OptimizationMesh");
-	Data->Groups = { FVector4f(0, 0, -980, 0.05f), FVector4f(0.9f, 0.2f, 30, 4),
-		FVector4f(0, 0, -980, 0.05f), FVector4f(0.7f, 0, 30, 2) };
+	Data->NumGroups = 2;
 	struct FEdge { uint32 A, B; TArray<uint32> Opposite; };
 	TMap<uint64, FEdge> Edges;
 	for (uint32 Group = 0; Group < 2; ++Group)
@@ -125,7 +124,8 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 	ENQUEUE_RENDER_COMMAND(ChiffonOptimizationTest)([&](FRHICommandListImmediate& RHICmdList)
 	{
 		FChiffonFrame Frame;
-		Frame.Iterations = 4; Frame.bColored = bColored; Frame.SolverGroups = Data->Groups;
+		Frame.Iterations = 4; Frame.bColored = bColored; Frame.SolverGroups = { FVector4f(0, 0, -980, 0.05f), FVector4f(0.9f, 0.2f, 30, 4),
+		FVector4f(0, 0, -980, 0.05f), FVector4f(0.7f, 0, 30, 2) };
 		Frame.MotionGroups = { FVector4f(1, 0, 0, 1), FVector4f(1, 0, 1, 1) };
 		Frame.ShapeStiffness = { 0.6f, 0.35f }; Frame.TetherSlack = { 0.05f, -1.f };
 		Frame.Thickness = { 0.2f, 0.2f }; Frame.EdgeContacts = { 0, 0 };

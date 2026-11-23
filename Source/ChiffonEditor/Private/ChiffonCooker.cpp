@@ -220,7 +220,7 @@ bool FChiffonCooker::ReadMesh(USkeletalMesh* Mesh, int32 LODIndex, FChiffonCookM
 }
 
 bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body,
-	const TArray<UChiffonSetting*>& Settings, float WeldTolerance, FChiffonCookedData& Out, FString& Error, bool bPreview)
+	const TArray<UChiffonSetting*>& Settings, float WeldTolerance, FChiffonCookedData& Out, FString& Error, bool bPreview, FChiffonMaskPreview* Preview)
 {
 	Error.Reset(); Out = {};
 	Out.RenderTriangles = Mesh.Triangles;
@@ -478,10 +478,12 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	for (const UChiffonSetting* S : Settings) for (const FChiffonMaskLayer& Layer : S->MaskLayers)
 	{
 		TArray<float> Values; int32 Unmatched = 0;
-		if (Layer.Source == EChiffonMaskSource::VertexColor && Layer.bEnabled && ResolvePaint(Mesh, Layer, Values, Unmatched))
+		const bool bPreviewLayer = Preview && S == Settings.Last();
+		if (Layer.Source == EChiffonMaskSource::VertexColor && (Layer.bEnabled || bPreviewLayer) && ResolvePaint(Mesh, Layer, Values, Unmatched))
 		{
 			if (Unmatched > 0 && !bPreview) UE_LOG(LogChiffonCook, Warning, TEXT("%s: %d painted vertices have no vertex of %s nearby and count as free"), *S->GetName(), Unmatched, *GetNameSafe(Mesh.Identity));
-			Painted.Add(&Layer, MoveTemp(Values));
+			if (bPreviewLayer) Preview->UnmatchedPaint += Unmatched;
+			if (Layer.bEnabled) Painted.Add(&Layer, MoveTemp(Values));
 		}
 	}
 	// Per particle value of Distance From Piece Root layers, by EChiffonPieceRoot.
@@ -706,6 +708,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		TArray<int32> GroupPieces, GroupUnpinned;
 		GroupPieces.Init(0, Settings.Num());
 		GroupUnpinned.Init(0, Settings.Num());
+		if (Preview) Preview->Unpinned.Init(false, N);
 		for (const auto& Pair : PieceParticles)
 		{
 			float Min = TNumericLimits<float>::Max();
@@ -718,7 +721,17 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 				++GroupUnpinned[Group];
 				++Out.UnpinnedPieces;
 				Out.UnpinnedParticles += Pair.Value.Num();
+				if (Preview && Group == Settings.Num() - 1)
+				{
+					for (int32 Particle : Pair.Value)
+						for (int32 Vertex : Members[Particle]) Preview->Unpinned[Vertex] = true;
+				}
 			}
+		}
+		if (Preview)
+		{
+			Preview->Pieces = GroupPieces.Last();
+			Preview->UnpinnedPieces = GroupUnpinned.Last();
 		}
 		for (int32 G = 0; G < Settings.Num() && !bPreview; ++G)
 		{
@@ -975,20 +988,23 @@ bool FChiffonCooker::ReadBody(const UChiffonCookCache& Cache, FChiffonCookMesh& 
 }
 
 bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body, UChiffonSetting* Setting,
-	float WeldTolerance, FChiffonMaskPreview& Out, FString& Error, int32 SoloLayer)
+	float WeldTolerance, FChiffonMaskPreview& Out, FString& Error, int32 SoloLayer, TConstArrayView<TObjectPtr<UChiffonSetting>> OrderedSettings)
 {
 	Out = {};
 	FChiffonCookedData Data;
-	if (!Setting || !Cook(Mesh, Body, { Setting }, WeldTolerance, Data, Error, true))
+	if (!Setting) return false;
+	TArray<UChiffonSetting*> Settings;
+	for (UChiffonSetting* Earlier : OrderedSettings)
+	{
+		if (Earlier == Setting) break;
+		if (Earlier && Earlier->bEnabled) Settings.Add(Earlier);
+	}
+	const int32 PreviewGroup = Settings.Add(Setting);
+	if (!Cook(Mesh, Body, Settings, WeldTolerance, Data, Error, true, &Out))
 	{
 		return false;
 	}
 	const int32 NumVertices = Mesh.Vertices.Num();
-	for (const FChiffonMaskLayer& Layer : Setting->MaskLayers)
-	{
-		TArray<float> Values; int32 Unmatched = 0;
-		if (Layer.Source == EChiffonMaskSource::VertexColor && ResolvePaint(Mesh, Layer, Values, Unmatched)) Out.UnmatchedPaint += Unmatched;
-	}
 	if (Setting->MaskLayers.IsValidIndex(SoloLayer))
 	{
 		// The layer alone: start at 1 and replace with the layer's value, on a copy of the setting.
@@ -1002,13 +1018,14 @@ bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffon
 		Alone->MaskLayers.Add(Layer);
 		Alone->InitialMask = Alone->MaskLayers.Num() > 1 ? Setting->InitialMask : 1.0f;
 		FChiffonCookedData SoloData; FString SoloError;
-		if (Cook(Mesh, Body, { Alone }, WeldTolerance, SoloData, SoloError, true) && SoloData.RenderToParticle.Num() == NumVertices)
+		Settings[PreviewGroup] = Alone;
+		if (Cook(Mesh, Body, Settings, WeldTolerance, SoloData, SoloError, true) && SoloData.RenderToParticle.Num() == NumVertices)
 		{
 			Out.Solo.Init(1.0f, NumVertices);
 			for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
 			{
 				const int32 Particle = SoloData.RenderToParticle[Vertex];
-				if (Particle != INDEX_NONE) Out.Solo[Vertex] = SoloData.Particles[Particle].Mask;
+				if (Particle != INDEX_NONE && SoloData.Particles[Particle].Group == PreviewGroup) Out.Solo[Vertex] = SoloData.Particles[Particle].Mask;
 			}
 		}
 	}
@@ -1016,32 +1033,14 @@ bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffon
 	Out.Final.Init(1.0f, NumVertices);
 	Out.Preset.Init(1.0f, NumVertices);
 	Out.SkinWeight.Init(-1.0f, NumVertices);
-	Out.Unpinned.Init(false, NumVertices);
-	Out.Pieces = Data.Pieces;
-	Out.UnpinnedPieces = Data.UnpinnedPieces;
-	TArray<bool> UnpinnedParticle;
-	UnpinnedParticle.Init(false, Data.Particles.Num());
-	if (Data.UnpinnedPieces > 0)
-	{
-		FUnionFind Pieces(Data.Particles.Num());
-		for (const FChiffonDistanceConstraint& D : Data.Distances) Pieces.Join(D.A, D.B);
-		TMap<int32, float> MinMask;
-		for (int32 P = 0; P < Data.Particles.Num(); ++P)
-		{
-			float& Min = MinMask.FindOrAdd(Pieces.Find(P), TNumericLimits<float>::Max());
-			Min = FMath::Min(Min, Data.Particles[P].Mask);
-		}
-		for (int32 P = 0; P < Data.Particles.Num(); ++P) UnpinnedParticle[P] = MinMask[Pieces.Find(P)] > 0.0f;
-	}
 	for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
 	{
 		const int32 Particle = Data.RenderToParticle[Vertex];
-		if (Particle != INDEX_NONE)
+		if (Particle != INDEX_NONE && Data.Particles[Particle].Group == PreviewGroup)
 		{
 			Out.Selected[Vertex] = true;
 			Out.Final[Vertex] = Data.Particles[Particle].Mask;
 			Out.Preset[Vertex] = Data.Particles[Particle].PresetMask;
-			Out.Unpinned[Vertex] = UnpinnedParticle[Particle];
 		}
 	}
 	const TArray<FName>* Bones = nullptr;
@@ -1222,6 +1221,11 @@ bool UChiffonCookLibrary::BuildCache(UChiffonDeformer* Deformer, UChiffonCookCac
 			}
 		}
 	}
+	if (!Data.BuildTopology(Settings.Num(), Data.Topology))
+	{
+		Error = TEXT("Invalid cloth topology after building the simulation mesh");
+		return false;
+	}
 	Cache->Modify(); Cache->Data = MoveTemp(Data); Cache->Fingerprint = Fingerprint; Cache->FormatVersion = CookVersion; Cache->BuiltSettings = Deformer->Settings; Cache->MarkPackageDirty();
 	return true;
 }
@@ -1275,7 +1279,7 @@ const TArray<TPair<FText, FChiffonTuningPreset>>& UChiffonCookLibrary::GetBuiltI
 			return Preset;
 		};
 		TArray<TPair<FText, FChiffonTuningPreset>> Out;
-		Out.Emplace(LOCTEXT("PresetKeepShape1", "KeepShape1"), Make(TEXT("KeepShape1"), 1.f, 1.f, 0.6f, 0.2f, 4, FVector::ZeroVector));
+		Out.Emplace(LOCTEXT("PresetKeepShape1", "KeepShape1"), Make(TEXT("KeepShape1"), 1.f, 1.f, 0.6f, 0.2f, 2, FVector::ZeroVector));
 		Out.Emplace(LOCTEXT("PresetKeepShape2", "KeepShape2"), Make(TEXT("KeepShape2"), 1.f, 1.f, 0.8f, 0.2f, 4, FVector::ZeroVector));
 		Out.Emplace(LOCTEXT("PresetDefault", "Default"), Make(TEXT("Default"), 0.9f, 0.35f, 0.0f, 0.02f, 4));
 		Out.Emplace(LOCTEXT("PresetLight", "Light And Airy"), Make(TEXT("Light And Airy"), 0.85f, 0.1f, 0.0f, 0.01f, 4));

@@ -1,0 +1,243 @@
+#include "ChiffonCookCache.h"
+#include "Misc/Crc.h"
+
+namespace
+{
+// Optional derived data may be absent in old assets or stale after an in-memory topology edit.
+// Hash only fields that select or index these tables. Live tuning and vertex motion are independent.
+uint32 TopologySignature(const FChiffonCookedData& Cook, const FChiffonCookTopology& Tables, int32 NumGroups)
+{
+	uint32 Hash = NumGroups;
+	auto HashArray = [&Hash](const auto& Values)
+	{
+		const int32 Count = Values.Num();
+		Hash = FCrc::TypeCrc32(Count, Hash);
+		if (Count > 0) Hash = FCrc::MemCrc32(Values.GetData(), Count * sizeof(Values[0]), Hash);
+	};
+	HashArray(Cook.RenderToParticle);
+	HashArray(Cook.RenderNormalGroups);
+	HashArray(Cook.RenderTriangles);
+	HashArray(Cook.Triangles);
+	HashArray(Cook.BodyTriangles);
+	// Both reflected constraint records consist entirely of 32-bit fields.
+	static_assert(sizeof(FChiffonDistanceConstraint) == 16 && sizeof(FChiffonBendConstraint) == 24);
+	HashArray(Cook.Distances);
+	HashArray(Cook.Bends);
+	for (const FChiffonParticle& Particle : Cook.Particles)
+	{
+		const int32 Binding[] = {Particle.Group, Particle.RenderVertex};
+		Hash = FCrc::MemCrc32(Binding, sizeof(Binding), Hash);
+	}
+	Hash = FCrc::TypeCrc32(Cook.BodyPositions.Num(), Hash);
+	HashArray(Tables.Faces);
+	HashArray(Tables.FaceEdges);
+	HashArray(Tables.Corners);
+	HashArray(Tables.CornerRanges);
+	HashArray(Tables.Members);
+	HashArray(Tables.MemberRanges);
+	HashArray(Tables.AdjacencyRanges);
+	HashArray(Tables.Adjacency);
+	HashArray(Tables.ShapeRanges);
+	return Hash;
+}
+}
+
+bool FChiffonCookedData::HasRuntimeTopology(int32 NumGroups) const
+{
+	const int64 ExpectedCorners = int64(RenderTriangles.Num()) * 3;
+	const int32 ExpectedNormalGroups = RenderTriangles.IsEmpty() ? 0 :
+		(RenderNormalGroups.IsEmpty() ? Particles.Num() : OriginalParticleCount);
+	return !Particles.IsEmpty() && Topology.AdjacencyRanges.Num() == Particles.Num() &&
+		Topology.ShapeRanges.Num() == Particles.Num() &&
+		Topology.Adjacency.Num() == int64(Distances.Num()) * 8 + int64(Bends.Num()) * 4 &&
+		Topology.Corners.Num() == ExpectedCorners &&
+		Topology.CornerRanges.Num() == (RenderTriangles.IsEmpty() ? 0 : RenderToParticle.Num()) &&
+		Topology.MemberRanges.Num() == ExpectedNormalGroups &&
+		Topology.Faces.Num() == Topology.FaceEdges.Num() &&
+		Topology.Signature == TopologySignature(*this, Topology, NumGroups);
+}
+
+bool FChiffonCookedData::BuildTopology(int32 NumGroups, FChiffonCookTopology& Out) const
+{
+	FChiffonCookTopology Built;
+	const TArray<int32>& NormalGroups = RenderNormalGroups.IsEmpty() ? RenderToParticle : RenderNormalGroups;
+	if (NormalGroups.Num() != RenderToParticle.Num()) return false;
+
+	if (!RenderTriangles.IsEmpty())
+	{
+		if (RenderUV.Num() != RenderToParticle.Num()) return false;
+		Built.CornerRanges.Init(FIntPoint(0, 0), RenderUV.Num());
+		for (const FIntVector& Triangle : RenderTriangles)
+		{
+			bool bUnsimulated = true;
+			for (int32 Corner = 0; Corner < 3; ++Corner)
+			{
+				const int32 Vertex = Triangle[Corner];
+				if (!RenderToParticle.IsValidIndex(Vertex)) return false;
+				++Built.CornerRanges[Vertex].Y;
+				bUnsimulated &= RenderToParticle[Vertex] == INDEX_NONE;
+			}
+			if (bUnsimulated) Built.Faces.Emplace(Triangle.X, Triangle.Y, Triangle.Z, 0);
+		}
+		// Use each range as its own write cursor, then restore its starting offset.
+		int32 NumCorners = 0;
+		for (FIntPoint& Range : Built.CornerRanges)
+		{
+			Range.X = NumCorners;
+			NumCorners += Range.Y;
+		}
+		Built.Corners.SetNumUninitialized(NumCorners);
+		for (const FIntVector& Triangle : RenderTriangles)
+		{
+			for (int32 Corner = 0; Corner < 3; ++Corner)
+			{
+				Built.Corners[Built.CornerRanges[Triangle[Corner]].X++] =
+					FIntPoint(Triangle[(Corner + 1) % 3], Triangle[(Corner + 2) % 3]);
+			}
+		}
+		for (FIntPoint& Range : Built.CornerRanges) Range.X -= Range.Y;
+
+		const int32 NumNormalGroups = RenderNormalGroups.IsEmpty() ? Particles.Num() : OriginalParticleCount;
+		if (NumNormalGroups < 0 || NumNormalGroups > RenderToParticle.Num()) return false;
+		Built.MemberRanges.Init(FIntPoint(0, 0), NumNormalGroups);
+		for (int32 Group : NormalGroups)
+		{
+			if (Group == INDEX_NONE) continue;
+			if (!Built.MemberRanges.IsValidIndex(Group)) return false;
+			++Built.MemberRanges[Group].Y;
+		}
+		int32 NumMembers = 0;
+		for (FIntPoint& Range : Built.MemberRanges)
+		{
+			Range.X = NumMembers;
+			NumMembers += Range.Y;
+		}
+		Built.Members.SetNumUninitialized(NumMembers);
+		for (int32 Vertex = 0; Vertex < NormalGroups.Num(); ++Vertex)
+		{
+			const int32 Group = NormalGroups[Vertex];
+			if (Group != INDEX_NONE) Built.Members[Built.MemberRanges[Group].X++] = Vertex;
+		}
+		for (FIntPoint& Range : Built.MemberRanges) Range.X -= Range.Y;
+
+		Built.FaceEdges.AddZeroed(Built.Faces.Num());
+		TSet<uint64> OwnedEdges;
+		for (const FIntVector& Triangle : Triangles)
+		{
+			for (int32 Corner = 0; Corner < 3; ++Corner)
+			{
+				if (!Particles.IsValidIndex(Triangle[Corner])) return false;
+				const FChiffonParticle& Particle = Particles[Triangle[Corner]];
+				if (!RenderToParticle.IsValidIndex(Particle.RenderVertex) ||
+					RenderToParticle[Particle.RenderVertex] != Triangle[Corner]) return false;
+			}
+			const FChiffonParticle& First = Particles[Triangle.X];
+			if (First.Group < 0 || First.Group >= NumGroups) return false;
+			Built.Faces.Emplace(First.RenderVertex, Particles[Triangle.Y].RenderVertex,
+				Particles[Triangle.Z].RenderVertex, First.Group + 1);
+			uint32 EdgeMask = 0;
+			for (int32 Corner = 0; Corner < 3; ++Corner)
+			{
+				const uint32 A = Triangle[Corner], B = Triangle[(Corner + 1) % 3];
+				bool bAlreadyOwned = false;
+				OwnedEdges.Add((uint64(FMath::Min(A, B)) << 32) | FMath::Max(A, B), &bAlreadyOwned);
+				if (!bAlreadyOwned) EdgeMask |= 1u << Corner;
+			}
+			Built.FaceEdges.Add(EdgeMask);
+		}
+	}
+	const uint32 BodyBase = RenderToParticle.Num();
+	for (const FIntVector& Triangle : BodyTriangles)
+	{
+		if (!BodyPositions.IsValidIndex(Triangle.X) || !BodyPositions.IsValidIndex(Triangle.Y) ||
+			!BodyPositions.IsValidIndex(Triangle.Z)) return false;
+		Built.Faces.Emplace(BodyBase + Triangle.X, BodyBase + Triangle.Y, BodyBase + Triangle.Z, NumGroups + 1);
+		Built.FaceEdges.Add(0);
+	}
+
+	Built.AdjacencyRanges.Init(FUintVector4(0, 0, 0, 0), Particles.Num());
+	auto VisitConstraints = [&](auto&& Visit)
+	{
+		int32 Index = 0;
+		for (const FChiffonDistanceConstraint& Edge : Distances)
+		{
+			const int32 Ends[] = {Edge.A, Edge.B};
+			if (!Visit(Index++, MakeArrayView(Ends), Edge.RestLength)) return false;
+		}
+		for (const FChiffonBendConstraint& Bend : Bends)
+		{
+			const int32 Ends[] = {Bend.A, Bend.B, Bend.C, Bend.D};
+			if (!Visit(Index++, MakeArrayView(Ends), Bend.RestAngle)) return false;
+		}
+		return true;
+	};
+	if (!VisitConstraints([&](int32, TConstArrayView<int32> Ends, float Rest)
+	{
+		if (!FMath::IsFinite(Rest)) return false;
+		for (int32 Corner = 0; Corner < Ends.Num(); ++Corner)
+		{
+			const int32 Particle = Ends[Corner];
+			if (!Particles.IsValidIndex(Particle) || Particles[Particle].Group != Particles[Ends[0]].Group) return false;
+			for (int32 Previous = 0; Previous < Corner; ++Previous)
+				if (Ends[Previous] == Particle) return false;
+			++Built.AdjacencyRanges[Particle].Y;
+		}
+		return true;
+	})) return false;
+	uint32 NumEntries = 0;
+	for (FUintVector4& Range : Built.AdjacencyRanges)
+	{
+		Range.X = NumEntries;
+		NumEntries += Range.Y;
+	}
+	Built.Adjacency.SetNumUninitialized(NumEntries);
+	VisitConstraints([&](int32 Index, TConstArrayView<int32> Ends, float)
+	{
+		for (int32 Corner = 0; Corner < Ends.Num(); ++Corner)
+			Built.Adjacency[Built.AdjacencyRanges[Ends[Corner]].X++] = Index * 4 + Corner;
+		return true;
+	});
+	for (FUintVector4& Range : Built.AdjacencyRanges) Range.X -= Range.Y;
+	Built.PackDistanceNeighbors([&](uint32 Entry, uint32& Other, float& Rest)
+	{
+		const uint32 Constraint = Entry / 4;
+		if (Constraint >= uint32(Distances.Num())) return false;
+		const auto& Edge = Distances[Constraint];
+		Other = Entry % 4 == 0 ? Edge.B : Edge.A;
+		Rest = Edge.RestLength;
+		return true;
+	});
+	Built.Signature = TopologySignature(*this, Built, NumGroups);
+	Out = MoveTemp(Built);
+	return true;
+}
+
+void FChiffonCookTopology::PackDistanceNeighbors(TFunctionRef<bool(uint32, uint32&, float&)> GetDistance)
+{
+	ShapeRanges.Reserve(AdjacencyRanges.Num());
+	for (FUintVector4& Range : AdjacencyRanges)
+	{
+		Range.Z = Adjacency.Num();
+		for (uint32 K = 0; K < Range.Y; ++K)
+		{
+			const uint32 Entry = Adjacency[Range.X + K];
+			uint32 Other;
+			float Rest;
+			if (!GetDistance(Entry, Other, Rest)) continue;
+			uint32 RestBits;
+			FMemory::Memcpy(&RestBits, &Rest, sizeof(Rest));
+			Adjacency.Add(Other * 2 + Entry % 4);
+			Adjacency.Add(RestBits);
+		}
+		Range.W = (Adjacency.Num() - Range.Z) / 2;
+		const int32 Start = Adjacency.Num();
+		for (uint32 K = 0; K < Range.Y; ++K)
+		{
+			const uint32 Entry = Adjacency[Range.X + K];
+			uint32 Other;
+			float Rest;
+			if (GetDistance(Entry, Other, Rest)) Adjacency.Add((Entry / 4) * 2 + Entry % 4);
+		}
+		ShapeRanges.Emplace(Start, Adjacency.Num() - Start);
+	}
+}

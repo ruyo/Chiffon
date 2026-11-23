@@ -66,10 +66,35 @@ struct FChiffonCpuSkinData
 	UPROPERTY() TMap<FName, FChiffonMorphPositions> Morphs;
 };
 
+/** Immutable solver and render lookup tables. Written after proxy reduction and body selection. */
+USTRUCT()
+struct FChiffonCookTopology
+{
+	GENERATED_BODY()
+	UPROPERTY() uint32 Signature = 0;
+	UPROPERTY() TArray<FUintVector4> Faces;
+	UPROPERTY() TArray<uint32> FaceEdges;
+	UPROPERTY() TArray<FIntPoint> Corners;
+	UPROPERTY() TArray<FIntPoint> CornerRanges;
+	UPROPERTY() TArray<uint32> Members;
+	UPROPERTY() TArray<FIntPoint> MemberRanges;
+	UPROPERTY() TArray<FUintVector4> AdjacencyRanges;
+	UPROPERTY() TArray<uint32> Adjacency;
+	UPROPERTY() TArray<FIntPoint> ShapeRanges;
+
+	// Append distance-only strain and shape neighbors to the general adjacency stream.
+	void PackDistanceNeighbors(TFunctionRef<bool(uint32, uint32&, float&)> GetDistance);
+};
+
 USTRUCT(BlueprintType)
 struct CHIFFON_API FChiffonCookedData
 {
 	GENERATED_BODY()
+	// Version 10 caches without these optional tables can build them once on first use.
+	UPROPERTY() FChiffonCookTopology Topology;
+	bool HasRuntimeTopology(int32 NumGroups) const;
+	bool BuildTopology(int32 NumGroups, FChiffonCookTopology& Out) const;
+
 	UPROPERTY() FChiffonCpuSkinData CpuSkin;
 	/** INDEX_NONE marks render vertices outside the selected simulation domain. */
 	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> RenderToParticle;

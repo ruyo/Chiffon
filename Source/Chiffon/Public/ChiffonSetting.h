@@ -150,7 +150,7 @@ struct FChiffonTuningPreset
 	float Damping = 0.02f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16"))
-	int32 Substeps = 4;
+	int32 Substeps = 2;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Gravity (cm/s^2)"))
 	FVector Gravity = FVector(0, 0, -980);
@@ -165,6 +165,8 @@ class CHIFFON_API UChiffonSetting : public UObject
 {
 	GENERATED_BODY()
 public:
+	void AppendSolverParameters(TArray<FVector4f>& Out) const;
+
 	virtual void Serialize(FArchive& Ar) override;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Name", ToolTip="Name of this swing in the list (Skirt, Ribbon, ...)."))
@@ -253,7 +255,7 @@ public:
 	float MaxSpeed = 1200;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16", ToolTip="Subdivisions of each physics tick (normally 1/60 s). More = stiffer and more stable, but slower."))
-	int32 Substeps = 4;
+	int32 Substeps = 2;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Swing Distance (cm)", ClampMin="0",
 		ToolTip="How far a fully free vertex (mask 1) may move away from its skinned position. Mask 0.5 allows half of it."))

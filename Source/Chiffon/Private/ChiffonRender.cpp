@@ -285,6 +285,29 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 
 namespace
 {
+/** Select against final render inputs before consuming any speculative result. */
+struct FChiffonEarlyDecision
+{
+	FChiffonEarlyDecision(const FChiffonRenderState& State, const FChiffonFrame& Frame,
+		const FSkinWeightVertexBufferInfo& Weights, FRHIShaderResourceView* Positions, bool bReset)
+	{
+		bRequested = ResolveChiffonSolver(Frame.SolverMode, Frame.bUseMorphTargets) == EChiffonSolverMode::GPUEarly;
+		const FChiffonEarlySkin* Early = State.EarlySkin.Get();
+		if (!Early) return;
+		bSameSource = !bReset && Early->Positions == Positions &&
+			Early->Weights.InputWeightStreamSRV == Weights.InputWeightStreamSRV &&
+			Early->Weights.InputWeightLookupStreamSRV == Weights.InputWeightLookupStreamSRV;
+		bHasStep = Early->Solved &&
+			(Early->Pose.PoseFrame != State.LastPublishedPose || Early->Pose.PoseFrame == Frame.PoseFrame);
+		bPublish = bRequested && bSameSource && Early->Solved && ChiffonSameSolverInputs(Early->Pose, Frame);
+	}
+
+	bool bRequested = false;
+	bool bSameSource = false;
+	bool bHasStep = false;
+	bool bPublish = false;
+};
+
 /** Returns false when no output was written; the caller must then run the engine fallback. */
 bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 {
@@ -490,13 +513,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	FRHIShaderResourceView* Morph = FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, false);
 	FRHIShaderResourceView* PreviousMorph = FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, true);
 	const bool bOff = !Work.Frame.bUseMorphTargets;
-	const bool bSameSource = !bReset && State.EarlySkin && State.EarlySkin->Positions == Positions
-		&& State.EarlySkin->Weights.InputWeightStreamSRV == Weights.InputWeightStreamSRV
-		&& State.EarlySkin->Weights.InputWeightLookupStreamSRV == Weights.InputWeightLookupStreamSRV;
-	const bool bHasSpeculativeStep = State.EarlySkin && State.EarlySkin->Solved &&
-		(State.EarlySkin->Pose.PoseFrame != State.LastPublishedPose || State.EarlySkin->Pose.PoseFrame == Work.Frame.PoseFrame);
-	const bool bWantsEarly = ResolveChiffonSolver(Work.Frame.SolverMode, Work.Frame.bUseMorphTargets) == EChiffonSolverMode::GPUEarly;
-	const bool bPublishEarly = bWantsEarly && bSameSource && State.EarlySkin->Solved && ChiffonSameSolverInputs(State.EarlySkin->Pose, Work.Frame);
+	const FChiffonEarlyDecision Early(State, Work.Frame, Weights, Positions, bReset);
 	const auto& Job = Work.Frame.CpuJob;
 	const bool bUseJob = Job && Job->LOD == LODIndex && State.Input && Job->Data == State.Input->LODs.FindRef(LODIndex);
 #if WITH_EDITOR
@@ -509,7 +526,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 #endif
 	FName QueueReason;
 	Work.Frame.PassFlags = CPU ? ERDGPassFlags::Compute :
-		ResolveChiffonQueue(GraphBuilder, Work.Frame.AsyncCompute, bPublishEarly, QueueReason);
+		ResolveChiffonQueue(GraphBuilder, Work.Frame.AsyncCompute, Early.bPublish, QueueReason);
 #if WITH_EDITOR
 	if (bPreviewReplay) Work.Frame.PassFlags = State.Recording[Slot].SkinFlags;
 #endif
@@ -518,8 +535,8 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 #if WITH_EDITOR
 		State.bWasReplaying ||
 #endif
-		State.bLastWasCPU || State.bLastUsedMorph != Work.Frame.bUseMorphTargets || (bHasSpeculativeStep && !bPublishEarly);
-	bool bSeparateSkin = bOff && Morph && !bPublishEarly && !CPU;
+		State.bLastWasCPU || State.bLastUsedMorph != Work.Frame.bUseMorphTargets || (Early.bHasStep && !Early.bPublish);
+	bool bSeparateSkin = bOff && Morph && !Early.bPublish && !CPU;
 #if WITH_EDITOR
 	if (bPreviewReplay) bSeparateSkin = State.Recording[Slot].bSeparateSkin;
 #endif
@@ -587,7 +604,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		bRunProductionSolver = false;
 	}
 #endif
-	if (!bPreviewReplay && (bPublishEarly || CPU))
+	if (!bPreviewReplay && (Early.bPublish || CPU))
 	{
 		auto* P = GraphBuilder.AllocParameters<FChiffonPublishCS::FParameters>();
 		P->NumVertices = VertexCount;
@@ -619,7 +636,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 			Publish, P, FIntVector(FMath::DivideAndRoundUp(VertexCount, ThreadGroupSize), 1, 1));
 		AddChiffonPublishedTangents(GraphBuilder, Context.FeatureLevel, State.Simulation, Work.Frame, Particles, OutputPosition, OutputTangent);
 #if WITH_EDITOR
-		if (bPublishEarly && Work.Frame.bValidateEarly) CheckChiffonEarlyOutput(GraphBuilder, State, Work.Frame,
+		if (Early.bPublish && Work.Frame.bValidateEarly) CheckChiffonEarlyOutput(GraphBuilder, State, Work.Frame,
 			GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Skin), GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Solved), Particles, OutputPosition);
 #endif
 		bTeleport = CPU ? CPU->bReset : State.EarlySkin->bTeleport;
@@ -671,13 +688,13 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	}
 	State.bWasReplaying = bPreviewReplay;
 #endif
-	if (!bWantsEarly) State.EarlySkin.Reset();
-	else if (!bSameSource)
+	if (!Early.bRequested) State.EarlySkin.Reset();
+	else if (!Early.bSameSource)
 	{
 		const auto Data = State.Input ? State.Input->LODs.FindRef(LODIndex) : nullptr;
 		State.EarlySkin = Data ? CacheEarlySkin(GraphBuilder, LOD, Weights, Positions, Context.FeatureLevel, *Data) : nullptr;
 	}
-	else if (!bPublishEarly) State.EarlySkin->Solved.SafeRelease();
+	else if (!Early.bPublish) State.EarlySkin->Solved.SafeRelease();
 	{
 		const bool bSimulated = State.Input && State.Input->LODs.Contains(LODIndex);
 		FName Reason;
@@ -687,13 +704,13 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		else if (!Work.Frame.CpuUnavailable.IsNone()) Reason = Work.Frame.CpuUnavailable;
 		else if (Job) Reason = TEXT("CPU result or LOD unavailable");
 		else if (Work.Frame.bUseMorphTargets) Reason = TEXT("Physics morph enabled");
-		else if (bWantsEarly && !bPublishEarly)
-			Reason = bHasSpeculativeStep ? FName(TEXT("Finalized inputs changed")) :
+		else if (Early.bRequested && !Early.bPublish)
+			Reason = Early.bHasStep ? FName(TEXT("Finalized inputs changed")) :
 				State.LastEarlyAttempt == Work.Frame.PoseFrame && !State.EarlyReason.IsNone() ? State.EarlyReason : FName(TEXT("No matching finalized pose or LOD resources"));
 		FScopeLock Lock(&State.ExecutionMutex);
 		State.Execution = {Work.Frame.SolverMode, Work.Frame.AsyncCompute, bPreviewReplay ? FName(TEXT("Replay")) : !bSimulated ? FName(TEXT("Skin only")) :
-			CPU ? FName(TEXT("CPU Async")) : bPublishEarly ? FName(TEXT("GPU Early")) : FName(TEXT("GPU Normal")), Reason,
-			CPU ? FName(TEXT("CPU solver")) : bPublishEarly ? State.EarlySkin->QueueReason : QueueReason, bSimulated && !bPreviewReplay && !CPU && State.Simulation.bSolverOnAsyncPipe};
+			CPU ? FName(TEXT("CPU Async")) : Early.bPublish ? FName(TEXT("GPU Early")) : FName(TEXT("GPU Normal")), Reason,
+			CPU ? FName(TEXT("CPU solver")) : Early.bPublish ? State.EarlySkin->QueueReason : QueueReason, bSimulated && !bPreviewReplay && !CPU && State.Simulation.bSolverOnAsyncPipe};
 	}
 #if WITH_EDITOR
 	if (Work.Frame.bValidateExecution) VerifyChiffonCpuOutput(GraphBuilder, State, Work.Frame, CPU.Get(), Particles, OutputPosition);
@@ -709,7 +726,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	if (ProfileEnd) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileEnd"),ERDGPassFlags::None,[ProfileEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(ProfileEnd); });
 #endif
 #if WITH_EDITOR
-	if (Cost.Output && (!bPublishEarly || Cost.Early))
+	if (Cost.Output && (!Early.bPublish || Cost.Early))
 	{
 		Cost.Frame = Work.Frame.PoseFrame;
 		Cost.ComparisonRun = Work.Frame.ComparisonRun;
@@ -820,7 +837,7 @@ void EnqueueChiffonEarlySolver(TSharedPtr<FChiffonRenderState> State, int32 LOD,
 		}
 		auto& Source = *State->EarlySkin;
 		const auto Data = State->Input->LODs.FindRef(LOD);
-		if (!Data || Data->Particles.IsEmpty() || Frame.MotionGroups.Num() * 2 != Data->Groups.Num() ||
+		if (!Data || Data->Particles.IsEmpty() || Frame.MotionGroups.Num() != Data->NumGroups ||
 			Source.MaxBone >= uint32(Frame.BoneRows.Num() / 3) || Source.Pose.PoseFrame == Frame.PoseFrame) return;
 #if !UE_BUILD_SHIPPING
 		if (NeedsChiffonRenderDiagnostics(State->Simulation))

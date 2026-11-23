@@ -6,19 +6,18 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 	check(Frame.CollisionRules.Num() == Groups * (Groups + 2));
 	// Only changes that affect membership invalidate the cache. Animating stiffness,
 	// thickness, the pose or substeps does not rebuild/upload the lists every frame.
-	TArray<uint32> Key = Frame.CollisionRules;
-	TArray<uint32, TInlineAllocator<16>> Movable;
+	TArray<uint32, TInlineAllocator<16>> GroupModes;
 	for (int32 G = 0; G < Groups; ++G)
 	{
 		const bool bMoves = Frame.SolverGroups[2 * G + 1].Z > 0 &&
 			(!Frame.ShapeStiffness.IsValidIndex(G) || Frame.ShapeStiffness[G] < 1);
-		Movable.Add(bMoves ? 1u : 0u);
-		Key.Add(bMoves ? 1u : 0u);
-		Key.Add(Frame.EdgeContacts.IsValidIndex(G) ? Frame.EdgeContacts[G] : 0u);
+		const uint32 EdgeMode = Frame.EdgeContacts.IsValidIndex(G) ? Frame.EdgeContacts[G] : 0;
+		GroupModes.Add((EdgeMode << 1) | uint32(bMoves));
 	}
-	if (Work.bValid && Work.Key == Key) return false;
+	if (Work.bValid && Work.Rules == Frame.CollisionRules && Work.GroupModes == GroupModes) return false;
 	Work.bValid = true;
-	Work.Key = MoveTemp(Key);
+	Work.Rules = Frame.CollisionRules;
+	Work.GroupModes = GroupModes;
 	Work.Buffer.SafeRelease();
 	Work.Indices.Reset();
 	Work.EdgeRanges.Reset();
@@ -56,7 +55,7 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 	{
 		float Mask;
 		FMemory::Memcpy(&Mask, &Data.Particles[P].Z, sizeof(Mask));
-		return Mask > 0 && Movable[Data.Particles[P].Y] != 0;
+		return Mask > 0 && (GroupModes[Data.Particles[P].Y] & 1u) != 0;
 	};
 	Work.Particles.X = Work.Indices.Num();
 	for (int32 P = 0; P < Data.Particles.Num(); ++P)

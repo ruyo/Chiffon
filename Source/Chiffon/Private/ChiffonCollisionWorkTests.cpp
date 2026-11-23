@@ -8,6 +8,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -24,12 +26,20 @@ namespace
 /** Edge contact mode RunCollisionSheets gives the first group when Mode == 2 (1 every edge, 2 borders and folds). */
 uint32 GTestEdgeContactMode = 1;
 
-TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> MakeCollisionSheets(int32 Side)
+struct FCollisionTestMesh : FChiffonSimulationData
 {
-	auto Data = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>();
+	FCollisionTestMesh() = default;
+	explicit FCollisionTestMesh(const FChiffonSimulationData& Source) : FChiffonSimulationData(Source) {}
+	TArray<FVector4f> Groups;
+};
+
+TSharedPtr<FCollisionTestMesh, ESPMode::ThreadSafe> MakeCollisionSheets(int32 Side)
+{
+	auto Data = MakeShared<FCollisionTestMesh, ESPMode::ThreadSafe>();
 	Data->Name = TEXT("CollisionSheets");
 	Data->Groups = { FVector4f(0, 0, -10, 0.05f), FVector4f(0.9f, 0, 10, 4),
 		FVector4f(0, 0, -10, 0.05f), FVector4f(0.9f, 0, 10, 2) };
+	Data->NumGroups = Data->Groups.Num() / 2;
 	TArray<FIntPoint> Edges;
 	TSet<uint64> Seen;
 	for (int32 Sheet = 0; Sheet < 4; ++Sheet)
@@ -96,7 +106,7 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> MakeCollisionSheets(int3
 	return Data;
 }
 
-FChiffonFrame MakeCollisionFrame(const FChiffonSimulationData& Data, int32 Mode)
+FChiffonFrame MakeCollisionFrame(const FCollisionTestMesh& Data, int32 Mode)
 {
 	FChiffonFrame Frame;
 	Frame.Iterations = 4; Frame.bColored = true;
@@ -120,7 +130,7 @@ struct FCollisionRun
 	bool bOK = true;
 };
 
-FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
+FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::ThreadSafe> Data,
 	int32 Side, int32 Mode, bool bCompact, bool bAnimateRules, int32 Frames, bool bCache = false, int32 Capacity = 64, bool bCounters = false, bool bFastMotion = false, float Margin = 1.f, int32 Iterations = 4, bool bStable = false, bool bFreeContact = false, float Thickness = 0.5f, float GravityZ = 0.f, bool bCapsuleFixture = false, float StretchSlack = -1.f, bool bJacobi = false, int32 EdgeFixture = 0, bool bCCD = true, int32 EdgeSolver = 2, int32 EdgeCapacity = 64, const FChiffonFrame* AssetFrame = nullptr, bool bPassTiming = false)
 {
 	IConsoleVariable* ContactSolver = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.ContactSolver"));
@@ -434,9 +444,10 @@ bool FChiffonContactTest::RunTest(const FString& Parameters)
 	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) return false;
 	for (bool bPinnedFace : { false, true })
 	{
-		auto Data = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>();
+		auto Data = MakeShared<FCollisionTestMesh, ESPMode::ThreadSafe>();
 		Data->Name = TEXT("PointFaceContact");
 		Data->Groups = { FVector4f(0,0,0,0), FVector4f(0,0,1000,4), FVector4f(0,0,0,0), FVector4f(0,0,1000,4) };
+		Data->NumGroups = Data->Groups.Num() / 2;
 		Data->RestPositions = { FVector3f(0,0,0), FVector3f(0.3f,0.3f,2), FVector3f(2,0,0), FVector3f(0,2,0) };
 		for (uint32 I=0; I<4; ++I)
 		{
@@ -481,9 +492,10 @@ bool FChiffonContinuousContactTest::RunTest(const FString& Parameters)
 {
 	for (int32 Layers : {1,3})
 	{
-		auto Data=MakeShared<FChiffonSimulationData,ESPMode::ThreadSafe>();
+		auto Data=MakeShared<FCollisionTestMesh,ESPMode::ThreadSafe>();
 		Data->Name=TEXT("FastLayerContact");
 		Data->Groups={FVector4f(0,0,0,0),FVector4f(0,0,1000,4),FVector4f(0,0,0,0),FVector4f(0,0,1000,4)};
+		Data->NumGroups = Data->Groups.Num() / 2;
 		Data->RestPositions.Add(FVector3f(0.3f,0.3f,2));
 		for (int32 Layer=0; Layer<Layers; ++Layer)
 		{
@@ -512,8 +524,9 @@ bool FChiffonContinuousContactTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonPinMarginTest,"Chiffon.Solver.PinMargin",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FChiffonPinMarginTest::RunTest(const FString& Parameters)
 {
-	auto Data=MakeShared<FChiffonSimulationData,ESPMode::ThreadSafe>();
+	auto Data=MakeShared<FCollisionTestMesh,ESPMode::ThreadSafe>();
 	Data->Name=TEXT("PinnedCapsuleMargin"); Data->Groups={FVector4f(0,0,0,0),FVector4f(0,0,1000,4),FVector4f(0,0,0,0),FVector4f(0,0,1000,4)};
+	Data->NumGroups = Data->Groups.Num() / 2;
 	Data->RestPositions={FVector3f(0.5f,0,0),FVector3f(0.6f,0,0)}; Data->PinDistances={0.f,0.1f};
 	for (uint32 P=0; P<2; ++P) { float Mask=P?1.f:0.f; uint32 Bits; FMemory::Memcpy(&Bits,&Mask,4); Data->Particles.Add({P,0,Bits,Bits}); Data->RenderToParticle.Add(P); Data->AdjacencyRanges.Add({0,0,0,0}); Data->Tethers.Emplace(-1,0); }
 	const auto R=RunCollisionSheets(Data,-1,0,false,false,8,false,64,false,false,1,4,true,true,2.f,0.f,true);
@@ -527,9 +540,10 @@ bool FChiffonEdgeContinuousTest::RunTest(const FString& Parameters)
 {
 	for (int32 Fixture=1; Fixture<=4; ++Fixture)
 	{
-		auto Data=MakeShared<FChiffonSimulationData,ESPMode::ThreadSafe>();
+		auto Data=MakeShared<FCollisionTestMesh,ESPMode::ThreadSafe>();
 		Data->Name=TEXT("EdgeContinuous");
 		Data->Groups={FVector4f(0,0,0,0),FVector4f(0,0,1000,4),FVector4f(0,0,0,0),FVector4f(0,0,1000,4)};
+		Data->NumGroups = Data->Groups.Num() / 2;
 		Data->RestPositions={FVector3f(-2,0,2),FVector3f(2,0,2),FVector3f(0,-2,0),FVector3f(0,2,0),FVector3f(0.05f,-2,0)};
 		if (Fixture==2) { Data->RestPositions[2]=FVector3f(-1,0,0); Data->RestPositions[3]=FVector3f(1,0,0); Data->RestPositions[4]=FVector3f(0.99f,0,0.05f); }
 		if (Fixture==3) for (auto& P:Data->RestPositions) P.Z-=2;
@@ -779,6 +793,83 @@ bool FChiffonContactCacheTest::RunTest(const FString& Parameters)
 }
 
 #if WITH_EDITOR
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCookedTopologyTest, "Chiffon.Solver.CookedTopology",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonCookedTopologyTest::RunTest(const FString& Parameters)
+{
+	FString Path;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("ChiffonContactAsset="), Path))
+	{
+		AddInfo(TEXT("Use -ChiffonContactAsset=<deformer> for the serialized wardrobe fixture."));
+		return true;
+	}
+	const auto* Asset = LoadObject<UChiffonDeformer>(nullptr, *Path);
+	if (!Asset || Asset->CookCaches.IsEmpty()) { AddError(TEXT("Missing cloth test asset")); return false; }
+	auto* Deformer = DuplicateObject<UChiffonDeformer>(Asset, GetTransientPackage());
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	auto* Component = NewObject<USkeletalMeshComponent>();
+	Component->SetSkeletalMesh(Deformer->Mesh, false);
+	auto* Cache = Deformer->CookCaches[0].Get();
+	if (!TestTrue(TEXT("Transient fixture owns its cache"), Cache && Cache->GetOuter() == Deformer)) return false;
+	if (!TestTrue(TEXT("Editor cooker bound"), UChiffonDeformer::OnCheckCaches.IsBound())) return false;
+	Cache->Fingerprint.Reset();
+	const double CookStart = FPlatformTime::Seconds();
+	const FString Error = UChiffonDeformer::OnCheckCaches.Execute(Deformer, true);
+	const double CookMs = 1000 * (FPlatformTime::Seconds() - CookStart);
+	if (!Error.IsEmpty()) { AddError(Error); return false; }
+	auto& Cook = Cache->Data;
+	if (!TestTrue(TEXT("Asset cooker populated the optional tables"), Cook.HasRuntimeTopology(Deformer->Settings.Num()))) return false;
+	auto Original = MoveTemp(Cook.Topology);
+	Cook.Topology = {};
+	const double BuildStart = FPlatformTime::Seconds();
+	FChiffonCookTopology Packed;
+	if (!TestTrue(TEXT("Build topology"), Cook.BuildTopology(Deformer->Settings.Num(), Packed))) return false;
+	const double BuildMs = (FPlatformTime::Seconds() - BuildStart) * 1000;
+	if (!TestTrue(TEXT("Cook and legacy builder agree"),
+		FChiffonCookTopology::StaticStruct()->CompareScriptStruct(&Original, &Packed, 0))) return false;
+	TArray<uint8> Bytes;
+	FMemoryWriter Writer(Bytes);
+	FChiffonCookTopology::StaticStruct()->SerializeItem(Writer, &Packed, nullptr);
+	FChiffonCookTopology Loaded;
+	FMemoryReader Reader(Bytes);
+	FChiffonCookTopology::StaticStruct()->SerializeItem(Reader, &Loaded, nullptr);
+	if (!TestTrue(TEXT("Serialized tables round trip"), !Reader.IsError() &&
+		FChiffonCookTopology::StaticStruct()->CompareScriptStruct(&Packed, &Loaded, 0))) return false;
+	Cook.Topology = Loaded;
+	if (!Cook.Topology.Adjacency.IsEmpty())
+	{
+		Cook.Topology.Adjacency[0] ^= 1;
+		TestFalse(TEXT("Corrupt derived table is ignored"), Cook.HasRuntimeTopology(Deformer->Settings.Num()));
+	}
+	TArray<double> LegacyMs, PackedMs;
+	for (int32 Trial = 0; Trial < 8; ++Trial)
+	{
+		for (int32 Sample = 0; Sample < 2; ++Sample)
+		{
+			const bool bPacked = (Trial + Sample) % 2 != 0;
+			Cook.Topology = bPacked ? Loaded : FChiffonCookTopology{};
+			TestEqual(TEXT("Select packed or legacy topology"), Cook.HasRuntimeTopology(Deformer->Settings.Num()), bPacked);
+			const double Start = FPlatformTime::Seconds();
+			auto Instance = BuildChiffonInstanceData(Deformer, Component);
+			(bPacked ? PackedMs : LegacyMs).Add((FPlatformTime::Seconds() - Start) * 1000);
+			auto Data = Instance->LODs.FindRef(Cache->LOD);
+			if (!TestTrue(TEXT("Initialized LOD"), Data.IsValid())) return false;
+			if (!TestTrue(TEXT("Legacy and serialized solver inputs match"),
+				FChiffonCookTopology::StaticStruct()->CompareScriptStruct(Data.Get(), &Loaded, 0))) return false;
+			const int32 SavedIterations = Deformer->SolverIterations;
+			Deformer->SolverIterations = SavedIterations == 1 ? 2 : 1;
+			TestTrue(TEXT("Live tuning retains shared topology"), Instance == BuildChiffonInstanceData(Deformer, Component));
+			Deformer->SolverIterations = SavedIterations;
+		}
+	}
+	LegacyMs.Sort();
+	PackedMs.Sort();
+	AddInfo(FString::Printf(TEXT("CookedTopology particles=%d constraints=%d cookMs=%.3f topologyBuildMs=%.3f serializedBytes=%d coldLegacyMedianMs=%.3f coldPackedMedianMs=%.3f"),
+		Cook.Particles.Num(), Cook.Distances.Num() + Cook.Bends.Num(), CookMs, BuildMs, Bytes.Num(),
+		(LegacyMs[3] + LegacyMs[4]) / 2, (PackedMs[3] + PackedMs[4]) / 2));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonContactAssetTest, "Chiffon.Solver.ContactAsset", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 {
@@ -806,8 +897,12 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 	Component->SetSkeletalMesh(Deformer->Mesh,false);
 	auto Instance=BuildChiffonInstanceData(Deformer,Component);
 	if (!TestTrue(TEXT("Cooked contact data"),Instance->LODs.Contains(0))) return false;
-	auto Data=MakeShared<FChiffonSimulationData,ESPMode::ThreadSafe>(*Instance->LODs[0]);
+	auto Data=MakeShared<FCollisionTestMesh,ESPMode::ThreadSafe>(*Instance->LODs[0]);
 	AddInfo(FString::Printf(TEXT("Measured topology particles=%d faces=%d constraints=%d"),Data->Particles.Num(),Data->Faces.Num(),Data->Constraints.Num()));
+	for (const UChiffonSetting* Setting : Deformer->Settings)
+	{
+		Setting->AppendSolverParameters(Data->Groups);
+	}
 	const bool bProfile = FParse::Param(FCommandLine::Get(), TEXT("ChiffonContactProfile"));
 	FChiffonFrame AssetFrame;
 	if (bProfile)
@@ -846,6 +941,7 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 	if (!bProfile)
 	{
 		Data->Groups.SetNum(4);
+		Data->NumGroups = 2;
 		Data->Groups[2]=FVector4f(0,0,0,0); Data->Groups[3]=FVector4f(0,0,1000,4);
 	}
 	for (int32 P=0; P<Data->Particles.Num(); ++P) { Data->Particles[P].X=P; Data->RenderToParticle.Add(P); }

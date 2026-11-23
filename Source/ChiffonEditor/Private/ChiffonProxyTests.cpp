@@ -119,4 +119,44 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonMaskPriorityTest, "Chiffon.Cook.MaskPreviewPriority", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonMaskPriorityTest::RunTest(const FString& Parameters)
+{
+	FChiffonCookMesh Mesh;
+	for (const FVector3f& Point : { FVector3f(0, 0, 0), FVector3f(1, 0, 0), FVector3f(0, 1, 0),
+		FVector3f(3, 0, 0), FVector3f(4, 0, 0), FVector3f(3, 1, 0) })
+	{
+		Mesh.Vertices.AddDefaulted_GetRef().Position = Point;
+	}
+	Mesh.Triangles = { FIntVector(0, 1, 2), FIntVector(3, 4, 5) };
+	auto* First = NewObject<UChiffonSetting>();
+	auto* Second = NewObject<UChiffonSetting>();
+	First->Selection = EChiffonSelection::ManualVertices;
+	First->SelectedVertices = {0, 1, 2};
+	Second->Selection = EChiffonSelection::ManualVertices;
+	Second->SelectedVertices = {0, 1, 2, 3, 4, 5};
+	Second->MaskLayers.Reset();
+	First->MaskLayers.Reset();
+	Second->InitialMask = 0.4f;
+	TArray<TObjectPtr<UChiffonSetting>> Swings{First, Second};
+	FString Error;
+	for (bool bFirstEnabled : {true, false})
+	{
+		First->bEnabled = bFirstEnabled;
+		FChiffonCookedData Cooked;
+		FChiffonMaskPreview Preview;
+		if (!TestTrue(TEXT("Cook overlapping swings"), FChiffonCooker::Cook(Mesh, nullptr, {First, Second}, 0, Cooked, Error)) ||
+			!TestTrue(TEXT("Preview second swing"), FChiffonCooker::ComputePreview(Mesh, nullptr, Second, 0, Preview, Error, INDEX_NONE, Swings))) return false;
+		for (int32 Vertex = 0; Vertex < Mesh.Vertices.Num(); ++Vertex)
+		{
+			const int32 Id = Cooked.RenderToParticle[Vertex];
+			if (!TestTrue(TEXT("Cooked particle"), Cooked.Particles.IsValidIndex(Id))) return false;
+			const FChiffonParticle& Particle = Cooked.Particles[Id];
+			TestEqual(TEXT("Selected group matches cook"), bool(Preview.Selected[Vertex]), Particle.Group == 1);
+			if (Particle.Group == 1) TestEqual(TEXT("Preview mask matches cook"), Preview.Final[Vertex], Particle.Mask);
+		}
+	}
+	return true;
+}
 #endif

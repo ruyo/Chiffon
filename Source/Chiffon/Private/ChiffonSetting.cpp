@@ -37,3 +37,10 @@ void UChiffonSetting::Serialize(FArchive& Ar)
 	}
 	Super::Serialize(Ar);
 }
+
+void UChiffonSetting::AppendSolverParameters(TArray<FVector4f>& Out) const
+{
+	Out.Emplace(FVector3f(Gravity), FMath::Clamp(Damping, 0.f, 1.f));
+	Out.Emplace(FMath::Clamp(Stiffness, 0.f, 1.f), FMath::Clamp(BendStiffness, 0.f, 1.f),
+		FMath::Max(0.f, MaxDistance), FMath::Clamp(Substeps, 1, 16));
+}

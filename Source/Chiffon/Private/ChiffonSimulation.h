@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "RenderGraphResources.h"
 #include "ChiffonExecution.h"
+#include "ChiffonCookCache.h"
 #include "ChiffonStepClock.h"
 #include "RHIGPUReadback.h"
 
@@ -11,10 +12,11 @@ struct FChiffonMorphPositions;
 class USkinnedMeshComponent;
 class FRDGBuilder;
 
-struct FChiffonUInt4 { uint32 X = 0, Y = 0, Z = 0, W = 0; };
+using FChiffonUInt4 = FUintVector4;
+static_assert(sizeof(FChiffonUInt4) == 4 * sizeof(uint32));
 struct FChiffonGPUConstraint
 {
-	FChiffonUInt4 Indices;
+	FChiffonUInt4 Indices = FChiffonUInt4(0, 0, 0, 0);
 	FVector4f Rest = FVector4f(0, 0, 0, 0);
 };
 
@@ -38,7 +40,7 @@ struct FChiffonSimulationData;
 void BuildChiffonContactRegions(FRDGBuilder& GraphBuilder, const FChiffonSimulationData& Data, FChiffonStaticBuffers& Buffers);
 
 /** Immutable CPU snapshot: no UObject access by the render thread. */
-struct FChiffonSimulationData
+struct FChiffonSimulationData : FChiffonCookTopology
 {
 	TSharedPtr<const struct FChiffonCpuSkinData> CpuSkin;
 	uint32 OriginalParticleCount = 0;
@@ -50,29 +52,17 @@ struct FChiffonSimulationData
 	TArray<FVector3f> RestPositions;
 	TMap<FString, TArray<int32>> TransferFrom;
 	TArray<FChiffonGPUConstraint> Constraints;
-	TArray<FChiffonUInt4> AdjacencyRanges;
-	TArray<uint32> Adjacency;
-	TArray<FVector4f> Groups;
+	int32 NumGroups = 0;
 	/** Conflict-free ranges of Constraints: the distance colors first, then the bend colors. */
 	TArray<FIntPoint> ColorRanges;
 	int32 NumDistanceColors = 0;
-	TArray<FChiffonUInt4> Faces;
-	/** Per face: bit K set = this face is the one that tests its edge K (corner K to K + 1) against other cloth edges. Each cloth edge has one such face. */
-	TArray<uint32> FaceEdges;
 	TArray<FVector2f> UV;
 	TArray<FVector4f> BodyRest;
 	TArray<FIntPoint> BodyRanges;
 	TArray<FIntPoint> BodyWeights;
-	TArray<FIntPoint> Corners, CornerRanges;
-	/** Render vertices welded to each particle, used to gather normals across UV seams. */
-	TArray<uint32> Members;
-	TArray<FIntPoint> MemberRanges;
 	/** Per particle: tether anchor particle (-1 = none) and float bits of the rest surface distance. */
 	TArray<FIntPoint> Tethers;
 	TArray<float> PinDistances;
-	int32 MaxSubsteps = 1;
-	int32 Iterations = 8;
-	bool bColored = false;
 	FString Name;
 	// Render-thread only, shared by instances using this cooked topology.
 	mutable TWeakPtr<FChiffonStaticBuffers, ESPMode::ThreadSafe> GPU;
@@ -157,7 +147,8 @@ struct FChiffonInstanceData
 /** Cached dispatch indices. IDs and color ordering of the original topology stay intact. */
 struct FChiffonCollisionWork
 {
-	TArray<uint32> Key, Indices;
+	TArray<uint32> Rules, Indices;
+	TArray<uint32, TInlineAllocator<16>> GroupModes;
 	FIntPoint HashFaces = FIntPoint::ZeroValue, MovingFaces = FIntPoint::ZeroValue, Particles = FIntPoint::ZeroValue;
 	TArray<FIntPoint> EdgeRanges;
 	TRefCountPtr<FRDGPooledBuffer> Buffer;
