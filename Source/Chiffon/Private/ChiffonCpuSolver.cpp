@@ -1,0 +1,574 @@
+#include "ChiffonCpuSolver.h"
+#include "ChiffonCookCache.h"
+#include "Animation/MorphTarget.h"
+#include "Components/ExternalMorphSet.h"
+#include "SkeletalRenderPublic.h"
+#include "Components/SkinnedMeshComponent.h"
+#include "Engine/SkinnedAsset.h"
+#include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkinWeightVertexBuffer.h"
+#include "HAL/IConsoleManager.h"
+
+struct FChiffonCpuContext
+{
+	TSharedPtr<const FChiffonCpuSkinData> Skin;
+	TSharedPtr<const TArray<uint32>> BorderEdges;
+	TSharedPtr<const FChiffonSimulationData> Data;
+	const FSkinWeightVertexBuffer* WeightKey = nullptr;
+	TSharedPtr<FChiffonCpuJob> Pending, Committed, Prior;
+	TMap<TWeakObjectPtr<const UMorphTarget>, TSharedPtr<const FChiffonMorphPositions>> MorphSources;
+	FChiffonFrame Pose;
+	float PendingDelta = 0;
+	bool bPendingSimulate = false, bPendingCollide = false;
+	uint64 CommittedFrame = MAX_uint64;
+};
+
+namespace
+{
+float Decode(uint32 Bits) { float Value; FMemory::Memcpy(&Value, &Bits, sizeof(Value)); return Value; }
+
+TSharedPtr<const FChiffonCpuSkinData> ReadSkin(const FSkeletalMeshLODRenderData& LOD,
+	const FSkinWeightVertexBuffer& Weights, const FChiffonSimulationData& Data)
+{
+	if (&Weights == &LOD.SkinWeightVertexBuffer && Data.CpuSkin) return Data.CpuSkin;
+	const auto& Positions = LOD.StaticVertexBuffers.PositionVertexBuffer;
+	if (!Positions.GetVertexData() || !Weights.GetDataVertexBuffer()->GetWeightData() ||
+		Positions.GetNumVertices() != uint32(Data.RenderToParticle.Num()) || Weights.GetNumVertices() != Positions.GetNumVertices()) return nullptr;
+	auto Skin = MakeShared<FChiffonCpuSkinData>();
+	Skin->Ranges.SetNumZeroed(Positions.GetNumVertices());
+	Skin->Positions.SetNumZeroed(Positions.GetNumVertices());
+	for (const auto& Section : LOD.RenderSections)
+	{
+		auto Map = LOD.HasUnifiedBoneMap() ? LOD.GetUnifiedBoneMap() : TConstArrayView<FBoneIndexType>(Section.BoneMap);
+		for (uint32 V = Section.BaseVertexIndex; V < Section.BaseVertexIndex + Section.NumVertices; ++V)
+		{
+			if (!Skin->Ranges.IsValidIndex(V)) return nullptr;
+			Skin->Positions[V] = Positions.VertexPosition(V);
+			const int32 Start = Skin->Influences.Num();
+			for (uint32 K = 0; K < Weights.GetMaxBoneInfluences(); ++K)
+			{
+				const uint32 W = Weights.GetBoneWeight(V,K);
+				if (!W) continue;
+				const uint32 B = Weights.GetBoneIndex(V,K);
+				if (!Map.IsValidIndex(B)) return nullptr;
+				Skin->Influences.Add((uint32(Map[B]) << 16) | W);
+			}
+			Skin->Ranges[V] = FIntPoint(Start, Skin->Influences.Num()-Start);
+		}
+	}
+	return Skin;
+}
+
+// Copy immutable deltas once, while morph UObjects and component weights are on the game thread.
+bool CaptureMorphs(FChiffonCpuContext& Context, const USkinnedMeshComponent& Component, int32 LOD, FChiffonFrame& Frame)
+{
+	if (!Frame.bUseMorphTargets) return true;
+	if (Component.ExternalMorphWeightData.IsValidIndex(LOD))
+	{
+		for (const auto& Set : Component.GetExternalMorphWeights(LOD).MorphSets)
+		{
+			if (Set.Value.Weights.ContainsByPredicate([&](float W){ return FMath::Abs(W) >= Set.Value.ActiveWeightThreshold && W != 0; }))
+			{
+				Frame.CpuUnavailable = TEXT("Active external GPU morph has no CPU deltas");
+				return false;
+			}
+		}
+	}
+	static const auto* Enabled = IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("r.EnableMorphTargets"));
+	if (Component.bDisableMorphTarget || (Enabled && !Enabled->GetValueOnGameThread())) return true;
+	const float MaxWeight = UE::SkeletalRender::Settings::GetMorphTargetMaxBlendWeight();
+	for (const auto& Active : Component.ActiveMorphTargets)
+	{
+		const UMorphTarget* Morph = Active.Key;
+		if (!Morph || !Component.MorphTargetWeights.IsValidIndex(Active.Value) || !Morph->HasDataForLOD(LOD)) continue;
+		const float Weight = Component.MorphTargetWeights[Active.Value];
+		if (FMath::Abs(Weight) < UE_SMALL_NUMBER || FMath::Abs(Weight) > MaxWeight) continue;
+		auto& Source = Context.MorphSources.FindOrAdd(Morph);
+		if (!Source)
+		{
+			const auto* Baked = Context.Data->CpuSkin ? Context.Data->CpuSkin->Morphs.Find(Morph->GetFName()) : nullptr;
+			auto Positions = MakeShared<FChiffonMorphPositions>();
+			if (Baked)
+			{
+				*Positions = *Baked;
+			}
+			else
+			{
+				auto It = Morph->GetDeltaIteratorForLOD(LOD);
+				if (It.AtEnd() && Morph->GetNumDeltasForLOD(LOD) > 0)
+				{
+					Frame.CpuUnavailable = TEXT("CPU morph deltas unavailable; rebuild the Chiffon cook cache");
+					return false;
+				}
+				for (; !It.AtEnd(); ++It)
+				{
+					if (It->PositionDelta.IsZero()) continue;
+					Positions->Vertices.Add(It->SourceIdx);
+					Positions->Deltas.Add(It->PositionDelta);
+				}
+			}
+			if (Positions->Vertices.Num() != Positions->Deltas.Num()) return false;
+			Source = MoveTemp(Positions);
+		}
+		Frame.CpuMorphs.Add({Source, Weight});
+	}
+	return true;
+}
+
+FVector3f TransformPoint(const TArray<FVector4f>& Rows, uint32 Bone, const FVector3f& X)
+{
+	const FVector4f P(X, 1);
+	const uint32 B = Bone * 3;
+	return FVector3f(Dot4(Rows[B], P), Dot4(Rows[B+1], P), Dot4(Rows[B+2], P));
+}
+
+// Sequential XPBD on the cook's conflict-free ordering. Each lambda belongs to one substep.
+void ProjectConstraint(const FChiffonGPUConstraint& C, TArray<FVector3f>& X, const TArray<float>& W,
+	const FVector4f& Group, float Dt, float& Lambda)
+{
+	const bool bBend = C.Rest.Y > 0;
+	const float K = bBend ? Group.Y : Group.X;
+	if (K <= 0) return;
+	const auto& Id = C.Indices;
+	const uint32 V[] = {Id.X, Id.Y, Id.Z, Id.W};
+	FVector3f G[4];
+	const FVector3f E = X[Id.Y] - X[Id.X];
+	const float L = E.Size();
+	if (L < 1.e-6f) return;
+	float Error = L - C.Rest.X;
+	if (bBend)
+	{
+		const FVector3f A = FVector3f::CrossProduct(E, X[Id.Z] - X[Id.X]);
+		const FVector3f B = FVector3f::CrossProduct(X[Id.W] - X[Id.X], E);
+		if (A.SizeSquared() < 1.e-10f || B.SizeSquared() < 1.e-10f) return;
+		const FVector3f NA = A.GetSafeNormal(), NB = B.GetSafeNormal();
+		const float Angle = FMath::Atan2((E/L) | (NA ^ NB), NA | NB);
+		Error = FMath::Clamp(FMath::UnwindRadians(Angle-C.Rest.X), -.25f, .25f);
+		G[2] = -L*A/A.SizeSquared(); G[3] = -L*B/B.SizeSquared();
+		G[1] = -(((X[Id.Z]-X[Id.X]) | E)*G[2] + ((X[Id.W]-X[Id.X]) | E)*G[3]) / E.SizeSquared();
+		G[0] = -G[1]-G[2]-G[3];
+	}
+	else { G[1] = E/L; G[0] = -G[1]; }
+	const float Alpha = (1-K) / FMath::Max(K, 1.e-4f) * (bBend ? 1.e-4f : 1.e-5f) / (Dt*Dt);
+	float Sum = Alpha;
+	const int32 N = bBend ? 4 : 2;
+	for (int32 I = 0; I < N; ++I) Sum += W[V[I]] * G[I].SizeSquared();
+	if (Sum <= 1.e-9f) return;
+	const float Delta = (-Error - Alpha*Lambda) / Sum;
+	Lambda += Delta;
+	for (int32 I = 0; I < N; ++I) X[V[I]] += (W[V[I]]*Delta)*G[I];
+}
+
+// Conservative advancement uses a relative speed bound over one substep.
+template<typename FSeparation>
+FVector3f ContactCorrection(FSeparation&& Separation, float Radius, float Speed, bool bSwept, FVector3f FallbackNormal)
+{
+	const FVector3f Final = Separation(1.f);
+	float Time = bSwept ? 0.f : 1.f;
+	for (int32 K = 0; K < 32; ++K)
+	{
+		const FVector3f D = Time == 1.f ? Final : Separation(Time);
+		const float Distance = D.Size();
+		if (Distance <= Radius + 1.e-4f)
+		{
+			const FVector3f N = D.GetSafeNormal(UE_SMALL_NUMBER, FallbackNormal);
+			return N * FMath::Max(0.f, Radius - (Final | N));
+		}
+		if (Time >= 1.f || Speed < 1.e-6f) break;
+		Time = FMath::Min(1.f, Time + FMath::Max(1.e-6f, (Distance-Radius)/Speed));
+	}
+	return FVector3f::ZeroVector;
+}
+
+struct FContactEdge
+{
+	uint32 A, B, Group;
+	bool bQuery;
+	FVector3f Low, High;
+};
+
+void ContactEdges(const FChiffonSimulationData& Data, const FChiffonFrame& Frame, const TArray<uint32>& Border,
+	TArray<FVector3f>& X, const TArray<FVector3f>& Old, const TArray<float>& Mass, int32 Sub)
+{
+	const int32 Groups = Frame.MotionGroups.Num();
+	TArray<FContactEdge> Edges;
+	for (int32 K=0; K<Data.Constraints.Num(); ++K)
+	{
+		const auto& C = Data.Constraints[K];
+		if (C.Rest.Y != 0) continue;
+		const uint32 A=C.Indices.X, B=C.Indices.Y, G=Data.Particles[A].Y;
+		const FVector3f Padding(FMath::Max(.001f,Frame.Thickness[G]));
+		Edges.Add({A,B,G, Frame.EdgeContacts[G]==1 || (Frame.EdgeContacts[G]==2 && Border[K]),
+			X[A].ComponentMin(X[B]).ComponentMin(Old[A]).ComponentMin(Old[B])-Padding,
+			X[A].ComponentMax(X[B]).ComponentMax(Old[A]).ComponentMax(Old[B])+Padding});
+	}
+	Edges.Sort([](const FContactEdge& A,const FContactEdge& B){ return A.Low.X < B.Low.X; });
+	TArray<FVector3f> Push; Push.Init(FVector3f::ZeroVector,X.Num());
+	for (int32 I=0; I<Edges.Num(); ++I)
+	{
+		const auto& A=Edges[I];
+		for (int32 J=I+1; J<Edges.Num() && Edges[J].Low.X<=A.High.X; ++J)
+		{
+			const auto& B=Edges[J];
+			if (A.Low.Y>B.High.Y || B.Low.Y>A.High.Y || A.Low.Z>B.High.Z || B.Low.Z>A.High.Z ||
+				A.A==B.A || A.A==B.B || A.B==B.A || A.B==B.B) continue;
+			const bool MoveA=A.bQuery && Frame.CollisionRules[A.Group*(Groups+2)+B.Group+1] && Sub<Frame.SolverGroups[2*A.Group+1].W;
+			const bool MoveB=B.bQuery && Frame.CollisionRules[B.Group*(Groups+2)+A.Group+1] && Sub<Frame.SolverGroups[2*B.Group+1].W;
+			if (!MoveA && !MoveB) continue;
+			const float Radius=FMath::Max(.001f,FMath::Max(MoveA?Frame.Thickness[A.Group]:0.f,MoveB?Frame.Thickness[B.Group]:0.f));
+			auto Separation = [&](float T)
+			{
+				FVector3f P,Q;
+				FMath::SegmentDistToSegmentSafe(FMath::Lerp(Old[A.A],X[A.A],T),FMath::Lerp(Old[A.B],X[A.B],T),
+					FMath::Lerp(Old[B.A],X[B.A],T),FMath::Lerp(Old[B.B],X[B.B],T),P,Q);
+				return P-Q;
+			};
+			const float Speed=FMath::Max((X[A.A]-Old[A.A]).Size(),(X[A.B]-Old[A.B]).Size()) +
+				FMath::Max((X[B.A]-Old[B.A]).Size(),(X[B.B]-Old[B.B]).Size());
+			const bool Swept=(MoveA && Frame.ContinuousContacts[A.Group]) || (MoveB && Frame.ContinuousContacts[B.Group]);
+			const FVector3f Normal=((X[A.B]-X[A.A])^(X[B.B]-X[B.A])).GetSafeNormal(UE_SMALL_NUMBER,FVector3f::UpVector);
+			FVector3f D=ContactCorrection(Separation,Radius,Speed,Swept,Normal);
+			if (MoveA && MoveB) D*=.5f;
+			auto Add=[&](uint32 P,FVector3f Delta)
+			{
+				if (Mass[P] && Delta.SizeSquared()>Push[P].SizeSquared()) Push[P]=Delta;
+			};
+			if (MoveA) { Add(A.A,D); Add(A.B,D); }
+			if (MoveB) { Add(B.A,-D); Add(B.B,-D); }
+		}
+	}
+	for (int32 I=0; I<X.Num(); ++I) X[I]+=Push[I];
+}
+
+// Bucket particles rather than triangles so a large body triangle cannot explode hash storage.
+void ContactSurfaces(const FChiffonSimulationData& Data, const FChiffonFrame& Frame,
+	const TArray<FVector3f>& Surface, TArray<FVector3f>& X, const TArray<FVector3f>& Previous,
+	const TArray<float>& Mass, int32 Sub)
+{
+	const int32 Groups = Frame.MotionGroups.Num();
+	float MaxMargin = .001f;
+	for (float T : Frame.Thickness) MaxMargin = FMath::Max(MaxMargin,T);
+	float MaxSweep = 0;
+	for (int32 I=0; I<X.Num(); ++I) if (Frame.ContinuousContacts[Data.Particles[I].Y])
+		MaxSweep=FMath::Max(MaxSweep,(X[I]-Previous[I]).Size());
+	const float CellSize = FMath::Max(4.f, 4*MaxMargin);
+	auto Cell = [CellSize](FVector3f V) { return FIntVector(FMath::FloorToInt(V.X/CellSize), FMath::FloorToInt(V.Y/CellSize), FMath::FloorToInt(V.Z/CellSize)); };
+	TMultiMap<FIntVector,int32> Grid;
+	for (int32 I = 0; I < X.Num(); ++I)
+		if (Mass[I] && Sub < Frame.SolverGroups[2*Data.Particles[I].Y+1].W) Grid.Add(Cell(X[I]),I);
+	TArray<FVector3f> Push;
+	Push.Init(FVector3f::ZeroVector, X.Num());
+	auto Particle = [&](uint32 V) { return Data.RenderToParticle.IsValidIndex(V) ? Data.RenderToParticle[V] : INDEX_NONE; };
+	auto Point = [&](uint32 V, int32 P) { return P == INDEX_NONE ? Surface[V] : X[P]; };
+	for (const auto& Face : Data.Faces)
+	{
+		bool bUsed = false;
+		for (int32 G = 0; G < Groups; ++G) bUsed |= Frame.CollisionRules[G*(Groups+2)+Face.W] != 0;
+		if (!bUsed) continue;
+		const int32 PA = Particle(Face.X), PB = Particle(Face.Y), PC = Particle(Face.Z);
+		const FVector3f A = Point(Face.X, PA), B = Point(Face.Y, PB), C = Point(Face.Z, PC);
+		const FVector3f OA = PA<0 ? A : Previous[PA], OB = PB<0 ? B : Previous[PB], OC = PC<0 ? C : Previous[PC];
+		const FVector3f Normal = ((B-A) ^ (C-A)).GetSafeNormal();
+		if (Normal.IsNearlyZero()) continue;
+		auto Test = [&](int32 I)
+		{
+			const int32 G = Data.Particles[I].Y;
+			if (I == PA || I == PB || I == PC || !Mass[I] || Sub >= Frame.SolverGroups[2*G+1].W ||
+				!Frame.CollisionRules[G*(Groups+2)+Face.W]) return;
+			const float Radius = FMath::Max(.001f, Frame.Thickness[G]);
+			if (Face.W>0 && Face.W<=uint32(Groups) && Frame.ContinuousContacts[G])
+			{
+				auto Separation = [&](float T)
+				{
+					const FVector3f P=FMath::Lerp(Previous[I],X[I],T);
+					const FVector3f TA=FMath::Lerp(OA,A,T), TB=FMath::Lerp(OB,B,T), TC=FMath::Lerp(OC,C,T);
+					if (((TB-TA)^(TC-TA)).IsNearlyZero()) return P-TA;
+					return P-FVector3f(FMath::ClosestPointOnTriangleToPoint(FVector(P),FVector(TA),FVector(TB),FVector(TC)));
+				};
+				const float Speed=(X[I]-Previous[I]).Size()+FMath::Max3((A-OA).Size(),(B-OB).Size(),(C-OC).Size());
+				const FVector3f D=ContactCorrection(Separation,Radius,Speed,true,Normal);
+				if (D.SizeSquared()>Push[I].SizeSquared()) Push[I]=D;
+				return;
+			}
+			if (FMath::Abs((X[I]-A) | Normal) >= Radius) return;
+			const FVector3f Q(FMath::ClosestPointOnTriangleToPoint(FVector(X[I]),FVector(A),FVector(B),FVector(C)));
+			const FVector3f D = X[I]-Q;
+			const float Length = D.Size();
+			if (Length >= Radius) return;
+			const FVector3f Direction = Length > 1.e-5f ? D/Length : (((Previous[I]-Q) | Normal) < 0 ? -Normal : Normal);
+			const FVector3f Correction = Direction*(Radius-Length);
+			if (Correction.SizeSquared() > Push[I].SizeSquared()) Push[I] = Correction;
+		};
+		const FIntVector Lo = Cell(A.ComponentMin(B).ComponentMin(C).ComponentMin(OA).ComponentMin(OB).ComponentMin(OC)-FVector3f(MaxMargin+MaxSweep));
+		const FIntVector Hi = Cell(A.ComponentMax(B).ComponentMax(C).ComponentMax(OA).ComponentMax(OB).ComponentMax(OC)+FVector3f(MaxMargin+MaxSweep));
+		const FVector Extent = FVector(Hi)-FVector(Lo)+FVector::OneVector;
+		if (Extent.X * Extent.Y * Extent.Z > 512)
+		{
+			for (int32 I=0; I<X.Num(); ++I) Test(I);
+		}
+		else for (int32 Z=Lo.Z; Z<=Hi.Z; ++Z) for (int32 Y=Lo.Y; Y<=Hi.Y; ++Y) for (int32 V=Lo.X; V<=Hi.X; ++V)
+		{
+			const FIntVector Key(V,Y,Z);
+			for (auto It=Grid.CreateConstKeyIterator(Key); It; ++It) Test(It.Value());
+		}
+	}
+	for (int32 I=0; I<X.Num(); ++I) X[I] += Push[I];
+}
+
+
+TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, const FChiffonCpuSkinData& Source,
+	const TArray<uint32>& Border, const FChiffonFrame& Frame, float Delta, const FChiffonCpuResult* Last, bool bSimulate, bool bCollide)
+{
+#if WITH_EDITOR
+	const uint64 StartCycles = Frame.bCollectPreviewPerformance ? FPlatformTime::Cycles64() : 0;
+#endif
+	const int32 N = Data.Particles.Num(), VCount = Data.RenderToParticle.Num(), Groups = Frame.MotionGroups.Num();
+	if (!N || !Groups || Frame.SolverGroups.Num()!=2*Groups || Source.Positions.Num()!=VCount ||
+		Source.Ranges.Num()!=VCount || Frame.BoneRows.IsEmpty()) return nullptr;
+	auto Result = MakeShared<FChiffonCpuResult>();
+	auto& R = *Result;
+	const FVector Location = Frame.Transform.GetLocation();
+	R.bUsedMorphTargets = Frame.bUseMorphTargets;
+	R.bReset = !Last || Last->bUsedMorphTargets != Frame.bUseMorphTargets || !bSimulate || (Frame.TeleportDistance>0 && FVector::Dist(Last->Transform.GetLocation(), Location) > Frame.TeleportDistance);
+	R.Transform = Frame.Transform;
+	TArray<FVector3f> Surface;
+	Surface.SetNumZeroed(VCount+Data.BodyRest.Num());
+	TArray<FVector3f> MorphDeltas;
+	if (!Frame.CpuMorphs.IsEmpty())
+	{
+		MorphDeltas.SetNumZeroed(VCount);
+		for (const auto& Morph : Frame.CpuMorphs)
+		{
+			const auto& D = *Morph.Positions;
+			for (int32 K = 0; K < D.Vertices.Num(); ++K)
+			{
+				if (!MorphDeltas.IsValidIndex(D.Vertices[K])) return nullptr;
+				MorphDeltas[D.Vertices[K]] += D.Deltas[K] * Morph.Weight;
+			}
+		}
+	}
+	auto SkinVertex = [&](int32 V)
+	{
+		const FVector3f Rest = MorphDeltas.IsEmpty() ? Source.Positions[V] : Source.Positions[V] + MorphDeltas[V];
+		const FIntPoint Range = Source.Ranges[V];
+		if (Range.X < 0 || Range.Y < 0 || int64(Range.X)+Range.Y > Source.Influences.Num()) return false;
+		for (int32 J=0; J<Range.Y; ++J)
+		{
+			const uint32 Influence=Source.Influences[Range.X+J], Bone=Influence >> 16;
+			if (Bone >= uint32(Frame.BoneRows.Num()/3)) return false;
+			Surface[V] += TransformPoint(Frame.BoneRows,Bone,Rest)*(float(Influence & 65535)/65535.f);
+		}
+#if WITH_EDITOR
+		if (Frame.bValidateExecution && Data.RenderToParticle[V] != INDEX_NONE && !MorphDeltas.IsEmpty() && MorphDeltas[V].Size() > R.MorphCheckDelta)
+		{
+			R.MorphCheckDelta = MorphDeltas[V].Size();
+			R.MorphCheckTarget = Surface[V];
+			R.MorphCheckVertex = V;
+		}
+#endif
+		return true;
+	};
+	bool bSameMeshBody = false, bExternalBody = false;
+	for (int32 G=0; G<Groups; ++G)
+	{
+		bSameMeshBody |= Frame.CollisionRules[G*(Groups+2)] != 0;
+		bExternalBody |= Frame.CollisionRules[G*(Groups+2)+Groups+1] != 0;
+	}
+	if (bSameMeshBody && bCollide)
+	{
+		for (int32 V=0; V<VCount; ++V) if (!SkinVertex(V)) return nullptr;
+	}
+	else for (const auto& P : Data.Particles) if (!SkinVertex(P.X)) return nullptr;
+	if (bExternalBody && bCollide)
+	{
+		for (int32 I=0; I<Data.BodyRest.Num(); ++I)
+		{
+			const auto Range=Data.BodyRanges[I];
+			for (int32 J=0; J<Range.Y; ++J)
+			{
+				const auto W=Data.BodyWeights[Range.X+J];
+				if (uint32(W.X)>=uint32(Frame.BoneRows.Num()/3)) return nullptr;
+				Surface[VCount+I] += TransformPoint(Frame.BoneRows,W.X,FVector3f(Data.BodyRest[I]))*Decode(W.Y);
+			}
+		}
+	}
+	TArray<float> Mass, Radius;
+	Mass.SetNumUninitialized(N); Radius.SetNumUninitialized(N);
+	for (const auto& P : Data.Particles)
+	{
+		const int32 I = R.FrameTargets.Add(Surface[P.X]);
+		Radius[I] = Decode(P.Z)*Frame.SolverGroups[2*P.Y+1].Z;
+		Mass[I] = Radius[I]>0 && Frame.ShapeStiffness[P.Y]<1 ? 1.f : 0.f;
+	}
+	constexpr float Step=1.f/60.f;
+	TArray<FVector3f>& X=R.Positions;
+	if (R.bReset)
+	{
+		X = R.Previous = R.Targets = R.FrameTargets;
+		R.PreviousOffsets.Init(FVector3f::ZeroVector,N);
+	}
+	else
+	{
+		X=Last->Positions; R.Previous=Last->Previous; R.Targets=Last->Targets;
+		R.PreviousOffsets=Last->PreviousOffsets; R.Remainder=Last->Remainder;
+		const FVector3f Shift(Frame.Transform.InverseTransformVector(Location-Last->Transform.GetLocation()));
+		for (int32 I=0; I<N; ++I)
+		{
+			const FVector3f D=Shift*Frame.MotionGroups[Data.Particles[I].Y].X;
+			X[I]-=D; R.Previous[I]-=D;
+		}
+	}
+	const float FrameDelta = bSimulate && !R.bReset && FMath::IsFinite(Delta) ? FMath::Clamp(Delta,0.f,8*Step) : 0.f;
+	R.Remainder += FrameDelta;
+	const int32 Ticks=FMath::Min(8,FMath::FloorToInt((R.Remainder+1.e-7)/Step));
+	R.Remainder=FMath::Max(0.,R.Remainder-Ticks*Step);
+	int32 Steps=1;
+	for (int32 G=0; G<Groups; ++G) Steps=FMath::Max(Steps,int32(Frame.SolverGroups[2*G+1].W));
+	TArray<float> Lambdas;
+	TArray<FVector3f> Anchor;
+	Anchor.SetNumUninitialized(N);
+	for (int32 Tick=0; Tick<Ticks; ++Tick)
+	{
+		const float End=FMath::Clamp(1.f-float(R.Remainder+(Ticks-1-Tick)*Step)/FrameDelta,0.f,1.f);
+		const float Begin=FMath::Max(0.f,End-Step/FrameDelta);
+		for (int32 I=0; I<N; ++I) R.PreviousOffsets[I]=X[I]-R.Targets[I];
+		for (int32 Sub=0; Sub<Steps; ++Sub)
+		{
+			for (int32 I=0; I<N; ++I)
+			{
+				const uint32 G=Data.Particles[I].Y;
+				const float Substeps=Frame.SolverGroups[2*G+1].W;
+				if (Sub>=Substeps) continue;
+				const float Dt=Step/Substeps;
+				Anchor[I]=FMath::Lerp(Last->FrameTargets[I],R.FrameTargets[I],FMath::Lerp(Begin,End,(Sub+1)/Substeps));
+				const FVector3f Old=X[I];
+				const FVector4f Motion=Frame.SolverGroups[2*G];
+				FVector3f V=(Old-R.Previous[I])*FMath::Pow(1.f-Motion.W,Dt*60.f);
+				if (Frame.MotionGroups[G].Y>0) V=V.GetClampedToMaxSize(Frame.MotionGroups[G].Y*Dt);
+				X[I]=Mass[I] ? Old+V+FVector3f(Motion)*(Dt*Dt) : Anchor[I];
+				R.Previous[I]=Old;
+			}
+			Lambdas.Init(0.f,Data.Constraints.Num());
+			for (int32 Iter=0; Iter<Frame.Iterations; ++Iter)
+			{
+				for (int32 C=0; C<Data.Constraints.Num(); ++C)
+				{
+					const auto& Constraint=Data.Constraints[C];
+					const uint32 G=Data.Particles[Constraint.Indices.X].Y;
+					const auto Params=Frame.SolverGroups[2*G+1];
+					if (Sub<Params.W) ProjectConstraint(Constraint,X,Mass,Params,Step/Params.W,Lambdas[C]);
+				}
+				for (int32 I=0; I<N; ++I)
+				{
+					const uint32 G=Data.Particles[I].Y;
+					if (!Mass[I] || Sub>=Frame.SolverGroups[2*G+1].W) continue;
+					const float Shape=Frame.ShapeStiffness[G];
+					const float Dt=Step/Frame.SolverGroups[2*G+1].W;
+					if (Shape>0)
+					{
+						const float Compliance=1.e-3f*(1.f-Shape)/Shape;
+						X[I]=FMath::Lerp(X[I],Anchor[I],Dt*Dt/(Dt*Dt+Compliance));
+					}
+					const auto T=Data.Tethers[I];
+					if (T.X>=0 && Frame.TetherSlack[G]>=0)
+						X[I]=X[T.X]+(X[I]-X[T.X]).GetClampedToMaxSize(Decode(T.Y)*(1+Frame.TetherSlack[G]));
+					if (bCollide)
+						for (int32 K=0; K<int32(Frame.MotionGroups[G].W); ++K)
+						{
+							const int32 J=2*(int32(Frame.MotionGroups[G].Z)+K);
+							const FVector3f A(Frame.Capsules[J]), B(Frame.Capsules[J+1]);
+							const FVector3f Q=FMath::ClosestPointOnSegment(X[I],A,B);
+							const FVector3f D=X[I]-Q;
+							if (D.SizeSquared()<FMath::Square(Frame.Capsules[J].W))
+								X[I]=Q+D.GetSafeNormal(UE_SMALL_NUMBER,FVector3f::UpVector)*Frame.Capsules[J].W;
+						}
+					X[I]=Anchor[I]+(X[I]-Anchor[I]).GetClampedToMaxSize(Radius[I]);
+				}
+			}
+			if (bCollide && Frame.bTriangleCollision)
+			{
+				ContactSurfaces(Data,Frame,Surface,X,R.Previous,Mass,Sub);
+				if (Frame.EdgeContacts.ContainsByPredicate([](uint32 Mode){ return Mode!=0; }))
+					ContactEdges(Data,Frame,Border,X,R.Previous,Mass,Sub);
+			}
+			for (int32 I=0; I<N; ++I) if (Sub<Frame.SolverGroups[2*Data.Particles[I].Y+1].W)
+				X[I]=Anchor[I]+(X[I]-Anchor[I]).GetClampedToMaxSize(Radius[I]);
+		}
+		R.Targets=Anchor;
+	}
+	R.ParticleOffsets.Reserve(N);
+	for (int32 I=0; I<N; ++I)
+	{
+		const FVector3f Offset=Mass[I] ? FMath::Lerp(R.PreviousOffsets[I],X[I]-R.Targets[I],float(R.Remainder/Step)).GetClampedToMaxSize(Radius[I]) : FVector3f::ZeroVector;
+		if (Offset.ContainsNaN() || X[I].ContainsNaN()) return nullptr;
+		R.ParticleOffsets.Emplace(Offset, Frame.SolverGroups[2*Data.Particles[I].Y+1].Z);
+	}
+#if WITH_EDITOR
+	if (StartCycles) R.SolveMs = FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - StartCycles);
+#endif
+	return Result;
+}
+} // namespace
+
+
+
+void PrepareChiffonCpu(TSharedPtr<FChiffonCpuContext>& Context, const USkinnedMeshComponent& Component,
+	const FChiffonInstanceData& Input, FChiffonFrame& Frame, float Delta, bool bPublish)
+{
+	const int32 LOD=Component.GetPredictedLODLevel();
+	const auto Data=Input.LODs.FindRef(LOD);
+	const auto* Mesh=Component.GetSkinnedAsset();
+	const auto* Render=Mesh ? Mesh->GetResourceForRendering() : nullptr;
+	if (!Data || Frame.BoneRows.IsEmpty() || Frame.MotionGroups.IsEmpty() || !Render || !Render->LODRenderData.IsValidIndex(LOD))
+	{
+		Context.Reset();
+		Frame.CpuUnavailable=TEXT("CPU pose or LOD unavailable");
+		return;
+	}
+	const auto* Weights=Component.GetSkinWeightBuffer(LOD);
+	if (!Context || Context->Data!=Data || Context->WeightKey!=Weights)
+	{
+		Context=MakeShared<FChiffonCpuContext>();
+		Context->Data=Data; Context->WeightKey=Weights;
+		Context->BorderEdges=MakeShared<TArray<uint32>>(GetChiffonBorderEdgeFlags(*Data));
+		if (Weights) Context->Skin=ReadSkin(Render->LODRenderData[LOD],*Weights,*Data);
+	}
+	if (!Context->Skin)
+	{
+		Frame.CpuUnavailable=TEXT("CPU skin weights unavailable; rebuild cook or enable CPU access for this weight profile");
+		return;
+	}
+	if (!CaptureMorphs(*Context, Component, LOD, Frame))
+	{
+		Context.Reset();
+		return;
+	}
+	static const auto* Sim=IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("chiffon.Simulate"));
+	static const auto* Collision=IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("chiffon.Collision"));
+	const bool bSimulate=!Sim || Sim->GetValueOnGameThread()!=0;
+	const bool bCollide=!Collision || Collision->GetValueOnGameThread()!=0;
+	if (!Context->Pending || !ChiffonSameSolverInputs(Context->Pose,Frame) || Context->PendingDelta!=Delta ||
+		Context->bPendingSimulate!=bSimulate || Context->bPendingCollide!=bCollide)
+	{
+		const auto Prior=Context->CommittedFrame==Frame.PoseFrame ? Context->Prior :
+			(Context->CommittedFrame+1==Frame.PoseFrame ? Context->Committed : nullptr);
+		auto Job=MakeShared<FChiffonCpuJob>();
+		Job->Data=Data; Job->LOD=LOD;
+		auto Work=[Data,Skin=Context->Skin,Border=Context->BorderEdges,Pose=Frame,Prior,Delta,bSimulate,bCollide]()
+		{
+			const auto History=Prior ? Prior->Task.GetResult() : nullptr;
+			return Solve(*Data,*Skin,*Border,Pose,Delta,History.Get(),bSimulate,bCollide);
+		};
+		Job->Task=Prior ? UE::Tasks::Launch(UE_SOURCE_LOCATION,MoveTemp(Work),UE::Tasks::Prerequisites(Prior->Task))
+			: UE::Tasks::Launch(UE_SOURCE_LOCATION,MoveTemp(Work));
+		Context->Pending=Job; Context->Pose=Frame; Context->PendingDelta=Delta;
+		Context->bPendingSimulate=bSimulate; Context->bPendingCollide=bCollide;
+	}
+	if (bPublish)
+	{
+		if (Context->CommittedFrame!=Frame.PoseFrame) Context->Prior=Context->Committed;
+		Context->Committed=Context->Pending;
+		Context->CommittedFrame=Frame.PoseFrame;
+		Frame.CpuJob=Context->Pending;
+	}
+}

@@ -47,10 +47,30 @@ struct CHIFFON_API FChiffonBendConstraint
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 Color = 0;
 };
 
+USTRUCT()
+struct FChiffonMorphPositions
+{
+	GENERATED_BODY()
+	UPROPERTY() TArray<uint32> Vertices;
+	UPROPERTY() TArray<FVector3f> Deltas;
+};
+
+USTRUCT()
+struct FChiffonCpuSkinData
+{
+	GENERATED_BODY()
+	UPROPERTY() TArray<FVector3f> Positions;
+	UPROPERTY() TArray<FIntPoint> Ranges;
+	/** Reference-skeleton index in the high half and normalized weight in the low half. */
+	UPROPERTY() TArray<uint32> Influences;
+	UPROPERTY() TMap<FName, FChiffonMorphPositions> Morphs;
+};
+
 USTRUCT(BlueprintType)
 struct CHIFFON_API FChiffonCookedData
 {
 	GENERATED_BODY()
+	UPROPERTY() FChiffonCpuSkinData CpuSkin;
 	/** INDEX_NONE marks render vertices outside the selected simulation domain. */
 	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> RenderToParticle;
 	/** Optional reduced simulation bindings; empty means original vertex simulation. */

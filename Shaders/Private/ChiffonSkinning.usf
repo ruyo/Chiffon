@@ -24,6 +24,10 @@ RWBuffer<SNORM float4> OutputTangents;
 RWStructuredBuffer<float4> ParticlePositions;
 RWStructuredBuffer<float4> PreviousParticlePositions;
 
+#if CHIFFON_SEPARATE_PHYSICS_SKIN
+RWStructuredBuffer<float4> UnmorphedSkin;
+#endif
+
 // Bone indices are section-local, matching the section bone transform SRV.
 // Limited influences use uint32 words; unlimited influences use byte elements.
 void ReadInfluence(uint Vertex, uint Influence, out uint Bone, out float Weight)
@@ -68,6 +72,70 @@ void GatherBonesCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 	GatheredBoneRows[Bone * 3 + 2] = Matrix[2];
 }
 
+StructuredBuffer<float4> FinalizedBones;
+StructuredBuffer<uint2> EarlyVertices;
+
+[numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
+void EarlySkinCS(uint3 Id : SV_DispatchThreadID)
+{
+	if (Id.x >= NumVertices) return;
+	uint2 Entry = EarlyVertices[BaseVertex + Id.x];
+	uint V = Entry.x;
+	uint Count = NumBoneInfluences;
+#if GPUSKIN_UNLIMITED_BONE_INFLUENCE
+	Count = InputWeightLookupStream[V] & 255;
+#endif
+	float4 Ref = float4(PositionInput[V*3], PositionInput[V*3+1], PositionInput[V*3+2], 1);
+	float3 X = 0;
+	for (uint K = 0; K < Count; ++K)
+	{
+		uint Bone;
+		float W;
+		ReadInfluence(V, K, Bone, W);
+		if (W > 0)
+		{
+			uint B = 3 * GatherBoneMap[Entry.y + Bone];
+			X += W * float3(dot(FinalizedBones[B], Ref), dot(FinalizedBones[B+1], Ref), dot(FinalizedBones[B+2], Ref));
+		}
+	}
+	ParticlePositions[V] = float4(X, 1);
+	OutputPositions[3*V] = X.x;
+	OutputPositions[3*V+1] = X.y;
+	OutputPositions[3*V+2] = X.z;
+}
+
+StructuredBuffer<float4> EarlySkin;
+Buffer<float> SolvedPositions;
+StructuredBuffer<float4> CpuOffsets;
+StructuredBuffer<int> CpuMapping;
+StructuredBuffer<uint4> CpuBinding;
+StructuredBuffer<float4> CpuWeights;
+uint HasCpuBinding;
+
+[numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
+void PublishCS(uint3 Id : SV_DispatchThreadID)
+{
+	if (Id.x >= NumVertices) return;
+	uint V = Id.x;
+#if CHIFFON_CPU_OUTPUT
+	int Particle = CpuMapping[V];
+	if (Particle < 0) return;
+	float3 Offset = CpuOffsets[Particle].xyz;
+	if (HasCpuBinding)
+	{
+		uint3 B = CpuBinding[V].xyz;
+		float4 W = CpuWeights[V];
+		Offset = W.x * CpuOffsets[B.x].xyz + W.y * CpuOffsets[B.y].xyz + W.z * CpuOffsets[B.z].xyz;
+		Offset *= min(1., W.w * CpuOffsets[Particle].w / max(length(Offset), 1.e-8));
+	}
+#else
+	float3 Offset = float3(SolvedPositions[V*3], SolvedPositions[V*3+1], SolvedPositions[V*3+2]) - EarlySkin[V].xyz;
+#endif
+	OutputPositions[V*3] += Offset.x;
+	OutputPositions[V*3+1] += Offset.y;
+	OutputPositions[V*3+2] += Offset.z;
+}
+
 [numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
 void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 {
@@ -91,6 +159,9 @@ void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 		}
 	}
 	float3 Position = float3(PositionInput[Vertex * 3], PositionInput[Vertex * 3 + 1], PositionInput[Vertex * 3 + 2]);
+#if CHIFFON_SEPARATE_PHYSICS_SKIN
+	UnmorphedSkin[Vertex] = float4(mul(Blend, float4(Position, 1)), 1);
+#endif
 	float3 PreviousPosition = Position;
 	float4 TangentX = TangentInput[Vertex * 2];
 	float4 TangentZ = TangentInput[Vertex * 2 + 1];

@@ -121,6 +121,8 @@ StructuredBuffer<uint2> ShapeRanges;
 StructuredBuffer<uint4> Ranges;
 StructuredBuffer<uint> Adjacency;
 StructuredBuffer<float4> SkinPositions;
+StructuredBuffer<float4> DisplaySkin;
+uint HasDisplayMorph;
 StructuredBuffer<float4> StrainPositions;
 RWStructuredBuffer<float4> Positions;
 RWStructuredBuffer<float4> PreviousPositions;
@@ -475,10 +477,11 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #elif CJ_PASS == 6 // Welded particles -> every render vertex. Unselected vertices retain LBS.
 	if (I >= NumVertices) return;
 	int P = Mapping[I]; if (P < 0) return;
+	float3 MorphOffset = HasDisplayMorph ? DisplaySkin[I].xyz - SkinPositions[I].xyz : 0;
 	if (FollowsSkin(P))
 	{
 		// Use this render vertex, not its welded representative: even split skin weights match.
-		float3 Skin = SkinPositions[I].xyz;
+		float3 Skin = SkinPositions[I].xyz + MorphOffset;
 		OutputPositions[I * 3] = Skin.x; OutputPositions[I * 3 + 1] = Skin.y; OutputPositions[I * 3 + 2] = Skin.z;
 		return;
 	}
@@ -499,6 +502,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 			X=lerp(X,Contact,Compliance/(Compliance+Dt*Dt));
 			float3 D=X-Center; X=Center+D*min(1.,Limit/max(length(D),1.e-8));
 		}
+		X += MorphOffset;
 		OutputPositions[I*3]=X.x; OutputPositions[I*3+1]=X.y; OutputPositions[I*3+2]=X.z;
 		return;
 	}
@@ -517,6 +521,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		float Dt = FrameStep / GroupParams(P).w;
 		X = lerp(X, Contact, Compliance / (Compliance + Dt * Dt));
 	}
+	X += MorphOffset;
 	OutputPositions[I * 3] = X.x; OutputPositions[I * 3 + 1] = X.y; OutputPositions[I * 3 + 2] = X.z;
 #elif CJ_PASS == 7
 	if (I >= NumParticles) return;

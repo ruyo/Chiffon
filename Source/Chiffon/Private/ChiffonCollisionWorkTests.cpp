@@ -778,6 +778,7 @@ bool FChiffonContactCacheTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+#if WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonContactAssetTest, "Chiffon.Solver.ContactAsset", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 {
@@ -899,5 +900,6 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 	if (FParse::Value(FCommandLine::Get(),TEXT("ChiffonContactCSV="),CSVPath)) return FFileHelper::SaveStringToFile(CSV,*CSVPath);
 	return true;
 }
+#endif // WITH_EDITOR
 
 #endif

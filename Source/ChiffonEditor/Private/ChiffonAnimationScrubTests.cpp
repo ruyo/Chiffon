@@ -118,6 +118,7 @@ bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
 		Editor.WeldMembers.Add(Vertex, {Vertex});
 	}
 	Editor.CookMesh.Triangles.Add(FIntVector(0, 1, 2));
+	Editor.BuildHoverMesh();
 	Editor.bMeshValid = true;
 	Editor.SelectedLayer = 0;
 	Editor.PropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(&Editor, &FChiffonSettingEditor::OnObjectPropertyChanged);
@@ -140,6 +141,8 @@ bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
 	Editor.SetView(EChiffonMaskView::Model);
 	TestTrue(TEXT("Model resumes animation and comparison"), Single->IsPlaying() && Editor.CompareComponent->IsVisible());
 	TestFalse(TEXT("Moving model cannot paint reference geometry"), Editor.IsPaintEnabled());
+	Editor.UpdateHover(FVector(0.1, 0.1, 10), -FVector::UpVector);
+	TestFalse(TEXT("Moving model skips reference mesh picking"), Editor.bHover);
 	for (EChiffonMaskView View : {EChiffonMaskView::FinalMask, EChiffonMaskView::PresetMask, EChiffonMaskView::Layer, EChiffonMaskView::Selection, EChiffonMaskView::SkinWeight})
 	{
 		Editor.SetView(View);
@@ -158,6 +161,10 @@ bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
 	Editor.BrushRadius = 1.f;
 	Editor.BrushStrength = 1.f;
 	Editor.BrushValue = 0.f;
+	Editor.UpdateHover(FVector(0.1, 0.1, -10), FVector::UpVector);
+	TestEqual(TEXT("Reference mesh is pickable from the reverse side"), Editor.HoverVertex, 0);
+	Editor.UpdateHover(FVector(8, 8, 10), -FVector::UpVector);
+	TestFalse(TEXT("Moving into empty space clears the previous hit"), Editor.bHover);
 	Editor.UpdateHover(FVector(0.1, 0.1, 10), FVector(0, 0, -1));
 	TestTrue(TEXT("Brush hits reference mesh"), Editor.bHover);
 	TestTrue(TEXT("Paint stroke starts"), Editor.BeginStroke(false));

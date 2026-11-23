@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Animation/MeshDeformer.h"
+#include "ChiffonExecution.h"
 #include "ChiffonDeformer.generated.h"
 
 class UChiffonCookCache;
@@ -55,6 +56,20 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Iterations", ClampMin="1", ClampMax="32", ToolTip="Constraint iterations per substep, for all swings. More = stiffer, slower. Substeps are set per swing (Motion)."))
 	int32 SolverIterations = 4;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ToolTip="GPU Auto uses the finalized pose when available. GPU Normal always solves at end of frame. CPU Async runs the cloth solver on a worker."))
+	EChiffonSolverMode SolverMode = EChiffonSolverMode::GPUAuto;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ToolTip="Auto requests the async compute queue only for early GPU simulation. Availability also depends on the active render graph."))
+	EChiffonAsyncCompute AsyncCompute = EChiffonAsyncCompute::Auto;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Use Morph Targets for Simulation",
+		ToolTip="Include morph deformation in cloth targets and same-mesh collision surfaces. GPU Auto and GPU Early use GPU Normal when enabled. CPU Async uses weighted morph deltas on the CPU. Rendered morph targets stay active."))
+	bool bUseMorphTargetsForSimulation = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Allow Unsimulated Mesh Collision",
+		ToolTip="Allow the unsimulated triangles selected in each swing and the optional separate Body Mesh to act as colliders. Switch off to skip both for this character."))
+	bool bAllowUnsimulatedMeshCollision = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", AdvancedDisplay, meta=(DisplayName="Use Colored Solver", ToolTip="Gauss-Seidel by constraint colors (converges faster) instead of Jacobi (fewer dispatches)."))
 	bool bUseColoredSolver = false;

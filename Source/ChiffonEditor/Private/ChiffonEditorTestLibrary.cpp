@@ -6,6 +6,8 @@
 #include "ChiffonSetting.h"
 #include "ChiffonSettingEditor.h"
 #include "Editor.h"
+#include "EditorViewportClient.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Editor/EditorPerformanceSettings.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 
@@ -17,6 +19,24 @@ FChiffonSettingEditor* FindEditor(UChiffonDeformer* Deformer)
 	IAssetEditorInstance* Instance = Editors && Deformer ? Editors->FindEditorForAsset(Deformer, false) : nullptr;
 	return Instance && Instance->GetEditorName() == TEXT("ChiffonEditor") ? static_cast<FChiffonSettingEditor*>(Instance) : nullptr;
 }
+}
+
+bool UChiffonEditorTestLibrary::MovePreviewPointer(UChiffonDeformer* Deformer, FVector2D Position)
+{
+	auto* Editor = FindEditor(Deformer);
+	if (!Editor || !Editor->PreviewComponent) return false;
+	for (FEditorViewportClient* Client : GEditor->GetAllViewportClients())
+	{
+		if (Client->GetWorld() != Editor->PreviewComponent->GetWorld() || !Client->Viewport) continue;
+		const FIntPoint Size = Client->Viewport->GetSizeXY();
+		if (Size.X < 1 || Size.Y < 1) return false;
+		const int32 X = FMath::RoundToInt(FMath::Clamp(Position.X, 0., 1.) * (Size.X - 1));
+		const int32 Y = FMath::RoundToInt(FMath::Clamp(Position.Y, 0., 1.) * (Size.Y - 1));
+		Client->MouseMove(Client->Viewport, X, Y);
+		Client->GetCursor(Client->Viewport, X, Y);
+		return true;
+	}
+	return false;
 }
 
 bool UChiffonEditorTestLibrary::CapturePreview(UChiffonDeformer* Deformer, int32 View, const FString& Path, FString& Info)
@@ -41,6 +61,14 @@ bool UChiffonEditorTestLibrary::ShowTab(UChiffonDeformer* Deformer, const FStrin
 {
 	FChiffonSettingEditor* Editor = FindEditor(Deformer);
 	return Editor && Editor->ShowTab(Name);
+}
+
+bool UChiffonEditorTestLibrary::ToggleSolverComparison(UChiffonDeformer* Deformer)
+{
+	auto* Editor = FindEditor(Deformer);
+	if (!Editor) return false;
+	Editor->ToggleSolverComparison();
+	return true;
 }
 
 bool UChiffonEditorTestLibrary::SetMotionPreview(UChiffonDeformer* Deformer, int32 Mode, UAnimationAsset* Animation, float SwayAmplitude, float AnimationSpeed)

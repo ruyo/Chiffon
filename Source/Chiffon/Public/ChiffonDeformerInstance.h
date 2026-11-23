@@ -15,7 +15,27 @@ struct FChiffonPreviewPerformance
 	uint32 OriginalParticles = 0;
 	uint32 Samples = 0;
 	bool bSupported = true;
+	double GraphicsBusyMs = 0, ComputeBusyMs = 0;
+	double GraphicsWaitMs = 0, ComputeWaitMs = 0;
+	double CpuSolveMs = 0, RenderWaitMs = 0;
+	FName Solver;
+	bool bAsync = false;
 };
+
+#if WITH_EDITOR
+struct FChiffonPreviewFrame
+{
+	uint64 Frame = 0;
+	int32 ComparisonStep = INDEX_NONE;
+	uint64 ComparisonRun = 0;
+	double ClothMs = -1, GraphicsWait = -1, ComputeWait = -1, CpuMs = -1, RenderWait = -1;
+	FName Solver;
+	bool bAsync = false, bReplayed = false;
+};
+
+// A measured live sequence and two replays of the exact same rendered positions and tangents.
+inline constexpr int32 ChiffonComparisonLength = 64;
+#endif
 
 struct FChiffonFrameBindings;
 struct FChiffonRenderState;
@@ -39,7 +59,15 @@ public:
 #if WITH_EDITOR
 	void SetCollectPreviewPerformance(bool bEnabled) { bCollectPreviewPerformance = bEnabled; }
 	FChiffonPreviewPerformance GetPreviewPerformance() const;
+	void TakePreviewFrames(TArray<FChiffonPreviewFrame>& Out);
+	void SetPreviewComparison(uint64 Run, int32 Step)
+	{
+		ComparisonRun = Run; ComparisonStep = Step; ComparisonFrame = GFrameCounter;
+	}
 #endif
+	UFUNCTION(BlueprintPure, Category="Chiffon")
+	FString GetExecutionStatus() const;
+
 	UChiffonDeformer* GetSourceDeformer() const;
 	virtual void AllocateResources() override;
 	virtual void ReleaseResources() override;
@@ -54,8 +82,21 @@ public:
 
 private:
 #if WITH_EDITOR
+	uint64 ComparisonRun = 0, ComparisonFrame = MAX_uint64;
+	int32 ComparisonStep = INDEX_NONE;
 	bool bCollectPreviewPerformance = false;
+	FDelegateHandle FrameProbeHandle;
+	TSharedPtr<const struct FProbeSkinSource> ProbeSkinCache;
+	uint64 ProbePoseSerial = 0;
+	bool bValidateEarly = false;
+	uint64 ValidationPoseQpc = 0;
+	void OnProbeBonesFinalized();
 #endif
+	TSharedPtr<struct FChiffonCpuContext> CpuContext;
+	FDelegateHandle EarlyPoseHandle;
+	uint64 EarlyPoseSerial = 0;
+	void OnBonesFinalized();
+	float GetUpdateDelta(const UWorld* World) const;
 	TSharedPtr<FChiffonFrameBindings> FrameBindings;
 	FPrimitiveComponentId ComponentId;
 	TWeakObjectPtr<USkinnedMeshComponent> SourceComponent;
@@ -64,5 +105,6 @@ private:
 	TSharedPtr<FChiffonRenderState, ESPMode::ThreadSafe> RenderState;
 	/** World time and frame of the previous update, so frames that skip EnqueueWork still advance the simulation. */
 	double LastUpdateTime = -1.0;
+	float LastUpdateDelta = 0.f;
 	uint64 LastUpdateFrame = 0;
 };
