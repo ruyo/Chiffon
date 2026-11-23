@@ -153,6 +153,10 @@ void BuildClothContacts(uint I)
 				}
 #endif
 				if (any(max(X,X0)<Lo) || any(min(X,X0)>Hi)) continue;
+#if !CJ_CONTACT_CACHE
+				// Structural neighbors cannot produce a contact, including during a sweep.
+				if (ContactNeighbor(I, PA, PB, PC)) continue;
+#endif
 				float3 RN=cross(B-A,C-A); float NL=length(RN);
 				if (NL<1.e-8) continue;
 				float3 N=RN/NL, Q=ClosestTriangle(X,A,B,C), D=X-Q;
@@ -161,18 +165,6 @@ void BuildClothContacts(uint I)
 				bool Swept=false;
 				if (CCD) Swept=SweepPointTriangle(X0,X,OldA,A,OldB,B,OldC,C,TOI,SweepBary,SweepNormal);
 				if (Distance>=Radius && !Swept) continue;
-#if !CJ_CONTACT_CACHE
-				// Adjacent mesh edges are structural constraints, never contacts.
-				bool Neighbor=false; uint4 Adj=Ranges[I];
-				for (uint J=0; !UseCache && J<Adj.y; ++J)
-				{
-					FConstraint E=Constraints[Adjacency[Adj.x+J]/4];
-					if (E.Rest.y!=0) continue;
-					uint Other=E.Indices.x==I ? E.Indices.y : E.Indices.x;
-					Neighbor |= Other==PA || Other==PB || Other==PC;
-				}
-				if (Neighbor) continue;
-#endif
 				float3 RA=RestPositions[PA], RB=RestPositions[PB], RC=RestPositions[PC];
 				float3 RestDelta=RestPositions[I]-ClosestTriangle(RestPositions[I],RA,RB,RC);
 				float RestDistance=length(RestDelta);
