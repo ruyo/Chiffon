@@ -25,6 +25,10 @@ void UChiffonDeformer::Serialize(FArchive& Ar)
 		bUseColoredSolver = true;
 	}
 	Super::Serialize(Ar);
+	if (Ar.IsLoading())
+	{
+		MaxUpdatesPerFrame = ClampChiffonMaxUpdatesPerFrame(MaxUpdatesPerFrame);
+	}
 }
 
 UMeshDeformerInstanceSettings* UChiffonDeformer::CreateSettingsInstance(UMeshComponent* InMeshComponent)

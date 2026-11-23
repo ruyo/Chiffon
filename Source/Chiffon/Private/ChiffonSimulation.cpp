@@ -44,9 +44,6 @@ constexpr uint32 ThreadGroupSize = 64;
 TAutoConsoleVariable<int32> CVarAsyncCompute(TEXT("chiffon.AsyncCompute"), -1, TEXT("-1 uses the deformer setting. 0 forces graphics and 1 requests async compute for GPU simulation. RDG hardware and debug policy still apply."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCompactShape(TEXT("chiffon.CompactShape"), 1, TEXT("1 distance-only Jacobi shape corrections and adjacency, 0 reference"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarEarlyStiffness(TEXT("chiffon.EarlyStiffness"), -1, TEXT("-1 early exit when all bend stiffnesses are zero, 0 reference, 1 force early exit"), ECVF_RenderThreadSafe);
-constexpr float FixedFrameStep = 1.0f / 60.0f;
-// Up to 8 fixed ticks per frame (down to 7.5 fps) before the cloth falls behind the animation.
-constexpr int32 MaxCatchupTicks = 8;
 TAutoConsoleVariable<int32> CVarSolverMode(TEXT("chiffon.SolverMode"), -1, TEXT("-1 asset, 0 Jacobi, 1 colored Gauss-Seidel"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarTethers(TEXT("chiffon.Tethers"), -1, TEXT("-1 use each setting's Limit Stretch, 0 force tethers off, 1 force on"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCollision(TEXT("chiffon.Collision"), -1, TEXT("Debug: -1 use the settings, 0 disable capsule and triangle collision"), ECVF_RenderThreadSafe);
@@ -130,7 +127,7 @@ TAutoConsoleVariable<int32> CVarSimulate(TEXT("chiffon.Simulate"), 1, TEXT("0 re
 TAutoConsoleVariable<int32> CVarProfileEdges(TEXT("chiffon.ProfileEdges"), 0, TEXT("Increment to measure edge candidate/build/solve GPU passes for one frame without blocking."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarDumpSolver(TEXT("chiffon.DumpSolver"), 0, TEXT("Write ValidateSolver snapshots under Chiffon/Intermediate/SiennaDiagnostic when enabled."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarDebug(TEXT("chiffon.Debug"), 0, TEXT("Bit mask: 1 particles, 2 constraints, 4 capsules, 8 hash cells, 16 preset mask, 32 final mask"), ECVF_RenderThreadSafe);
-TAutoConsoleVariable<int32> CVarLogTiming(TEXT("chiffon.LogTiming"), 0, TEXT("Debug: 1 logs the fixed-step timing (delta, ticks, interpolation) of every simulated mesh each frame; 2 also logs the rendered positions of a free, a half-pinned and a pinned vertex"), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarLogTiming(TEXT("chiffon.LogTiming"), 0, TEXT("Debug: 1 logs the adaptive-step timing (delta, ticks, interpolation) of every simulated mesh each frame; 2 also logs the rendered positions of a free, a half-pinned and a pinned vertex"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarValidateSolver(TEXT("chiffon.ValidateSolver"), 0, TEXT("Increment to validate GPU output, pins and welded seams once"), ECVF_RenderThreadSafe);
 #endif
 
@@ -500,6 +497,7 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, TetherSlack)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, ShapeStiffness)
 		SHADER_PARAMETER(float, FrameStep)
+		SHADER_PARAMETER(float, FirstVelocityScale)
 		SHADER_PARAMETER(FVector3f, ComponentDelta)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, MotionGroups)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Capsules)
@@ -1042,7 +1040,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	if (bReset)
 	{
 		State.CollisionWork.bValid = false;
-		State.Data = Data; State.Accumulator = 0; State.TickCount = 0; State.LastFrame = MAX_uint64;
+		State.Data = Data; State.Clock = {}; State.TickCount = 0; State.LastFrame = MAX_uint64;
 		auto Persistent = [&](const TCHAR* Name) { return GraphBuilder.ConvertToExternalBuffer(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), ParticleCount), Name)); };
 		State.Positions = Persistent(TEXT("Chiffon.SimPosition")); State.PreviousPositions = Persistent(TEXT("Chiffon.SimPrevious")); State.LastTargets = Persistent(TEXT("Chiffon.LastTargets"));
 		State.PreviousOffsets = Persistent(TEXT("Chiffon.PreviousOffsets"));
@@ -1054,18 +1052,15 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	const uint64 SimulationFrame = Frame.bUseMorphTargets || Frame.PoseFrame == MAX_uint64 ? uint64(GFrameCounterRenderThread) : Frame.PoseFrame;
 	const bool bNewFrame = State.LastFrame != SimulationFrame;
 	State.LastFrame = SimulationFrame;
-	if (bTeleport) State.Accumulator = 0;
-	// Time this frame adds; the fixed ticks taken now end inside (now - FrameDelta, now].
-	const float FrameDelta = (!bEnabled || bTeleport || !bNewFrame || !FMath::IsFinite(DeltaSeconds)) ? 0.0f : FMath::Clamp(DeltaSeconds, 0.0f, MaxCatchupTicks * FixedFrameStep);
-	if (!bEnabled || bTeleport) State.Accumulator = 0;
-	else State.Accumulator += FrameDelta;
-	const uint32 Ticks = FMath::Min(MaxCatchupTicks, FMath::FloorToInt((State.Accumulator + 1.e-7) / FixedFrameStep));
-	State.Accumulator = FMath::Max(0.0, State.Accumulator - Ticks * FixedFrameStep); State.TickCount += Ticks;
+	if (!bEnabled || bTeleport) State.Clock = {};
+	const FChiffonStepPlan Plan = Frame.AdvanceClock(State.Clock, bEnabled && !bTeleport && bNewFrame ? DeltaSeconds : 0.f);
+	const uint32 Ticks = Plan.Count;
+	State.TickCount += Ticks;
 	if (CVarLogTiming.GetValueOnRenderThread() != 0)
 	{
-		UE_LOG(LogChiffonSolver, Display, TEXT("Timing %s frame=%llu new=%d dt=%.5f ticks=%u acc=%.5f alpha=%.3f move=%.3f time=%.4f"),
-			*Data->Name, uint64(GFrameCounterRenderThread), bNewFrame ? 1 : 0, DeltaSeconds, Ticks, State.Accumulator, float(State.Accumulator / FixedFrameStep),
-			Displacement.Size(), FPlatformTime::Seconds());
+		UE_LOG(LogChiffonSolver, Display, TEXT("Timing %s frame=%llu new=%d dt=%.5f ticks=%u acc=%.5f alpha=%.3f move=%.3f time=%.4f step=%.6f limit=%d"),
+			*Data->Name, uint64(GFrameCounterRenderThread), bNewFrame ? 1 : 0, DeltaSeconds, Ticks, Plan.Remainder, Plan.InterpolationAlpha(),
+			Displacement.Size(), FPlatformTime::Seconds(), Plan.Step, Frame.MaxUpdatesPerFrame);
 	}
 	FRDGBufferRef Targets = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), ParticleCount), TEXT("Chiffon.Targets"));
 	FRDGBufferRef Lambda = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(float), FMath::Max(1u, ConstraintCount)), TEXT("Chiffon.Lambda"));
@@ -1100,7 +1095,8 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	// ticks by the time each covers (pass 17), not all at once, so a large move at a low frame rate does not
 	// throw the cloth against its pin and tether limits in the first tick.
 	const FVector3f FrameShift = FVector3f(Frame.Transform.InverseTransformVector(Displacement));
-	Common.ResetState = bReset || bTeleport || !bEnabled; Common.FrameStep = FixedFrameStep; Common.NumTicks = Ticks;
+	Common.ResetState = bReset || bTeleport || !bEnabled; Common.FrameStep = Plan.Step; Common.NumTicks = Ticks;
+	Common.FirstVelocityScale = Plan.FirstVelocityScale;
 	Common.Meta = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Meta)); Common.Mapping = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Mapping));
 	Common.Constraints = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Constraints)); Common.Groups = UploadFrame(Frame.SolverGroups, TEXT("Chiffon.LiveGroups"));
 	Common.Ranges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Ranges)); Common.Adjacency = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Adjacency));
@@ -1146,8 +1142,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.ShapeStiffness = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.ShapeStiffness"), sizeof(float), Shape.Num(),
 			Shape.GetData(), Shape.Num() * sizeof(float)));
 	}
-	// Output renders between the previous and the latest fixed tick: Accumulator holds the not-yet-simulated time.
-	Common.InterpolationAlpha = Common.ResetState ? 1.0f : FMath::Clamp(float(State.Accumulator / FixedFrameStep), 0.0f, 1.0f);
+	Common.InterpolationAlpha = Common.ResetState ? 1.0f : Plan.InterpolationAlpha();
 	FRDGBufferRef Totals = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,18),TEXT("Chiffon.ContactTotals"));
 	Common.ContactTotals=GraphBuilder.CreateUAV(Totals);
 #if !UE_BUILD_SHIPPING
@@ -1523,18 +1518,12 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	};
 	// Where each tick ends between the previous frame's pose (0) and this frame's pose (1). Using this
 	// frame's pose for every tick would advance the skin unevenly whenever the frame rate is not 60.
-	const double Leftover = State.Accumulator;
-	auto TickEnd = [&](uint32 Tick)
-	{
-		return FrameDelta > 0.0f ? FMath::Clamp(float(1.0 - (Leftover + double(Ticks - 1 - Tick) * FixedFrameStep) / FrameDelta), 0.0f, 1.0f) : 1.0f;
-	};
 	for (uint32 Tick = 0; Tick < Ticks; ++Tick)
 	{
 		Common.TickIndex = Tick;
 		// Before the first tick this is where the previous tick ended (clamped to the frame); collision shapes use it.
-		Common.TickStartFrac = Tick > 0 ? TickEnd(Tick - 1)
-			: (FrameDelta > 0.0f ? FMath::Clamp(float(1.0 - (Leftover + double(Ticks) * FixedFrameStep) / FrameDelta), 0.0f, 1.0f) : 0.0f);
-		Common.TickEndFrac = TickEnd(Tick);
+		Common.TickStartFrac = Plan.PoseFraction(Tick);
+		Common.TickEndFrac = Plan.PoseFraction(Tick + 1);
 		Common.ComponentDelta = FrameShift * (Common.TickEndFrac - Common.TickStartFrac);
 		Pass(ChiffonPass::InertiaShift, ParticleCount);
 		if (Tick + 1 == Ticks)
@@ -1634,11 +1623,11 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 	// Skin targets are only latched when a tick ran, so frames without a tick keep interpolating from the last tick.
 	// The rest of the move (after the latest tick) so the rendered cloth is in this frame's component space.
-	Common.ComponentDelta = FrameShift * (Ticks > 0 ? 1.0f - TickEnd(Ticks - 1) : 1.0f);
+	Common.ComponentDelta = FrameShift * (Ticks > 0 ? 1.0f - Plan.PoseFraction(Ticks) : 1.0f);
 	Pass(ChiffonPass::InertiaShift, ParticleCount);
 	if (Ticks > 0 || Common.ResetState)
 	{
-		Common.TickEndFrac = (Common.ResetState || Ticks == 0) ? 1.0f : TickEnd(Ticks - 1);
+		Common.TickEndFrac = (Common.ResetState || Ticks == 0) ? 1.0f : Plan.PoseFraction(Ticks);
 		Pass(ChiffonPass::StoreTargets, ParticleCount);
 	}
 	Pass(ChiffonPass::StoreFrameTargets, ParticleCount);

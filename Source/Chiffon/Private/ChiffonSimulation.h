@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "RenderGraphResources.h"
 #include "ChiffonExecution.h"
+#include "ChiffonStepClock.h"
 #include "RHIGPUReadback.h"
 
 class UChiffonDeformer;
@@ -120,6 +121,12 @@ struct FChiffonFrame
 	TWeakObjectPtr<UWorld> World;
 	FTransform Transform = FTransform::Identity;
 	float TeleportDistance = 0;
+	int32 MaxUpdatesPerFrame = 1;
+	TSharedPtr<FChiffonFrameUpdateBudget> UpdateBudget;
+	FChiffonStepPlan AdvanceClock(FChiffonStepClock& Clock, float Delta) const
+	{
+		return UpdateBudget ? UpdateBudget->Advance(Clock, Delta, MaxUpdatesPerFrame) : Clock.Advance(Delta, MaxUpdatesPerFrame);
+	}
 	int32 Iterations = 1;
 	bool bColored = false;
 	/** Edge contact candidate lists of 256 instead of 64 per edge (fewer edges fall back to the serial search). */
@@ -168,9 +175,9 @@ struct FChiffonSimulationState
 	FChiffonCollisionWork CollisionWork;
 	int32 CollisionWorkStatsRequest = 0;
 	TRefCountPtr<FRDGPooledBuffer> Positions, PreviousPositions, LastTargets;
-	/** Particle offset from its skin target one fixed tick before the latest one, for render interpolation. */
+	/** Particle offset from its skin target one physics tick before the latest one, for render interpolation. */
 	TRefCountPtr<FRDGPooledBuffer> PreviousOffsets;
-	/** Skin targets of the previous render frame; fixed ticks interpolate the pose between it and this frame. */
+	/** Skin targets of the previous render frame; physics ticks interpolate the pose between it and this frame. */
 	TRefCountPtr<FRDGPooledBuffer> FrameTargets;
 	/** Collision surface vertices (unsimulated cloth skin, then body) of the previous frame, for per-tick interpolation. */
 	TRefCountPtr<FRDGPooledBuffer> FrameSkin;
@@ -178,7 +185,7 @@ struct FChiffonSimulationState
 	TArray<FVector4f> PreviousCapsules;
 	TSharedPtr<FChiffonStaticBuffers, ESPMode::ThreadSafe> Static;
 	FVector LastLocation = FVector::ZeroVector;
-	double Accumulator = 0;
+	FChiffonStepClock Clock;
 	uint64 LastFrame = MAX_uint64;
 	uint64 TickCount = 0;
 #if !UE_BUILD_SHIPPING

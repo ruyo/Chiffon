@@ -252,7 +252,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Speed (cm/s)", ClampMin="0", ToolTip="Speed limit relative to the character. 0 = unlimited."))
 	float MaxSpeed = 1200;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16", ToolTip="Solver steps per 1/60 s. More = stiffer and more stable, but slower."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16", ToolTip="Subdivisions of each physics tick (normally 1/60 s). More = stiffer and more stable, but slower."))
 	int32 Substeps = 4;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Swing Distance (cm)", ClampMin="0",

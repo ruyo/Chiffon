@@ -108,6 +108,7 @@ StructuredBuffer<float> CapsuleMargins;
 StructuredBuffer<float> TetherSlack;
 StructuredBuffer<float> ShapeStiffness;
 float FrameStep;
+float FirstVelocityScale;
 float3 ComponentDelta;
 StructuredBuffer<float4> Capsules;
 StructuredBuffer<float4> PreviousCapsules;
@@ -286,13 +287,14 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	// Also runs on frames with no fixed tick: switching to 1 clears old motion immediately.
 	if (FollowsSkin(I)) { Positions[I] = Target; PreviousPositions[I] = Target; PreviousOffsets[I] = 0; LastTargets[I] = Target; }
 	if (ResetState != 0) { Positions[I] = Target; PreviousPositions[I] = Target; LastTargets[I] = Target; FrameTargets[I] = Target; PreviousOffsets[I] = 0; }
-#elif CJ_PASS == 1 // Fixed-step Verlet
+#elif CJ_PASS == 1 // Verlet integration
 	if (I >= NumParticles || !Active(I)) return;
 	ShapeLambdas[NumConstraints + I] = 0; // Pose spring multiplier, reset once per substep.
 	float4 G = Groups[Meta[I].y * 2];
 	float Dt = FrameStep / GroupParams(I).w;
 	float3 X = Positions[I].xyz;
-	float3 Next = InvMass(I) == 0 ? Anchor(I) : X + (X - PreviousPositions[I].xyz) * pow(saturate(1 - G.w), Dt * 60) + G.xyz * Dt * Dt;
+	float VelocityScale = TickIndex == 0 && Substep == 0 ? FirstVelocityScale : 1.0;
+	float3 Next = InvMass(I) == 0 ? Anchor(I) : X + (X - PreviousPositions[I].xyz) * VelocityScale * pow(saturate(1 - G.w), Dt * 60) + G.xyz * Dt * Dt;
 	// Shape is solved between neighboring particles below; free tips keep their inertia.
 	float Limit = MotionGroups[Meta[I].y].y * Dt;
 	if (InvMass(I) > 0 && Limit > 0)

@@ -31,6 +31,8 @@ struct FChiffonFrameBindings
 	TArray<FName> BodyNames;
 	TArray<int32> BoneIndices;
 	TArray<FGroup> Groups;
+	uint64 BudgetFrame = MAX_uint64;
+	TSharedPtr<FChiffonFrameUpdateBudget> UpdateBudget;
 };
 
 namespace
@@ -51,6 +53,13 @@ FChiffonFrame CaptureFrame(const USkinnedMeshComponent& Component, const UChiffo
 	Frame.World = Component.GetWorld();
 	Frame.Transform = Component.GetComponentTransform();
 	Frame.TeleportDistance = Deformer.TeleportDistance;
+	if (Bindings.BudgetFrame != GFrameCounter)
+	{
+		Bindings.UpdateBudget = MakeShared<FChiffonFrameUpdateBudget>();
+		Bindings.BudgetFrame = GFrameCounter;
+	}
+	Frame.UpdateBudget = Bindings.UpdateBudget;
+	Frame.MaxUpdatesPerFrame = ClampChiffonMaxUpdatesPerFrame(Deformer.MaxUpdatesPerFrame);
 	Frame.Iterations = FMath::Clamp(Deformer.SolverIterations, 1, 32);
 	Frame.bColored = Deformer.bUseColoredSolver;
 	Frame.bLargeEdgeCandidateLists = Deformer.bLargeEdgeCandidateLists;

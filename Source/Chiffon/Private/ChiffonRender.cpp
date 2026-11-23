@@ -280,7 +280,7 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 		&& A.Capsules == B.Capsules && A.CollisionRules == B.CollisionRules && A.ShapeStiffness == B.ShapeStiffness
 		&& A.Thickness == B.Thickness && A.TetherSlack == B.TetherSlack && A.EdgeContacts == B.EdgeContacts
 		&& A.ContinuousContacts == B.ContinuousContacts && A.bColored == B.bColored && A.Iterations == B.Iterations
-		&& A.TeleportDistance == B.TeleportDistance && A.bLargeEdgeCandidateLists == B.bLargeEdgeCandidateLists;
+		&& A.MaxUpdatesPerFrame == B.MaxUpdatesPerFrame && A.TeleportDistance == B.TeleportDistance && A.bLargeEdgeCandidateLists == B.bLargeEdgeCandidateLists;
 }
 
 namespace

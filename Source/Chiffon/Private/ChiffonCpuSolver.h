@@ -8,7 +8,7 @@ struct FChiffonCpuResult
 	TArray<FVector3f> Positions, Previous, Targets, FrameTargets, PreviousOffsets;
 	TArray<FVector4f> ParticleOffsets;
 	FTransform Transform;
-	double Remainder = 0;
+	FChiffonStepClock Clock;
 	bool bReset = false, bUsedMorphTargets = false;
 #if WITH_EDITOR
 	double SolveMs = 0;

@@ -1,6 +1,7 @@
 #include "ChiffonSimulation.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "ChiffonDeformer.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
@@ -202,6 +203,58 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 	FlushRenderingCommands();
 	return Result;
 }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonStepClockTest, "Chiffon.Solver.AdaptiveStepClock", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonStepClockTest::RunTest(const FString& Parameters)
+{
+	TestEqual(TEXT("Default update limit"), GetDefault<UChiffonDeformer>()->MaxUpdatesPerFrame, 1);
+	FChiffonFrameUpdateBudget LegacyBudget;
+	FChiffonStepClock LegacyClock;
+	TestEqual(TEXT("Old limit of eight grants four updates"), LegacyBudget.Advance(LegacyClock, .25f, 8).Count, 4);
+	TestEqual(TEXT("Old limit cannot grant more work in the same frame"), LegacyBudget.Advance(LegacyClock, .25f, 8).Count, 0);
+	for (int32 Rate : {30, 55, 60, 90, 120})
+	{
+		FChiffonStepClock Clock;
+		int32 Updates = 0;
+		double Simulated = 0;
+		for (int32 Frame = 0; Frame < Rate * 4; ++Frame)
+		{
+			const auto Plan = Clock.Advance(1.f / Rate, Rate == 30 ? 2 : 1);
+			Updates += Plan.Count;
+			Simulated += Plan.Step * Plan.Count;
+			TestTrue(TEXT("Update budget"), Plan.Count <= (Rate == 30 ? 2 : 1));
+			TestTrue(TEXT("Safe dt"), Plan.Step > 0 && Plan.Step <= .020001f);
+		}
+		TestEqual(TEXT("Updates over four seconds"), Updates, (Rate == 55 ? 55 : 60) * 4);
+		TestTrue(TEXT("Elapsed time conserved"), FMath::Abs(Simulated + Clock.Remainder - 4.) < 1.e-5);
+	}
+
+	FChiffonStepClock Clock;
+	for (int32 I = 0; I < 32; ++I)
+	{
+		const auto Plan = Clock.Advance(I % 2 ? .01683f : .01650f, 1);
+		TestEqual(TEXT("Jitter uses the nominal tick"), Plan.Step, 1.f / 60);
+	}
+	FChiffonStepClock Transition;
+	Transition.Advance(1.f / 120, 2);
+	const auto Slower = Transition.Advance(1.f / 55, 2);
+	TestEqual(TEXT("Partial fast frame does not force a second tick at 55 FPS"), Slower.Count, 1);
+	TestTrue(TEXT("Transition retains unconsumed time"), Slower.Remainder > 0.0);
+	FChiffonFrameUpdateBudget SharedBudget;
+	FChiffonStepClock EarlyClock, ReplacementClock;
+	TestEqual(TEXT("Early pose spends one update"), SharedBudget.Advance(EarlyClock, 1.f / 60, 2).Count, 1);
+	TestEqual(TEXT("Replacement pose gets the remaining update"), SharedBudget.Advance(ReplacementClock, 1.f / 30, 2).Count, 1);
+	TestEqual(TEXT("Repeated work cannot exceed the same frame budget"), SharedBudget.Advance(ReplacementClock, 1.f / 60, 2).Count, 0);
+	const auto Hitch = Clock.Advance(.25f, 1);
+	TestEqual(TEXT("Hitch respects one update"), Hitch.Count, 1);
+	TestEqual(TEXT("Hitch clamps dt"), Hitch.Step, .020f);
+	TestEqual(TEXT("Current pose reached"), Hitch.PoseFraction(1), 1.f);
+	TestEqual(TEXT("No extra update without elapsed time"), Clock.Advance(0, 1).Count, 0);
+	const auto Next = Clock.Advance(1.f / 60, 1);
+	TestEqual(TEXT("No backlog after the hitch"), Next.Step, 1.f / 60);
+	TestTrue(TEXT("Verlet velocity adapts to the new dt"), FMath::IsNearlyEqual(Next.FirstVelocityScale, Next.Step / Hitch.Step));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSolverOptimizationTest, "Chiffon.Solver.OptimizationEquivalence", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

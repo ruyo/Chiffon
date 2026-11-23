@@ -400,7 +400,6 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 		Radius[I] = Decode(P.Z)*Frame.SolverGroups[2*P.Y+1].Z;
 		Mass[I] = Radius[I]>0 && Frame.ShapeStiffness[P.Y]<1 ? 1.f : 0.f;
 	}
-	constexpr float Step=1.f/60.f;
 	TArray<FVector3f>& X=R.Positions;
 	if (R.bReset)
 	{
@@ -410,7 +409,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	else
 	{
 		X=Last->Positions; R.Previous=Last->Previous; R.Targets=Last->Targets;
-		R.PreviousOffsets=Last->PreviousOffsets; R.Remainder=Last->Remainder;
+		R.PreviousOffsets=Last->PreviousOffsets; R.Clock=Last->Clock;
 		const FVector3f Shift(Frame.Transform.InverseTransformVector(Location-Last->Transform.GetLocation()));
 		for (int32 I=0; I<N; ++I)
 		{
@@ -418,10 +417,17 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 			X[I]-=D; R.Previous[I]-=D;
 		}
 	}
-	const float FrameDelta = bSimulate && !R.bReset && FMath::IsFinite(Delta) ? FMath::Clamp(Delta,0.f,8*Step) : 0.f;
-	R.Remainder += FrameDelta;
-	const int32 Ticks=FMath::Min(8,FMath::FloorToInt((R.Remainder+1.e-7)/Step));
-	R.Remainder=FMath::Max(0.,R.Remainder-Ticks*Step);
+	const FChiffonStepPlan Plan = Frame.AdvanceClock(R.Clock, bSimulate && !R.bReset ? Delta : 0.f);
+	const float Step = Plan.Step;
+	const int32 Ticks = Plan.Count;
+#if !UE_BUILD_SHIPPING
+	static const auto* LogTiming = IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("chiffon.LogTiming"));
+	if (LogTiming && LogTiming->GetValueOnAnyThread() != 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("CPU timing %s frame=%llu dt=%.5f ticks=%d step=%.6f limit=%d"),
+			*Data.Name, Frame.PoseFrame, Delta, Ticks, Step, Frame.MaxUpdatesPerFrame);
+	}
+#endif
 	int32 Steps=1;
 	for (int32 G=0; G<Groups; ++G) Steps=FMath::Max(Steps,int32(Frame.SolverGroups[2*G+1].W));
 	TArray<float> Lambdas;
@@ -429,8 +435,8 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	Anchor.SetNumUninitialized(N);
 	for (int32 Tick=0; Tick<Ticks; ++Tick)
 	{
-		const float End=FMath::Clamp(1.f-float(R.Remainder+(Ticks-1-Tick)*Step)/FrameDelta,0.f,1.f);
-		const float Begin=FMath::Max(0.f,End-Step/FrameDelta);
+		const float Begin = Plan.PoseFraction(Tick);
+		const float End = Plan.PoseFraction(Tick + 1);
 		for (int32 I=0; I<N; ++I) R.PreviousOffsets[I]=X[I]-R.Targets[I];
 		for (int32 Sub=0; Sub<Steps; ++Sub)
 		{
@@ -443,7 +449,8 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 				Anchor[I]=FMath::Lerp(Last->FrameTargets[I],R.FrameTargets[I],FMath::Lerp(Begin,End,(Sub+1)/Substeps));
 				const FVector3f Old=X[I];
 				const FVector4f Motion=Frame.SolverGroups[2*G];
-				FVector3f V=(Old-R.Previous[I])*FMath::Pow(1.f-Motion.W,Dt*60.f);
+				const float VelocityScale = Tick == 0 && Sub == 0 ? Plan.FirstVelocityScale : 1.f;
+				FVector3f V=(Old-R.Previous[I])*VelocityScale*FMath::Pow(1.f-Motion.W,Dt*60.f);
 				if (Frame.MotionGroups[G].Y>0) V=V.GetClampedToMaxSize(Frame.MotionGroups[G].Y*Dt);
 				X[I]=Mass[I] ? Old+V+FVector3f(Motion)*(Dt*Dt) : Anchor[I];
 				R.Previous[I]=Old;
@@ -499,7 +506,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	R.ParticleOffsets.Reserve(N);
 	for (int32 I=0; I<N; ++I)
 	{
-		const FVector3f Offset=Mass[I] ? FMath::Lerp(R.PreviousOffsets[I],X[I]-R.Targets[I],float(R.Remainder/Step)).GetClampedToMaxSize(Radius[I]) : FVector3f::ZeroVector;
+		const FVector3f Offset=Mass[I] ? FMath::Lerp(R.PreviousOffsets[I],X[I]-R.Targets[I],Plan.InterpolationAlpha()).GetClampedToMaxSize(Radius[I]) : FVector3f::ZeroVector;
 		if (Offset.ContainsNaN() || X[I].ContainsNaN()) return nullptr;
 		R.ParticleOffsets.Emplace(Offset, Frame.SolverGroups[2*Data.Particles[I].Y+1].Z);
 	}
