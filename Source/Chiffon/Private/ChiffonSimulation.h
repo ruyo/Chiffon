@@ -2,9 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "RenderGraphResources.h"
+#include "ChiffonExecution.h"
 #include "RHIGPUReadback.h"
 
 class UChiffonDeformer;
+struct FChiffonMorphPositions;
 class USkinnedMeshComponent;
 class FRDGBuilder;
 
@@ -18,7 +20,11 @@ struct FChiffonGPUConstraint
 struct FChiffonStaticBuffers
 {
 	TRefCountPtr<FRDGPooledBuffer> ShapeRanges;
-	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves;
+	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves, BorderEdgeIndices;
+	uint32 BorderEdgeCount = 0;
+	bool bTriedContactRegions = false;
+	uint32 NumContactRegions = 0;
+	TRefCountPtr<FRDGPooledBuffer> RegionOwners, RegionRanges, RegionEntries;
 	/** Per constraint: 1 = a border or fold edge (queries when its group uses Borders and Folds Only). */
 	TRefCountPtr<FRDGPooledBuffer> EdgeQueryFlags;
 	uint32 EdgeLeafCount = 0, EdgeLeafBase = 1;
@@ -27,9 +33,13 @@ struct FChiffonStaticBuffers
 	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
 };
 
+struct FChiffonSimulationData;
+void BuildChiffonContactRegions(FRDGBuilder& GraphBuilder, const FChiffonSimulationData& Data, FChiffonStaticBuffers& Buffers);
+
 /** Immutable CPU snapshot: no UObject access by the render thread. */
 struct FChiffonSimulationData
 {
+	TSharedPtr<const struct FChiffonCpuSkinData> CpuSkin;
 	uint32 OriginalParticleCount = 0;
 	TArray<FChiffonUInt4> Particles;
 	TArray<int32> RenderToParticle;
@@ -83,8 +93,30 @@ struct FChiffonFrame
 	FChiffonPassTiming* PassTiming = nullptr;
 #endif
 #if WITH_EDITOR
+	uint64 ComparisonRun = 0;
+	int32 ComparisonStep = INDEX_NONE;
 	bool bCollectPreviewPerformance = false;
+	bool bValidateEarly = false;
+	bool bValidateExecution = false;
+	uint64 NotificationQpc = 0;
+	uint64 ProbeGeneration = MAX_uint64;
+	uint64 ProbeSerial = 0;
 #endif
+	TSharedPtr<struct FChiffonCpuJob> CpuJob;
+	FName CpuUnavailable;
+	struct FWeightedMorph
+	{
+		TSharedPtr<const struct FChiffonMorphPositions> Positions;
+		float Weight;
+		bool operator==(const FWeightedMorph& Other) const { return Positions == Other.Positions && Weight == Other.Weight; }
+	};
+	TArray<FWeightedMorph> CpuMorphs;
+	uint64 PoseFrame = MAX_uint64;
+	uint64 PoseSerial = 0;
+	EChiffonSolverMode SolverMode = EChiffonSolverMode::GPUAuto;
+	EChiffonAsyncCompute AsyncCompute = EChiffonAsyncCompute::Auto;
+	ERDGPassFlags PassFlags = ERDGPassFlags::None;
+	bool bUseMorphTargets = true;
 	TWeakObjectPtr<UWorld> World;
 	FTransform Transform = FTransform::Identity;
 	float TeleportDistance = 0;
@@ -131,6 +163,7 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 
 struct FChiffonSimulationState
 {
+	bool bSolverOnAsyncPipe = false;
 	TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data;
 	FChiffonCollisionWork CollisionWork;
 	int32 CollisionWorkStatsRequest = 0;
@@ -173,11 +206,27 @@ struct FChiffonSimulationState
 TSharedPtr<const FChiffonInstanceData, ESPMode::ThreadSafe> BuildChiffonInstanceData(
 	const UChiffonDeformer* Deformer, const USkinnedMeshComponent* Component);
 
-/** Compute pass flags for every Chiffon dispatch and clear: AsyncCompute when chiffon.AsyncCompute is on (render thread). */
-ERDGPassFlags GetChiffonComputePassFlags();
+ERDGPassFlags ResolveChiffonQueue(const FRDGBuilder& Graph, EChiffonAsyncCompute Setting, bool bEarly, FName& Reason);
 
 /** Returns whether a teleport reset occurred. Optional diagnostic output is 18 uint counters (contacts, legacy/edge work, then conservative cloth-cache work). */
+struct FChiffonSkinStages
+{
+	TFunction<void()> BeforeVerlet;
+	TFunction<void()> CompleteRenderSkin;
+};
+
 bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel,
 	FChiffonSimulationState& State, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
 	FRDGBufferRef SkinPositions, FRDGBufferRef OutputPositions, FRDGBufferRef OutputTangents, FRDGBufferRef BoneRows,
-	float DeltaSeconds, bool bReset, const FChiffonFrame& Frame, FRDGBufferRef* OutContactCounters = nullptr);
+	float DeltaSeconds, bool bReset, const FChiffonFrame& Frame, FRDGBufferRef* OutContactCounters = nullptr, FChiffonSkinStages* SkinStages = nullptr,
+	FRDGBufferRef DisplaySkin = nullptr);
+
+#if !UE_BUILD_SHIPPING
+bool NeedsChiffonRenderDiagnostics(const FChiffonSimulationState& State);
+#endif
+
+TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuilder, const TSharedPtr<const FChiffonSimulationData>& Data);
+
+TArray<uint32> GetChiffonBorderEdgeFlags(const FChiffonSimulationData& Data);
+void AddChiffonPublishedTangents(FRDGBuilder& Graph, ERHIFeatureLevel::Type FeatureLevel,
+	const FChiffonSimulationState& State, const FChiffonFrame& Frame, FRDGBufferRef Skin, FRDGBufferRef Position, FRDGBufferRef Tangent);

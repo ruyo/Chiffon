@@ -234,7 +234,7 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FChiffonSimulationData, ESPMod
 			if (!Result.bOK) break;
 			Result.Milliseconds.Add(double(End - Begin) / 1000.0);
 			auto& PassTimes = Result.PassMilliseconds.AddDefaulted_GetRef();
-			PassTimes.Init(0., 43);
+			PassTimes.Init(0., 46);
 			if (bPassTiming)
 			{
 				const auto& Timing = *PassTimings[Tick];
@@ -600,6 +600,64 @@ bool FChiffonEdgeParallelTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonRegionContactsTest, "Chiffon.Solver.ContactRegions", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonRegionContactsTest::RunTest(const FString& Parameters)
+{
+	const FName Tag(TEXT("ChiffonRegionTest"));
+	auto* Regions = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.ContactRegions"));
+	Regions->Set(2, ECVF_SetByConsole, Tag);
+	const auto Run = RunCollisionSheets(MakeCollisionSheets(8), 8, 2, false, true, 32, false, 64, true, true,
+		1, 4, true, false, 0.5f, 0, false, -1, true, 0, true, 2, 1, nullptr, true);
+	Regions->Unset(ECVF_SetByConsole, Tag);
+	if (!TestTrue(TEXT("Read back shared region search"), Run.bOK)) return false;
+	bool bGenerated = false, bEdges = false, bOracle = false;
+	for (const auto& Times : Run.PassMilliseconds)
+	{
+		bGenerated |= Times[43] > 0;
+		bEdges |= Times[33] > 0;
+		bOracle |= Times[44] > 0;
+	}
+	TestTrue(TEXT("Shared pairs, edge candidates and exhaustive oracle executed"), bGenerated && bEdges && bOracle);
+	TestEqual(TEXT("Every overlapping swept point/edge and face has a region pair"), Run.Counters[17], uint64(0));
+	TestTrue(TEXT("Fixture generated point and edge contacts"), Run.Counters[8] > 0 && Run.Counters[10] > 0);
+	for (const auto& Frame : Run.Positions)
+		for (const auto& P : Frame)
+			if (!TestFalse(TEXT("Finite region solver output"), P.ContainsNaN())) return false;
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonEdgeQueryDomainTest, "Chiffon.Solver.EdgeQueryDomain", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonEdgeQueryDomainTest::RunTest(const FString& Parameters)
+{
+	const FName Tag(TEXT("ChiffonEdgeDomainTest"));
+	auto* Compact = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CompactEdgeQueries"));
+	auto Data = MakeCollisionSheets(6);
+	// A bend after the distance colors exercises the old slot stride and dispatch padding.
+	Data->ColorRanges.Emplace(Data->Constraints.Num(), 1);
+	Data->Constraints.Add({{0, 1, 6, 7}, FVector4f(0, 1, 0, 0)});
+	for (uint32 EdgeMode : {1u, 2u})
+	{
+		GTestEdgeContactMode = EdgeMode;
+		auto RunDomain = [&](int32 Mode)
+		{
+			Compact->Set(Mode, ECVF_SetByConsole, Tag);
+			return RunCollisionSheets(Data, 6, 2, false, false, 8, false, 64, true, false,
+				1, 4, true, false, 0.5f, 0, false, -1, true);
+		};
+		const auto Reference = RunDomain(0);
+		const auto Reduced = RunDomain(1);
+		Compact->Unset(ECVF_SetByConsole, Tag);
+		GTestEdgeContactMode = 1;
+		if (!TestTrue(TEXT("Both edge domains completed"), Reference.bOK && Reduced.bOK)) return false;
+		TestTrue(TEXT("Both domains built edge contacts"), Reduced.Counters[10] > 0 && Reference.Counters[10] > 0);
+		for (int32 F = 0; F < Reduced.Positions.Num(); ++F)
+			for (int32 P = 0; P < Data->Particles.Num(); ++P)
+				if (!TestTrue(TEXT("Reduced edge slots agree within 0.02 cm"),
+					FVector3f::Distance(FVector3f(Reference.Positions[F][P]), FVector3f(Reduced.Positions[F][P])) < 0.02f)) return false;
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonEdgeBordersOnlyTest,"Chiffon.Solver.EdgeBordersOnly",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FChiffonEdgeBordersOnlyTest::RunTest(const FString& Parameters)
 {
@@ -720,6 +778,7 @@ bool FChiffonContactCacheTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+#if WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonContactAssetTest, "Chiffon.Solver.ContactAsset", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 {
@@ -762,13 +821,15 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 		AssetFrame.ShapeStiffness = { Setting.ShapeStiffness };
 		AssetFrame.TetherSlack = { Setting.bUseTethers ? Setting.MaxStretch : -1.f };
 		AssetFrame.Thickness = { Setting.CollisionThickness };
-		AssetFrame.EdgeContacts = { Setting.bEdgeCollision ? 1u : 0u };
+		uint32 EdgeMode = Setting.bEdgeCollision ? (Setting.bEdgeContactsBordersOnly ? 2u : 1u) : 0u;
+		FParse::Value(FCommandLine::Get(), TEXT("ChiffonProfileEdgeMode="), EdgeMode);
+		AssetFrame.EdgeContacts = { EdgeMode };
 		AssetFrame.ContinuousContacts = { Setting.bContinuousCollisionDetection ? 1u : 0u };
 		AssetFrame.CollisionRules = { 0, Setting.bSelfCollision ? 1u : 0u, 0 };
 		AssetFrame.bTriangleCollision = Setting.bSelfCollision;
 		AddInfo(FString::Printf(TEXT("Contact profile GPU=%s spacing=%g steps=%d iterations=%d colored=%d shape=%g self=%d CCD=%d edges=%d thickness=%g; deterministic 21cm/1.2s sway; excludes skinning, normals and external/body collision"),
 			*GRHIAdapterName, Setting.SimulationVertexSpacing, Setting.Substeps, AssetFrame.Iterations, AssetFrame.bColored, Setting.ShapeStiffness,
-			Setting.bSelfCollision, Setting.bContinuousCollisionDetection, Setting.bEdgeCollision, Setting.CollisionThickness));
+			Setting.bSelfCollision, Setting.bContinuousCollisionDetection, EdgeMode, Setting.CollisionThickness));
 	}
 	// Retain the exact welded solver topology, eliminating only the unrelated render vertices.
 	const auto OldMap=Data->RenderToParticle;
@@ -789,7 +850,7 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 	}
 	for (int32 P=0; P<Data->Particles.Num(); ++P) { Data->Particles[P].X=P; Data->RenderToParticle.Add(P); }
 	FString CSV=TEXT("stable,frame,gpu_ms,mean_abs_strain,max_strain");
-	for (int32 P = 0; P < 43; ++P) CSV += FString::Printf(TEXT(",pass_%d_ms"), P);
+	for (int32 P = 0; P < 46; ++P) CSV += FString::Printf(TEXT(",pass_%d_ms"), P);
 	CSV += TEXT("\n");
 	for (bool Stable : { false,true })
 	{
@@ -798,6 +859,8 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 		if (!TestTrue(TEXT("Asset GPU readback"),Run.bOK)) return false;
 		if (bProfile && FParse::Param(FCommandLine::Get(), TEXT("ChiffonContactPassTiming")))
 		{
+			if (FParse::Param(FCommandLine::Get(), TEXT("ChiffonExpectRegionPairs")) &&
+				!TestTrue(TEXT("Profile exercised shared region pairs"), Run.PassMilliseconds.Last()[43] > 0)) return false;
 			if (!TestTrue(TEXT("Profile executed contact build and solve"), Run.PassMilliseconds.Last()[24] > 0 && Run.PassMilliseconds.Last()[25] > 0)) return false;
 		}
 		for (int32 T=0; T<Run.Positions.Num(); ++T)
@@ -837,5 +900,6 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 	if (FParse::Value(FCommandLine::Get(),TEXT("ChiffonContactCSV="),CSVPath)) return FFileHelper::SaveStringToFile(CSV,*CSVPath);
 	return true;
 }
+#endif // WITH_EDITOR
 
 #endif

@@ -13,6 +13,7 @@
 #include "ChiffonMotionPreset.h"
 #include "ObjectTools.h"
 #include "Engine/SkeletalMesh.h"
+#include "Animation/MorphTarget.h"
 #include "AssetCompilingManager.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "ReferenceSkeleton.h"
@@ -1091,6 +1092,16 @@ bool Prepare(UChiffonDeformer* Deformer, UChiffonCookCache* Cache, FChiffonCookM
 	FSHA1 Hash;
 	auto HashBytes = [&](const void* P, uint32 Size) { Hash.Update(static_cast<const uint8*>(P), Size); };
 	auto HashString = [&](const FString& S) { FTCHARToUTF8 UTF8(*S); const int32 Length = UTF8.Length(); HashBytes(&Length, sizeof(Length)); HashBytes(UTF8.Get(), Length); };
+	for (const UMorphTarget* Morph : Cache->Mesh->GetMorphTargets())
+	{
+		if (!Morph || !Morph->HasDataForLOD(Cache->LOD)) continue;
+		HashString(Morph->GetName());
+		for (const FMorphTargetDelta& D : Morph->GetMorphTargetDeltas(Cache->LOD))
+		{
+			HashBytes(&D.SourceIdx, sizeof(D.SourceIdx));
+			HashBytes(&D.PositionDelta, sizeof(D.PositionDelta));
+		}
+	}
 	for (FName Slot : Cache->BodyMaterialSlots) HashString(Slot.ToString());
 	HashBytes(&CookVersion, sizeof(CookVersion)); HashBytes(&Cache->WeldTolerance, sizeof(float));
 	for (const auto* Input : { &Mesh, &Body })
@@ -1162,6 +1173,24 @@ bool UChiffonCookLibrary::BuildCache(UChiffonDeformer* Deformer, UChiffonCookCac
 	if (!Prepare(Deformer, Cache, Mesh, Body, Settings, Fingerprint, Error)) return false;
 	FChiffonCookedData Data;
 	if (!FChiffonCooker::Cook(Mesh, Cache->BodyMesh ? &Body : nullptr, Settings, Cache->WeldTolerance, Data, Error)) return false;
+	for (const auto& Vertex : Mesh.Vertices)
+	{
+		Data.CpuSkin.Positions.Add(Vertex.Position);
+		Data.CpuSkin.Ranges.Emplace(Data.CpuSkin.Influences.Num(), Vertex.Weights.Num());
+		for (const auto& Weight : Vertex.Weights)
+			Data.CpuSkin.Influences.Add((uint32(Weight.Key) << 16) | uint32(FMath::RoundToInt(Weight.Value * 65535.f)));
+	}
+	for (const UMorphTarget* Morph : Cache->Mesh->GetMorphTargets())
+	{
+		if (!Morph || !Morph->HasDataForLOD(Cache->LOD)) continue;
+		auto& Positions = Data.CpuSkin.Morphs.Add(Morph->GetFName());
+		for (const FMorphTargetDelta& D : Morph->GetMorphTargetDeltas(Cache->LOD))
+		{
+			if (D.PositionDelta.IsZero()) continue;
+			Positions.Vertices.Add(D.SourceIdx);
+			Positions.Deltas.Add(D.PositionDelta);
+		}
+	}
 	if (Cache->BodyMesh)
 	{
 		TMap<int32,int32> Used;
@@ -1223,6 +1252,11 @@ bool UChiffonCookLibrary::IsCacheCurrent(UChiffonDeformer* Deformer, UChiffonCoo
 {
 	FChiffonCookMesh Mesh, Body; TArray<UChiffonSetting*> Settings; FString Fingerprint;
 	if (!Prepare(Deformer, Cache, Mesh, Body, Settings, Fingerprint, Error)) return false;
+	if (Deformer->SolverMode == EChiffonSolverMode::CPUAsync && Cache->Data.CpuSkin.Ranges.Num() != Mesh.Vertices.Num())
+	{
+		Error = TEXT("Rebuild the cook cache to store CPU skin weights for packaged games");
+		return false;
+	}
 	if (Cache->FormatVersion != CookVersion || Cache->Fingerprint != Fingerprint) { Error = TEXT("Cook cache is stale; rebuild before use"); return false; }
 	return FChiffonCooker::Validate(Cache->Data, Error);
 }

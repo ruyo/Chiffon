@@ -8,6 +8,7 @@
 #include "ChiffonCooker.h"
 #include "ChiffonSetting.h"
 #include "ChiffonPreviewGuard.h"
+#include "ChiffonFrameGraph.h"
 
 class FAdvancedPreviewScene;
 class IDetailsView;
@@ -65,6 +66,7 @@ enum class EChiffonBrushMode : uint8
 class FChiffonSettingEditor : public FAssetEditorToolkit, public FGCObject, public FEditorUndoClient
 {
 public:
+	FChiffonSettingEditor();
 	virtual ~FChiffonSettingEditor() override;
 
 	void Init(EToolkitMode::Type Mode, const TSharedPtr<IToolkitHost>& InToolkitHost, UChiffonDeformer* InDeformer);
@@ -90,7 +92,8 @@ public:
 
 	// Viewport interface
 	void DrawOverlay(FPrimitiveDrawInterface* PDI);
-	void DrawHud(FCanvas& Canvas) const;
+	void DrawHud(FCanvas& Canvas);
+	FReply ToggleSolverComparison();
 	void UpdateHover(const FVector& Origin, const FVector& Direction);
 	void ClearHover();
 	bool IsPaintEnabled() const;
@@ -243,21 +246,22 @@ private:
 	FText GetPerformanceText() const;
 	bool bShowPhysicsAsset = true;
 	bool bShowPerformance = true;
-	struct FPerformancePoint
-	{
-		double Time, AverageMs, PeakMs;
-	};
-	static constexpr double PerformanceHistorySeconds = 10.0;
-	static constexpr int32 MaxPerformancePoints = 32;
+	using FPerformancePoint = FChiffonGraphPoint;
+	FChiffonComparison Comparison;
+	bool bShowWaits = false;
+	void AdvanceComparison();
+	void StopComparison(const FString& Message);
+	double DrawComparison(FCanvas& Canvas, double Y, const UFont* Font) const;
+	int32 GraphRangeMs = 20;
+	static constexpr double PerformanceHistorySeconds = 5.0;
 	TArray<FPerformancePoint> PerformanceHistory;
-	TWeakObjectPtr<class UChiffonDeformerInstance> PerformanceSource;
 	void UpdatePerformanceHistory();
 	void UpdatePreviewGuard();
 	bool bAutoDisableHeavyCloth = true;
 	FChiffonPreviewGuard PreviewGuard;
 	TWeakObjectPtr<class UChiffonDeformerInstance> GuardSource;
 	FText PreviewGuardWarning;
-	/** Returns the occupied HUD height. Uses only the existing half-second samples. */
+	/** Draw the rolling per-frame traces and return their occupied HUD height. */
 	double DrawPerformanceGraph(FCanvas& Canvas, double Y, const UFont* Font) const;
 	/** Under the preview: play controls, animation, sway, and the cloth view mode. */
 	TSharedRef<SWidget> BuildPlaybackBar();
@@ -293,6 +297,9 @@ private:
 	int32 ActiveTab = 1;
 
 	FChiffonCookMesh CookMesh;
+	struct FHoverMesh;
+	TUniquePtr<FHoverMesh> HoverMesh;
+	void BuildHoverMesh();
 	FChiffonCookMesh Body;
 	bool bHasBody = false;
 	bool bMeshValid = false;

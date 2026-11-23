@@ -1,5 +1,5 @@
-#include "ChiffonSettingEditor.h"
 #include "ChiffonPhysicsAssetEditor.h"
+#include "ChiffonSettingEditor.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"

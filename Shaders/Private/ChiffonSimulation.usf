@@ -44,6 +44,10 @@ RWStructuredBuffer<int4> HashCells;
 RWStructuredBuffer<uint> ContactFaces;
 RWStructuredBuffer<uint> ContactTimes;
 uint DispatchStride;
+uint NumQueryEdges;
+uint UseBorderEdgeIndices;
+StructuredBuffer<uint> BorderEdgeIndices;
+uint EdgeConstraintIndex(uint Query) { return UseBorderEdgeIndices != 0 ? BorderEdgeIndices[Query] : Query; }
 uint EdgeLeafCount;
 uint EdgeLeafBase;
 StructuredBuffer<uint4> EdgeLeaves;
@@ -117,6 +121,8 @@ StructuredBuffer<uint2> ShapeRanges;
 StructuredBuffer<uint4> Ranges;
 StructuredBuffer<uint> Adjacency;
 StructuredBuffer<float4> SkinPositions;
+StructuredBuffer<float4> DisplaySkin;
+uint HasDisplayMorph;
 StructuredBuffer<float4> StrainPositions;
 RWStructuredBuffer<float4> Positions;
 RWStructuredBuffer<float4> PreviousPositions;
@@ -258,6 +264,7 @@ float3 ClosestTriangle(float3 X, float3 A, float3 B, float3 C)
 	float3 Best = dot(AB-X,AB-X)<dot(BC-X,BC-X) ? AB : BC;
 	return dot(Best-X,Best-X)<dot(CA-X,CA-X) ? Best : CA;
 }
+#include "/Plugin/Chiffon/Private/ChiffonContactRegions.ush"
 #include "/Plugin/Chiffon/Private/ChiffonContacts.ush"
 #include "/Plugin/Chiffon/Private/ChiffonEdgeContacts.ush"
 #include "/Plugin/Chiffon/Private/ChiffonEdgeBVH.ush"
@@ -470,10 +477,11 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #elif CJ_PASS == 6 // Welded particles -> every render vertex. Unselected vertices retain LBS.
 	if (I >= NumVertices) return;
 	int P = Mapping[I]; if (P < 0) return;
+	float3 MorphOffset = HasDisplayMorph ? DisplaySkin[I].xyz - SkinPositions[I].xyz : 0;
 	if (FollowsSkin(P))
 	{
 		// Use this render vertex, not its welded representative: even split skin weights match.
-		float3 Skin = SkinPositions[I].xyz;
+		float3 Skin = SkinPositions[I].xyz + MorphOffset;
 		OutputPositions[I * 3] = Skin.x; OutputPositions[I * 3 + 1] = Skin.y; OutputPositions[I * 3 + 2] = Skin.z;
 		return;
 	}
@@ -494,6 +502,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 			X=lerp(X,Contact,Compliance/(Compliance+Dt*Dt));
 			float3 D=X-Center; X=Center+D*min(1.,Limit/max(length(D),1.e-8));
 		}
+		X += MorphOffset;
 		OutputPositions[I*3]=X.x; OutputPositions[I*3+1]=X.y; OutputPositions[I*3+2]=X.z;
 		return;
 	}
@@ -512,6 +521,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		float Dt = FrameStep / GroupParams(P).w;
 		X = lerp(X, Contact, Compliance / (Compliance + Dt * Dt));
 	}
+	X += MorphOffset;
 	OutputPositions[I * 3] = X.x; OutputPositions[I * 3 + 1] = X.y; OutputPositions[I * 3 + 2] = X.z;
 #elif CJ_PASS == 7
 	if (I >= NumParticles) return;
@@ -956,6 +966,14 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	BuildParallelEdgeContacts(I/CHIFFON_THREAD_GROUP_SIZE,I%CHIFFON_THREAD_GROUP_SIZE);
 #elif CJ_PASS == 32
 	SolveEdgeContact(I);
+#elif CJ_PASS == 45
+	BuildRegionFaceBounds(I);
+#elif CJ_PASS == 42
+	BuildRegionBounds(I);
+#elif CJ_PASS == 44
+	if (I < RangeCount) ValidateRegionFace(I);
+#elif CJ_PASS == 43
+	BuildRegionPairs(I);
 #elif CJ_PASS == 40
 	if (I >= NumParticles) return;
 	// Both sweep endpoints must stay inside the common reference envelope.

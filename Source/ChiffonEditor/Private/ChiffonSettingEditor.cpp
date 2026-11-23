@@ -1,4 +1,6 @@
 #include "ChiffonSettingEditor.h"
+#include "MeshAdapter.h"
+#include "Spatial/MeshAABBTree3.h"
 #include "ChiffonAutomationLibrary.h"
 #include "ChiffonDeformerInstance.h"
 
@@ -121,6 +123,11 @@ public:
 			if (Pinned)
 			{
 				Pinned->TickPreview(DeltaSeconds);
+				if (PendingHover.IsSet())
+				{
+					const FIntPoint Pixel = PendingHover.GetValue();
+					UpdateHover(Pixel.X, Pixel.Y);
+				}
 			}
 			PreviewScene->GetWorld()->Tick(LEVELTICK_All, DeltaSeconds);
 			// Play In Editor turns realtime off for every editor viewport; keep drawing while the preview moves.
@@ -193,10 +200,22 @@ public:
 		return FEditorViewportClient::InputKey(EventArgs);
 	}
 
+	// Passive hover in this preview uses our mesh ray query. The generic cursor path
+	// queries GPU hit proxies and may synchronously read back the viewport.
+	virtual EMouseCursor::Type GetCursor(FViewport* InViewport, int32 X, int32 Y) override
+	{
+		if (!IsTracking() && !InViewport->HasMouseCapture() && InViewport->IsCursorVisible())
+		{
+			return EMouseCursor::Default;
+		}
+		return FEditorViewportClient::GetCursor(InViewport, X, Y);
+	}
+
 	virtual void MouseMove(FViewport* InViewport, int32 X, int32 Y) override
 	{
 		FEditorViewportClient::MouseMove(InViewport, X, Y);
-		UpdateHover(X, Y);
+		const auto Pinned = Editor.Pin();
+		if (Pinned && !Pinned->IsMotionPreview()) PendingHover = FIntPoint(X, Y);
 	}
 
 	virtual void CapturedMouseMove(FViewport* InViewport, int32 X, int32 Y) override
@@ -208,24 +227,29 @@ public:
 			Pinned->ContinueStroke();
 			return;
 		}
+		PendingHover.Reset();
 		FEditorViewportClient::CapturedMouseMove(InViewport, X, Y);
 	}
 
 	virtual void MouseLeave(FViewport* InViewport) override
 	{
+		PendingHover.Reset();
 		FEditorViewportClient::MouseLeave(InViewport);
 		if (const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin())
 		{
 			Pinned->ClearHover();
 		}
-		Invalidate();
+		if (!IsRealtime()) Invalidate(false, false);
 	}
 
 private:
+	TOptional<FIntPoint> PendingHover;
+
 	void UpdateHover(int32 X, int32 Y)
 	{
 		const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin();
-		if (!Pinned || !Viewport)
+		PendingHover.Reset();
+		if (!Pinned || !Viewport || Pinned->IsMotionPreview())
 		{
 			return;
 		}
@@ -234,8 +258,7 @@ private:
 		FSceneView* View = CalcSceneView(&ViewFamily);
 		const FViewportCursorLocation Cursor(View, this, X, Y);
 		Pinned->UpdateHover(Cursor.GetOrigin(), Cursor.GetDirection());
-		// The brush circle and HUD follow the mouse even when the viewport is not realtime (Play In Editor).
-		Invalidate();
+		if (!IsRealtime()) Invalidate(false, false);
 	}
 
 	TWeakPtr<FChiffonSettingEditor> Editor;
@@ -403,6 +426,18 @@ private:
 	TFunction<int32()> Index;
 };
 
+struct FChiffonSettingEditor::FHoverMesh
+{
+	using FAdapter = UE::Geometry::TIndexVectorMeshArrayAdapter<FIntVector, double>;
+	FAdapter Mesh;
+	UE::Geometry::TMeshAABBTree3<FAdapter> Tree;
+
+	FHoverMesh(const TArray<FVector>& Positions, const TArray<FIntVector>& Triangles)
+		: Mesh(&Positions, &Triangles), Tree(&Mesh) {}
+};
+
+FChiffonSettingEditor::FChiffonSettingEditor() = default;
+
 FChiffonSettingEditor::~FChiffonSettingEditor()
 {
 	// During engine shutdown the delegates and UObjects may already be gone.
@@ -499,7 +534,7 @@ bool FChiffonSettingEditor::SavePreviewImage(const FString& Path, FString& OutIn
 	OutInfo += TEXT(" cache=") + CacheStatus.ToString();
 	OutInfo += TEXT(" performance=") + GetPerformanceText().ToString();
 	OutInfo += FString::Printf(TEXT(" showPhysicsAsset=%d showPerformance=%d graphSamples=%d graphSpan=%.2f"), bShowPhysicsAsset, bShowPerformance,
-		PerformanceHistory.Num(), PerformanceHistory.Num() > 1 ? PerformanceHistory.Last().Time - PerformanceHistory[0].Time : 0.0);
+		PerformanceHistory.Num(), PerformanceHistory.Num() > 1 ? PerformanceHistory.Last().UpdatedAt - PerformanceHistory[0].UpdatedAt : 0.0);
 	OutInfo += FString::Printf(TEXT(" pieces=%d unpinned=%d"), bPreviewValid ? Preview.Pieces : -1, bPreviewValid ? Preview.UnpinnedPieces : -1);
 	if (!Target || Target->GetSizeXY().X <= 0 || Target->GetSizeXY().Y <= 0)
 	{
@@ -526,6 +561,7 @@ bool FChiffonSettingEditor::SavePreviewImage(const FString& Path, FString& OutIn
 void FChiffonSettingEditor::SetView(EChiffonMaskView NewView)
 {
 	if (bStroking) EndStroke();
+	if (View != NewView) PerformanceHistory.Reset();
 	View = NewView;
 	ClearHover();
 	if (View == EChiffonMaskView::Layer)
@@ -632,6 +668,7 @@ void FChiffonSettingEditor::LoadMesh()
 	bMeshValid = false;
 	bPreviewValid = false;
 	bHasBody = false;
+	HoverMesh.Reset();
 	CookMesh = {};
 	Body = {};
 	OverlayPositions.Reset();
@@ -705,6 +742,8 @@ void FChiffonSettingEditor::LoadMesh()
 		OverlayPositions[Vertex] = FVector(CookMesh.Vertices[Vertex].Position);
 		OverlayNormals[Vertex] = FVector(Normals[Vertex]);
 	}
+
+	BuildHoverMesh();
 
 	FBox Bounds(ForceInit);
 	for (const FChiffonCookVertex& Vertex : CookMesh.Vertices)
@@ -936,6 +975,7 @@ void FChiffonSettingEditor::UpdateMotionPreview()
 		DeformerState = 0;
 	}
 	DeformerMesh = Mesh;
+	if (!bWasMotionPreview && IsMotionPreview()) ClearHover();
 	bWasMotionPreview = IsMotionPreview();
 
 	// Side by side: a plain copy following the same pose; simulated on the screen-right, plain on the screen-left.
@@ -974,7 +1014,12 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 	{
 		Instance->SetCollectPreviewPerformance((bShowPerformance || bAutoDisableHeavyCloth) && ClothPreview != EChiffonClothPreview::Off);
 	}
-	UpdatePerformanceHistory();
+	if (Viewport && Viewport->GetClient() && !Viewport->GetClient()->IsVisible())
+	{
+		PerformanceHistory.Reset();
+		if (Comparison.Active()) StopComparison(TEXT("Preview hidden. Run comparison again."));
+	}
+	AdvanceComparison();
 	UpdatePreviewGuard();
 	if (RebuildDueTime > 0.0 && FPlatformTime::Seconds() >= RebuildDueTime && !bStroking && !bStrengthSliding && !(GEditor && GEditor->IsTransactionActive()))
 	{
@@ -985,7 +1030,7 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 		// Sway was turned on or off from its spin box: switch between the mask overlay and the posed model.
 		UpdateMotionPreview();
 	}
-	if (View == EChiffonMaskView::Model && bAnimationPlaying && !bAnimationScrubbing && SwayAmplitude > 0.0f)
+	if (View == EChiffonMaskView::Model && !Comparison.Active() && bAnimationPlaying && !bAnimationScrubbing && SwayAmplitude > 0.0f)
 	{
 		SwayTime += DeltaSeconds;
 	}
@@ -1105,7 +1150,7 @@ FReply FChiffonSettingEditor::TogglePlay()
 	return FReply::Handled();
 }
 
-void FChiffonSettingEditor::DrawHud(FCanvas& Canvas) const
+void FChiffonSettingEditor::DrawHud(FCanvas& Canvas)
 {
 	const UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
 	if (!Font)
@@ -1120,10 +1165,12 @@ void FChiffonSettingEditor::DrawHud(FCanvas& Canvas) const
 	};
 	if (bShowPerformance && View == EChiffonMaskView::Model)
 	{
+		UpdatePerformanceHistory();
 		TArray<FString> Lines;
 		GetPerformanceText().ToString().ParseIntoArrayLines(Lines);
 		for (const FString& Text : Lines) Line(FText::FromString(Text));
 		Y += DrawPerformanceGraph(Canvas, Y + 4.0, Font);
+		Y += DrawComparison(Canvas, Y + 6.0, Font);
 		Y += 8.0;
 	}
 	if (bPreviewValid && Preview.Selected.IsValidIndex(HoverVertex))
@@ -1164,56 +1211,32 @@ void FChiffonSettingEditor::DrawHud(FCanvas& Canvas) const
 	}
 }
 
+void FChiffonSettingEditor::BuildHoverMesh()
+{
+	if (!CookMesh.Triangles.IsEmpty())
+	{
+		HoverMesh = MakeUnique<FHoverMesh>(OverlayPositions, CookMesh.Triangles);
+	}
+}
+
 void FChiffonSettingEditor::UpdateHover(const FVector& Origin, const FVector& Direction)
 {
 	ON_SCOPE_EXIT { UpdateBoneHighlight(); };
 	bHover = false;
 	HoverVertex = INDEX_NONE;
-	if (!bMeshValid)
+	if (!HoverMesh || IsMotionPreview())
 	{
 		return;
 	}
-	double Best = TNumericLimits<double>::Max();
-	int32 BestTriangle = INDEX_NONE;
-	const FVector3d RayOrigin(Origin), RayDirection(Direction);
-	for (int32 Index = 0; Index < CookMesh.Triangles.Num(); ++Index)
-	{
-		const FIntVector& Triangle = CookMesh.Triangles[Index];
-		const FVector3d A(CookMesh.Vertices[Triangle.X].Position), B(CookMesh.Vertices[Triangle.Y].Position), C(CookMesh.Vertices[Triangle.Z].Position);
-		// Moller-Trumbore, two-sided.
-		const FVector3d E1 = B - A, E2 = C - A;
-		const FVector3d P = FVector3d::CrossProduct(RayDirection, E2);
-		const double Det = FVector3d::DotProduct(E1, P);
-		if (FMath::Abs(Det) < 1.e-12)
-		{
-			continue;
-		}
-		const double InvDet = 1.0 / Det;
-		const FVector3d S = RayOrigin - A;
-		const double U = FVector3d::DotProduct(S, P) * InvDet;
-		if (U < 0.0 || U > 1.0)
-		{
-			continue;
-		}
-		const FVector3d Q = FVector3d::CrossProduct(S, E1);
-		const double V = FVector3d::DotProduct(RayDirection, Q) * InvDet;
-		if (V < 0.0 || U + V > 1.0)
-		{
-			continue;
-		}
-		const double T = FVector3d::DotProduct(E2, Q) * InvDet;
-		if (T > 0.0 && T < Best)
-		{
-			Best = T;
-			BestTriangle = Index;
-		}
-	}
-	if (BestTriangle == INDEX_NONE)
+	const FRay3d Ray(Origin, Direction);
+	double Best;
+	int32 BestTriangle;
+	if (!HoverMesh->Tree.FindNearestHitTriangle(Ray, Best, BestTriangle))
 	{
 		return;
 	}
 	const FIntVector& Triangle = CookMesh.Triangles[BestTriangle];
-	HoverPoint = Origin + Direction * Best;
+	HoverPoint = Ray.PointAt(Best);
 	const FVector3d A(CookMesh.Vertices[Triangle.X].Position), B(CookMesh.Vertices[Triangle.Y].Position), C(CookMesh.Vertices[Triangle.Z].Position);
 	HoverNormal = FVector::CrossProduct(B - A, C - A).GetSafeNormal();
 	if (FVector::DotProduct(HoverNormal, Direction) > 0.0)
@@ -1363,6 +1386,7 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 	{
 		return;
 	}
+	if (Comparison.Active() && (Object == Deformer || Object->GetOuter() == Deformer)) StopComparison(TEXT("Settings changed. Run comparison again."));
 	if (Object == Deformer)
 	{
 		const FName Name = Event.GetMemberPropertyName();
@@ -2588,6 +2612,14 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildSwingPanel()
 			.Text(LOCTEXT("SwingsHint", "One swing per part that moves by itself (skirt, ribbon, sleeves). Select one to edit it on the right."))
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 4)[MakeHeading(LOCTEXT("CharacterHeading", "Character"))]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+			{
+				const auto* Instance = GetPreviewDeformerInstance();
+				return Instance ? FText::FromString(Instance->GetExecutionStatus()) : LOCTEXT("NoSolverInstance", "No active cloth instance");
+			})
+		]
 		+ SVerticalBox::Slot().AutoHeight()[CharacterDetails.ToSharedRef()]);
 }
 
@@ -2711,7 +2743,7 @@ void FChiffonSettingEditor::UpdateBoneHighlight()
 	if (Bone != HighlightBone)
 	{
 		HighlightBone = Bone;
-		if (bMeshValid)
+		if (bMeshValid && View != EChiffonMaskView::Model)
 		{
 			RebuildOverlayColors();
 		}
@@ -3432,7 +3464,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 		+ SWrapBox::Slot().Padding(FMargin(12, 2, 0, 2)).VAlign(VAlign_Center)
 		[
 			SNew(SCheckBox)
-			.ToolTipText(LOCTEXT("ShowGPUTimeTip", "Shows this character's Chiffon GPU time, particle count and 10-second history inside the preview. Average and peak are sampled every half second, including all swings, skinning and output. The graph marks the 5 ms target. Timing continues while Auto Disable Heavy Cloth is enabled."))
+			.ToolTipText(LOCTEXT("ShowFrameTimingTip", "Show five seconds of per-frame viewport, whole GPU and cloth timings."))
 			.IsChecked_Lambda([this]() { return bShowPerformance ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
 			{
@@ -3444,7 +3476,37 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 				}
 				RedrawPreview();
 			})
-			[SNew(STextBlock).Text(LOCTEXT("ShowGPUTime", "Show GPU Time"))]
+			[SNew(STextBlock).Text(LOCTEXT("ShowClothTiming", "Show Cloth Timing"))]
+		]
+		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
+		[
+			SNew(SCheckBox).IsEnabled_Lambda([this]{ return bShowPerformance; })
+			.IsChecked_Lambda([this]{ return bShowWaits ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+			.OnCheckStateChanged_Lambda([this](ECheckBoxState State){ bShowWaits = State == ECheckBoxState::Checked; })
+			[SNew(STextBlock).Text(LOCTEXT("SyncDetails", "Sync details"))]
+		]
+		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
+		[
+			SNew(SComboButton).IsEnabled_Lambda([this]{ return bShowPerformance; })
+			.ToolTipText(LOCTEXT("GraphRangeTip", "Fixed time range. Marks at the top show frames above the range."))
+			.ButtonContent()[SNew(STextBlock).Text_Lambda([this]{ return FText::Format(LOCTEXT("GraphRange", "Scale: {0} ms"), FText::AsNumber(GraphRangeMs)); })]
+			.OnGetMenuContent_Lambda([this]
+			{
+				FMenuBuilder Menu(true, nullptr);
+				for (int32 Range : {20, 40, 80, 160})
+				{
+					Menu.AddMenuEntry(FText::Format(LOCTEXT("GraphMs", "{0} ms"), FText::AsNumber(Range)), FText(), FSlateIcon(),
+						FUIAction(FExecuteAction::CreateLambda([this, Range]{ GraphRangeMs = Range; RedrawPreview(); })));
+				}
+				return Menu.MakeWidget();
+			})
+		]
+		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
+		[
+			SNew(SButton).Text_Lambda([this]{ return Comparison.Active() ? LOCTEXT("CancelSolverComparison","Cancel comparison") : LOCTEXT("SolverOnOffComparison","Solver ON/OFF 比較"); })
+			.ToolTipText(LOCTEXT("SolverComparisonTip","Compare live cloth with two replays of the same geometry. Keep the preview camera and settings fixed."))
+			.IsEnabled_Lambda([this]{ return Comparison.Active() || (bShowPerformance && GetPreviewDeformerInstance() && ClothPreview != EChiffonClothPreview::Off); })
+			.OnClicked_Raw(this, &FChiffonSettingEditor::ToggleSolverComparison)
 		]
 		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
 		[
@@ -3657,28 +3719,147 @@ void FChiffonSettingEditor::UpdatePreviewGuard()
 	}
 }
 
-void FChiffonSettingEditor::UpdatePerformanceHistory()
+FReply FChiffonSettingEditor::ToggleSolverComparison()
 {
-	if (!bShowPerformance)
+	if (Comparison.Active())
 	{
-		PerformanceHistory.Reset();
+		StopComparison(TEXT("Comparison cancelled"));
+		return FReply::Handled();
+	}
+	auto* Instance = GetPreviewDeformerInstance();
+	const auto Client = Viewport ? Viewport->GetClient() : nullptr;
+	if (!Instance || !Client || !Client->Viewport || !bShowPerformance || View != EChiffonMaskView::Model) return FReply::Handled();
+	Comparison = {};
+	Comparison.Run = GFrameCounter + 1;
+	Comparison.Step = 0;
+	Comparison.Instance = Instance;
+	Comparison.Camera = Client->GetViewLocation();
+	Comparison.Rotation = Client->GetViewRotation();
+	Comparison.ViewSize = Client->Viewport->GetSizeXY();
+	Comparison.SavedFOV = Client->ViewFOV;
+	Comparison.Animation = PreviewAnimation;
+	Comparison.AnimationStart = GetAnimationPosition();
+	Comparison.SwayStart = SwayTime;
+	Comparison.bPlaying = bAnimationPlaying;
+	Comparison.bReference = bReferencePose;
+	Comparison.PlaySpeed = AnimationSpeed;
+	Comparison.SwaySpeed = SwayPeriod;
+	Comparison.SwayAmount = SwayAmplitude;
+	Comparison.RequestedMode = Deformer->SolverMode;
+	Comparison.RequestedQueue = Deformer->AsyncCompute;
+	Comparison.Gpu.Init(-1, Comparison.End);
+	Comparison.Wall.Init(-1, Comparison.End);
+	return FReply::Handled();
+}
+
+void FChiffonSettingEditor::StopComparison(const FString& Message)
+{
+	if (auto* Instance = Comparison.Instance.Get()) Instance->SetPreviewComparison(0, INDEX_NONE);
+	Comparison.Step = INDEX_NONE;
+	Comparison.Status = Message;
+	SwayTime = Comparison.SwayStart;
+	if (PreviewAnimation == Comparison.Animation.Get() && PreviewComponent)
+		if (auto* Single = PreviewComponent->GetSingleNodeInstance()) Single->SetPosition(Comparison.AnimationStart, false);
+	UpdatePreviewPlayback();
+}
+
+void FChiffonSettingEditor::AdvanceComparison()
+{
+	if (!Comparison.Active() || Comparison.LastTick == GFrameCounter) return;
+	auto* Instance = GetPreviewDeformerInstance();
+	auto Client = Viewport ? Viewport->GetClient() : nullptr;
+	if (!bShowPerformance || View != EChiffonMaskView::Model || !Instance || Instance != Comparison.Instance.Get() ||
+		!Client || !Client->Viewport || !Client->GetViewLocation().Equals(Comparison.Camera) ||
+		!Client->GetViewRotation().Equals(Comparison.Rotation) || Comparison.ViewSize != Client->Viewport->GetSizeXY() ||
+		Client->ViewFOV != Comparison.SavedFOV || Comparison.Animation.Get() != PreviewAnimation || bAnimationScrubbing ||
+		Comparison.bPlaying != bAnimationPlaying || Comparison.bReference != bReferencePose || Comparison.PlaySpeed != AnimationSpeed ||
+		Comparison.SwayAmount != SwayAmplitude || Comparison.SwaySpeed != SwayPeriod ||
+		Comparison.RequestedMode != Deformer->SolverMode || Comparison.RequestedQueue != Deformer->AsyncCompute)
+	{
+		StopComparison(TEXT("Preview changed. Run comparison again."));
 		return;
 	}
+	if (Comparison.LastTick != MAX_uint64 && Comparison.Step < Comparison.End) ++Comparison.Step;
+	Comparison.LastTick = GFrameCounter;
+	if (Comparison.Step == Comparison.End)
+	{
+		Instance->SetPreviewComparison(0, INDEX_NONE);
+		if (Comparison.StartedAt == 0) Comparison.StartedAt = FPlatformTime::Seconds();
+		if (Comparison.Summarize())
+		{
+			StopComparison(TEXT("Complete"));
+			UE_LOG(LogTemp, Display, TEXT("CHIFFON_COMPARE solver=%s async=%d pairs=%d off=%.4f on=%.4f delta=%.4f p95=%.4f band=%.4f wallDelta=%.4f"),
+				*Comparison.ActualMode.ToString(), Comparison.bActualAsync, Comparison.Delta.Num(), Comparison.OffMedian, Comparison.OnMedian, Comparison.Median, Comparison.P95, Comparison.Noise, Comparison.WallDelta);
+		}
+		else if (FPlatformTime::Seconds() - Comparison.StartedAt > 3)
+			StopComparison(TEXT("Missing matched frames or recording unavailable. Run comparison again."));
+		return;
+	}
+	const int32 Slot = Comparison.Step % Comparison.Count;
+	const float T = Comparison.bPlaying ? Slot / 60.f : 0;
+	if (auto* Single = PreviewComponent->GetSingleNodeInstance())
+	{
+		Single->SetPlaying(false);
+		const float Length = GetAnimationLength();
+		if (Length > 0 && !bReferencePose)
+			Single->SetPosition(FMath::Fmod(Comparison.AnimationStart + T * AnimationSpeed + Length, Length), false);
+	}
+	SwayTime = Comparison.SwayStart + T;
+	Instance->SetPreviewComparison(Comparison.Run, Comparison.Step);
+}
+
+void FChiffonSettingEditor::UpdatePerformanceHistory()
+{
 	const double Now = FPlatformTime::Seconds();
-	PerformanceHistory.RemoveAll([Now](const FPerformancePoint& Point) { return Point.Time < Now - PerformanceHistorySeconds; });
-	// Parameter edits and recooks can replace or temporarily remove the instance.
-	// Keep the editor's rolling history so costs before and after remain comparable.
-	UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance();
-	if (PerformanceSource.Get() != Instance) PerformanceSource = Instance;
-	if (ClothPreview == EChiffonClothPreview::Off || !Instance) return;
-	const FChiffonPreviewPerformance Sample = Instance->GetPreviewPerformance();
-	if (!Sample.bSupported || Sample.Samples == 0 || Now - Sample.UpdatedAt > 2.0 || Sample.UpdatedAt > Now
-		|| !FMath::IsFinite(Sample.AverageMs) || !FMath::IsFinite(Sample.PeakMs)
-		|| Sample.AverageMs < 0.0 || Sample.PeakMs < Sample.AverageMs) return;
-	if (!PerformanceHistory.IsEmpty() && Sample.UpdatedAt <= PerformanceHistory.Last().Time) return;
-	// The render thread publishes at most twice a second. Keep a hard bound too.
-	if (PerformanceHistory.Num() >= MaxPerformancePoints) PerformanceHistory.RemoveAt(0);
-	PerformanceHistory.Add({Sample.UpdatedAt, Sample.AverageMs, Sample.PeakMs});
+	const int32 Expired = PerformanceHistory.IndexOfByPredicate([Now](const auto& P){ return P.UpdatedAt >= Now - PerformanceHistorySeconds; });
+	if (Expired == INDEX_NONE) PerformanceHistory.Reset();
+	else if (Expired) PerformanceHistory.RemoveAt(0, Expired, EAllowShrinking::No);
+	if (PerformanceHistory.IsEmpty() || PerformanceHistory.Last().Frame != GFrameCounter)
+	{
+		double Elapsed = -1;
+		if (!PerformanceHistory.IsEmpty() && (PerformanceHistory.Last().Frame + 1 == GFrameCounter || Now - PerformanceHistory.Last().UpdatedAt < 1.0))
+			Elapsed = 1000 * (Now - PerformanceHistory.Last().UpdatedAt);
+		auto& P = PerformanceHistory.AddDefaulted_GetRef();
+		P.Frame = GFrameCounter;
+		P.FrameMs = Elapsed;
+		P.UpdatedAt = Now;
+		P.Ticket = MarkChiffonViewportFrame();
+	}
+	auto* Instance = GetPreviewDeformerInstance();
+	if (Instance)
+	{
+		TArray<FChiffonPreviewFrame> Returned;
+		Instance->TakePreviewFrames(Returned);
+		for (const auto& Result : Returned)
+		{
+			const int32 Index = PerformanceHistory.FindLastByPredicate([&](const auto& V){ return V.Frame == Result.Frame; });
+			if (Index != INDEX_NONE) static_cast<FChiffonPreviewFrame&>(PerformanceHistory[Index]) = Result;
+		}
+	}
+	for (auto& P : PerformanceHistory)
+	{
+		if (P.Ticket && P.Ticket->Ready.load(std::memory_order_acquire))
+		{
+			uint64 Cycles;
+			const auto Result = P.Ticket->Cursor.PopFrameCycles(Cycles);
+			if (Result == FRHIGPUFrameTimeHistory::EResult::Ok) P.GpuMs = FPlatformTime::ToMilliseconds64(Cycles);
+			if (Result != FRHIGPUFrameTimeHistory::EResult::Empty) P.Ticket.Reset();
+		}
+		const int32 S = P.ComparisonStep;
+		if (!Comparison.Active() || P.ComparisonRun != Comparison.Run || !Comparison.Gpu.IsValidIndex(S) ||
+			P.GpuMs < 0 || P.FrameMs < 0 || P.bReplayed != (S >= Comparison.Count)) continue;
+		if (S >= 12 && S < Comparison.Count)
+		{
+			if (Comparison.ActualMode.IsNone()) { Comparison.ActualMode = P.Solver; Comparison.bActualAsync = P.bAsync; }
+			if (Comparison.ActualMode != P.Solver || Comparison.bActualAsync != P.bAsync || P.Solver == FName(TEXT("Skin only")))
+			{
+				StopComparison(TEXT("Solver route changed. Run comparison again."));
+				break;
+			}
+		}
+		Comparison.Gpu[S] = P.GpuMs;
+		Comparison.Wall[S] = P.FrameMs;
+	}
 }
 
 double FChiffonSettingEditor::DrawPerformanceGraph(FCanvas& Canvas, double Y, const UFont* Font) const
@@ -3686,9 +3867,27 @@ double FChiffonSettingEditor::DrawPerformanceGraph(FCanvas& Canvas, double Y, co
 	const auto Client = Viewport ? Viewport->GetClient() : nullptr;
 	const double Width = Client && Client->Viewport ? FMath::Min(360.0, double(Client->Viewport->GetSizeXY().X) - 20.0) : 360.0;
 	if (Width < 180.0) return 0.0;
-	constexpr double Height = 140.0;
-	const double Left = 52.0, Right = Width, Top = Y + 24.0, Bottom = Y + 116.0;
-	const FLinearColor AverageColor(0.15f, 0.85f, 1.0f), PeakColor(1.0f, 0.55f, 0.15f);
+	struct FSeries
+	{
+		const TCHAR* Label;
+		FLinearColor Color;
+		double FPerformancePoint::*Value;
+	};
+	const FSeries Series[] = {
+		{TEXT("Frame"), FLinearColor(.35f,.95f,.55f), &FPerformancePoint::FrameMs},
+		{TEXT("Whole GPU"), FLinearColor::White, &FPerformancePoint::GpuMs},
+		{TEXT("Cloth GPU"), FLinearColor(.1f,.8f,1), &FPerformancePoint::ClothMs},
+		{TEXT("Graphics wait"), FLinearColor(1,.78f,.25f), &FPerformancePoint::GraphicsWait},
+		{TEXT("Compute wait"), FLinearColor(.8f,.53f,1), &FPerformancePoint::ComputeWait},
+		{TEXT("CPU solver"), FLinearColor(.4f,.7f,1), &FPerformancePoint::CpuMs},
+		{TEXT("Render wait"), FLinearColor(1,.43f,.46f), &FPerformancePoint::RenderWait},
+	};
+	const bool bHasCpu = PerformanceHistory.ContainsByPredicate([](const auto& P){ return P.CpuMs >= 0; });
+	const int32 NumSeries = bShowWaits ? (bHasCpu ? 7 : 5) : 3;
+	const int32 Columns = Width >= 338 ? 3 : Width >= 232 ? 2 : 1;
+	const int32 Rows = FMath::DivideAndRoundUp(NumSeries, Columns);
+	const double Left = 56, Right = Width, Top = Y + 6 + Rows * 17, Bottom = Top + 90;
+	const double Height = Bottom - Y + 24;
 	const FLinearColor AxisColor(0.55f, 0.6f, 0.65f), TargetColor(0.9f, 0.85f, 0.35f);
 	Canvas.DrawTile(10.0, Y, Width, Height, 0, 0, 1, 1, FLinearColor(0.015f, 0.02f, 0.03f, 0.8f));
 	auto Label = [&](double X, double AtY, const FText& Text, const FLinearColor& Color)
@@ -3701,49 +3900,118 @@ double FChiffonSettingEditor::DrawPerformanceGraph(FCanvas& Canvas, double Y, co
 		Item.SetColor(Color);
 		Canvas.DrawItem(Item);
 	};
-	Label(18.0, Y + 4.0, LOCTEXT("GraphAverage", "Average"), AverageColor);
-	Label(92.0, Y + 4.0, LOCTEXT("GraphPeak", "Peak"), PeakColor);
-	double MaxMs = 10.0;
-	for (const FPerformancePoint& Point : PerformanceHistory) MaxMs = FMath::Max(MaxMs, Point.PeakMs * 1.1);
-	MaxMs = FMath::CeilToDouble(MaxMs / 5.0) * 5.0;
+	const double MaxMs = GraphRangeMs;
+	for (int32 I = 0; I < NumSeries; ++I)
+	{
+		const auto& S = Series[I];
+		Label(18 + (I % Columns) * ((Width - 16) / Columns), Y + 3 + (I / Columns) * 17, FText::FromString(S.Label), S.Color);
+	}
 	const double Now = FPlatformTime::Seconds();
 	auto PlotY = [&](double Ms) { return Bottom - FMath::Clamp(Ms / MaxMs, 0.0, 1.0) * (Bottom - Top); };
 	auto PlotX = [&](double Time) { return Right - FMath::Clamp((Now - Time) / PerformanceHistorySeconds, 0.0, 1.0) * (Right - Left); };
 	Segment(FVector2D(Left, Top), FVector2D(Left, Bottom), AxisColor);
 	Segment(FVector2D(Left, Bottom), FVector2D(Right, Bottom), AxisColor);
+	Segment(FVector2D(Left, PlotY(1000./60)), FVector2D(Right, PlotY(1000./60)), TargetColor);
+	Label(12.0, PlotY(1000./60)-6, FText::FromString(TEXT("16.67")), TargetColor);
 	Segment(FVector2D(Left, PlotY(5.0)), FVector2D(Right, PlotY(5.0)), TargetColor);
 	Label(14.0, Top - 6.0, FText::Format(LOCTEXT("GraphMs", "{0} ms"), FText::AsNumber(MaxMs)), AxisColor);
 	Label(14.0, PlotY(5.0) - 6.0, LOCTEXT("GraphTarget", "5 ms"), TargetColor);
 	Label(32.0, Bottom - 6.0, FText::AsNumber(0), AxisColor);
-	Label(Left, Bottom + 5.0, LOCTEXT("GraphHistory", "-10 s"), AxisColor);
+	Label(Left, Bottom + 5.0, LOCTEXT("GraphHistoryFive", "-5 s"), AxisColor);
 	Label(Right - 26.0, Bottom + 5.0, LOCTEXT("GraphNow", "Now"), AxisColor);
+	const FSeries* OverflowSeries = nullptr;
+	double HighestMs = MaxMs;
 	for (int32 Index = 0; Index < PerformanceHistory.Num(); ++Index)
 	{
 		const FPerformancePoint& Point = PerformanceHistory[Index];
-		const double X = PlotX(Point.Time);
-		Canvas.DrawTile(X - 1, PlotY(Point.AverageMs) - 1, 2, 2, 0, 0, 1, 1, AverageColor);
-		Canvas.DrawTile(X - 1, PlotY(Point.PeakMs) - 1, 2, 2, 0, 0, 1, 1, PeakColor);
-		if (Index == 0 || Point.Time - PerformanceHistory[Index - 1].Time > 1.5) continue;
-		const FPerformancePoint& Previous = PerformanceHistory[Index - 1];
-		Segment(FVector2D(PlotX(Previous.Time), PlotY(Previous.AverageMs)), FVector2D(X, PlotY(Point.AverageMs)), AverageColor);
-		Segment(FVector2D(PlotX(Previous.Time), PlotY(Previous.PeakMs)), FVector2D(X, PlotY(Point.PeakMs)), PeakColor);
+		const double X = PlotX(Point.UpdatedAt);
+		const FPerformancePoint* Prev = Index > 0 ? &PerformanceHistory[Index-1] : nullptr;
+		for (int32 I = 0; I < NumSeries; ++I)
+		{
+			const auto& S = Series[I];
+			if (Point.*S.Value < 0) continue;
+			const double ValueY = PlotY(Point.*S.Value);
+			if (Prev && Prev->Frame+1 == Point.Frame && (*Prev).*S.Value >= 0 && (I < 2 || (Prev->Solver == Point.Solver && Prev->bAsync == Point.bAsync)))
+				Segment(FVector2D(PlotX(Prev->UpdatedAt), PlotY((*Prev).*S.Value)), FVector2D(X, ValueY), S.Color);
+			if (Point.*S.Value > MaxMs)
+			{
+				Segment(FVector2D(X - 2, Top + 3), FVector2D(X, Top), S.Color);
+				Segment(FVector2D(X, Top), FVector2D(X + 2, Top + 3), S.Color);
+				if (Point.*S.Value > HighestMs)
+				{
+					HighestMs = Point.*S.Value;
+					OverflowSeries = &S;
+				}
+			}
+			else
+			{
+				Canvas.DrawTile(X - 1, ValueY - 1, 2, 2, 0, 0, 1, 1, S.Color);
+			}
+		}
+	}
+	if (OverflowSeries)
+	{
+		Label(Left + 28, Bottom + 5.0, FText::FromString(FString::Printf(TEXT("%s %.1f ms"), OverflowSeries->Label, HighestMs)), OverflowSeries->Color);
 	}
 	return Height + 4.0;
 }
 
+double FChiffonSettingEditor::DrawComparison(FCanvas& Canvas, double Y, const UFont* Font) const
+{
+	if (Comparison.Active() || Comparison.Delta.IsEmpty()) return 0;
+	const double Right = FMath::Min(360., double(Canvas.GetRenderTarget()->GetSizeXY().X) - 10.);
+	if (Right < 180) return 0;
+	constexpr double Left = 52, HalfHeight = 25;
+	const double Zero = Y + 56;
+	const FLinearColor Ink(.25f,.9f,1), White = FLinearColor::White;
+	Canvas.DrawTile(10,Y,Right,110,0,0,1,1,FLinearColor(.015f,.02f,.03f,.84f));
+	Canvas.DrawShadowedString(16,Y+2,FString::Printf(TEXT("GPU delta   median %+.2f   P95 %+.2f ms"),Comparison.Median,Comparison.P95),Font,White);
+	Canvas.DrawShadowedString(16,Y+16,FString::Printf(TEXT("OFF repeat band  +/− %.2f ms"),Comparison.Noise),Font,White);
+	double Range = FMath::Max(.1, Comparison.Noise);
+	for (double D : Comparison.Delta) Range = FMath::Max(Range, FMath::Abs(D));
+	const double Band = Comparison.Noise / Range * HalfHeight;
+	Canvas.DrawTile(Left,Zero-Band,Right-Left,FMath::Max(1.,2*Band),0,0,1,1,FLinearColor(.19f,.27f,.37f,.82f));
+	Canvas.DrawTile(Left,Zero,Right-Left,1,0,0,1,1,FLinearColor(.6f,.65f,.7f));
+	Canvas.DrawShadowedString(14,Zero-7,TEXT("0 ms"),Font,White);
+	Canvas.DrawShadowedString(14,Zero-HalfHeight-6,FString::Printf(TEXT("+%.1f"),Range),Font,White);
+	const TCHAR* Interpretation = Comparison.Median > Comparison.Noise ? TEXT("Median above OFF variation") :
+		Comparison.P95 > Comparison.Noise ? TEXT("P95 above OFF variation") :
+		Comparison.Median < -Comparison.Noise ? TEXT("Median below OFF variation") : TEXT("Within OFF variation (median and P95)");
+	Canvas.DrawShadowedString(16,Y+90,Interpretation,Font,White);
+	FVector2D Prev;
+	for (int32 I = 0; I < Comparison.Delta.Num(); ++I)
+	{
+		const FVector2D V(Left+(Right-Left)*I/(Comparison.Delta.Num()-1), Zero-HalfHeight*Comparison.Delta[I]/Range);
+		if (I) { FCanvasLineItem Line(Prev,V); Line.SetColor(Ink); Canvas.DrawItem(Line); }
+		Prev = V;
+	}
+	return 115;
+}
+
 FText FChiffonSettingEditor::GetPerformanceText() const
 {
-	if (ClothPreview == EChiffonClothPreview::Off) return LOCTEXT("GPUCostOff", "Chiffon GPU: cloth preview off");
-	const UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance();
-	if (!Instance) return LOCTEXT("GPUCostUnavailable", "Chiffon GPU: no active simulation");
-	const FChiffonPreviewPerformance Sample = Instance->GetPreviewPerformance();
-	if (!Sample.bSupported) return LOCTEXT("GPUCostUnsupported", "Chiffon GPU: timing unavailable on this device");
-	if (Sample.Samples == 0 || FPlatformTime::Seconds() - Sample.UpdatedAt > 2.0)
-		return LOCTEXT("GPUCostWaiting", "Chiffon GPU: waiting for preview frames...");
-	FNumberFormattingOptions Format;
-	Format.SetMinimumFractionalDigits(2).SetMaximumFractionalDigits(2);
-	return FText::Format(LOCTEXT("GPUCostValue", "Chiffon GPU: {0} ms average / {1} ms peak\nParticles: {2} / {3} (all swings)"),
-		FText::AsNumber(Sample.AverageMs, &Format), FText::AsNumber(Sample.PeakMs, &Format), FText::AsNumber(Sample.Particles), FText::AsNumber(Sample.OriginalParticles));
+	auto Time = [](double Ms){return Ms >= 0 ? FString::Printf(TEXT("%.2f ms"),Ms) : FString(TEXT("—"));};
+	const auto* Instance = GetPreviewDeformerInstance();
+	const bool bCloth = Instance && ClothPreview != EChiffonClothPreview::Off;
+	FString Text;
+	if (!PerformanceHistory.IsEmpty())
+	{
+		const auto& Last = PerformanceHistory.Last();
+		const int32 Index = bCloth ? PerformanceHistory.FindLastByPredicate([&](const auto& P){ return P.GpuMs >= 0 && P.ClothMs >= 0 && Last.UpdatedAt-P.UpdatedAt <= 1; }) : INDEX_NONE;
+		const int32 GPU = Index != INDEX_NONE ? Index : PerformanceHistory.FindLastByPredicate([&](const auto& P){ return P.GpuMs >= 0 && Last.UpdatedAt-P.UpdatedAt <= 1; });
+		Text = Last.FrameMs > 0 ? FString::Printf(TEXT("%.1f FPS  |  Frame %.2f ms"),1000/Last.FrameMs,Last.FrameMs) : TEXT("Waiting for preview frames");
+		Text += FString::Printf(TEXT("\nWhole GPU %s  |  Cloth GPU %s"), *Time(GPU >= 0 ? PerformanceHistory[GPU].GpuMs : -1),
+			*Time(Index >= 0 ? PerformanceHistory[Index].ClothMs : -1));
+	}
+	if (!Text.IsEmpty()) Text += TEXT("\n");
+	Text += bCloth ? Instance->GetExecutionStatus() : TEXT("No active cloth instance");
+	if (Comparison.Active())
+		Text += FString::Printf(TEXT("\nSolver ON/OFF 比較   %s   %d / %d"), Comparison.Step < Comparison.Count ? TEXT("ON") :
+			Comparison.Step < Comparison.End ? TEXT("OFF replay") : TEXT("Collecting"), FMath::Min(Comparison.Step+1,Comparison.End),Comparison.End);
+	else if (!Comparison.Delta.IsEmpty())
+		Text += FString::Printf(TEXT("\nComparison: %s%s  |  OFF %.2f ms  |  ON %.2f ms\nViewport frame delta %+.2f ms"), *Comparison.ActualMode.ToString(), Comparison.bActualAsync ? TEXT(" (Async Compute)") : TEXT(""), Comparison.OffMedian, Comparison.OnMedian, Comparison.WallDelta);
+	else if (!Comparison.Status.IsEmpty()) Text += TEXT("\n") + Comparison.Status;
+	return FText::FromString(Text);
 }
 
 TArray<FName> FChiffonSettingEditor::GetPhysicsAssetBones() const

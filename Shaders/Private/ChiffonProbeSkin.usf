@@ -1,0 +1,36 @@
+#include "/Engine/Public/Platform.ush"
+
+StructuredBuffer<float4> Rest;
+StructuredBuffer<uint4> Ranges;
+StructuredBuffer<uint> Weights;
+StructuredBuffer<float4> BoneRows;
+RWStructuredBuffer<float4> Skin;
+RWBuffer<float> OutputPosition;
+uint Base;
+uint Count;
+uint WriteBase;
+float Shift;
+
+[numthreads(PROBE_THREADS, 1, 1)]
+void ParticleSkinCS(uint3 Thread : SV_DispatchThreadID)
+{
+	if (Thread.x >= Count) return;
+	uint i = Base + Thread.x;
+	uint4 r = Ranges[i];
+	float4 p = Rest[i];
+	float3 s = 0;
+	for (uint j = 0; j < r.z; ++j)
+	{
+		uint w = Weights[r.y + j];
+		uint b = 3 * (w >> 16);
+		s += (float(w & 65535u) / 65535.0) * float3(dot(BoneRows[b], p), dot(BoneRows[b+1], p), dot(BoneRows[b+2], p));
+	}
+	s.x += Shift;
+	Skin[r.x] = float4(s, 1);
+	if (WriteBase != 0)
+	{
+		OutputPosition[3*r.x] = s.x;
+		OutputPosition[3*r.x+1] = s.y;
+		OutputPosition[3*r.x+2] = s.z;
+	}
+}

@@ -16,12 +16,17 @@ public:
 	/** Saves the preview viewport of the open editor of Deformer as PNG (View: 0 model, 1 final mask, 2 presets, 3 painted, 4 simulated, 5 skin weight). */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool CapturePreview(UChiffonDeformer* Deformer, int32 View, const FString& Path, FString& Info);
+	/** Dispatches a passive mouse move and cursor query in the preview at normalized viewport coordinates. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
+	static bool MovePreviewPointer(UChiffonDeformer* Deformer, FVector2D Position);
 	/** Saves the whole window of the open editor of Deformer as PNG. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool CaptureWindow(UChiffonDeformer* Deformer, const FString& Path);
 	/** Shows a step of the open editor of Deformer: Range, Pin, Motion or Collision. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool ShowTab(UChiffonDeformer* Deformer, const FString& Name);
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
+	static bool ToggleSolverComparison(UChiffonDeformer* Deformer);
 	/** Sets the motion preview (Mode: 0 normal, 1 with cloth, 2 side by side). Animation may be null. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool SetMotionPreview(UChiffonDeformer* Deformer, int32 Mode, UAnimationAsset* Animation, float SwayAmplitude, float AnimationSpeed = 1.0f);
