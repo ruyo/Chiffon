@@ -102,6 +102,11 @@ uint ContactNeighborList;
 // Hash nodes per face = 1 << HashSlotShift. 3: up to 2x2x2 cells (edge queries rely on this layout). 5: cells
 // at least half the padded face box, up to 3x3x3 cells, so each query cell holds fewer faces.
 uint HashSlotShift;
+// Fine grid only: faces take compact slots (counter in Heads[HashMask+2], cleared to ~0), so the node buffers hold
+// HashSlotCapacity inserted faces instead of every face. HashCells.w = Level | Face << 5 there; 3: w = Level.
+uint HashSlotCapacity;
+uint HashNodeFace(uint Node, int4 Stored) { return HashSlotShift == 3 ? Node >> 3 : asuint(Stored.w) >> 5; }
+bool HashNodeIn(int4 Stored, int3 Cell, uint Level) { return all(Stored.xyz == Cell) && (asuint(Stored.w) & 31u) == Level; }
 RWBuffer<float4> OutputTangents;
 Buffer<float4> SourceTangents;
 StructuredBuffer<uint> Members;
@@ -389,7 +394,13 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 				Node = Heads[CellHash(int3(floor(X / (1. * (1u << L)))), L)];
 			}
 			if (Node == 0xffffffffu) break;
-			Face = Node >> HashSlotShift; Node = Links[Node];
+#if CJ_PASS == 47 || CJ_CANDIDATE_CACHE
+			// Both run only without stable cloth contacts, so the hash always has the 2x2x2 layout (and the UAV budget is full).
+			Face = Node >> 3;
+#else
+			Face = HashNodeFace(Node, HashSlotShift == 3 ? int4(0,0,0,0) : HashCells[Node]);
+#endif
+			Node = Links[Node];
 #if CJ_CANDIDATE_CACHE
 			if (CountContacts) InterlockedAdd(ContactTotals[7], 1);
 #endif
@@ -857,21 +868,25 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		// Same padded box, finer cells: the box still lists itself in every cell it touches.
 		Level=(uint)clamp(ceil(log2(max(1.,max(Extent.x,max(Extent.y,Extent.z))*0.5))),0.,15.);
 		CellSize=1.*(1u<<Level); Low=int3(floor(Lo/CellSize)); High=int3(floor(Hi/CellSize));
-		if (any(High-Low>2)) { ++Level; CellSize*=2; Low=int3(floor(Lo/CellSize)); High=int3(floor(Hi/CellSize)); }
+		if (any(High-Low>2) && Level < 31) { ++Level; CellSize*=2; Low=int3(floor(Lo/CellSize)); High=int3(floor(Hi/CellSize)); }
 		InterlockedAnd(Heads[HashMask+1], ~(1u<<Level));
 	}
 	FacePositions[3*I]=float4(A,0); FacePositions[3*I+1]=float4(B,0); FacePositions[3*I+2]=float4(C,0);
 	FacePrevious[3*I]=float4(SimPreviousPosition(F.x),0); FacePrevious[3*I+1]=float4(SimPreviousPosition(F.y),0); FacePrevious[3*I+2]=float4(SimPreviousPosition(F.z),0);
 	if (HashSlotShift != 3)
 	{
+		uint Slot;
+		InterlockedAdd(Heads[HashMask+2], 1u, Slot);
+		Slot += 1; // The counter starts at ~0 with the cleared heads.
+		if (Slot >= HashSlotCapacity) return; // Capacity counts every face that reaches this point.
 		for(uint K=0; K<27; ++K)
 		{
 			int3 Cell=Low+int3(K%3,(K/3)%3,K/9);
 			if(any(Cell>High)) continue;
-			uint Node=(I<<HashSlotShift)+K, Prev;
+			uint Node=(Slot<<HashSlotShift)+K, Prev;
 			InterlockedExchange(Heads[CellHash(Cell,Level)],Node,Prev);
 			Links[Node]=Prev;
-			HashCells[Node] = int4(Cell, Level);
+			HashCells[Node] = int4(Cell, asint(Level | (I << 5)));
 		}
 		return;
 	}

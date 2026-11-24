@@ -172,6 +172,9 @@ struct FChiffonSimulationState
 	FChiffonCollisionWork CollisionWork;
 	int32 CollisionWorkStatsRequest = 0;
 	int32 DispatchLogRequest = 0;
+	/** Faces per face group (Faces[].W) of Data, for sizing the self-collision hash by the faces it inserts. */
+	TArray<uint32> FaceGroupCounts;
+	const FChiffonSimulationData* FaceGroupCountsData = nullptr;
 	TRefCountPtr<FRDGPooledBuffer> Positions, PreviousPositions, LastTargets;
 	/** Particle offset from its skin target one physics tick before the latest one, for render interpolation. */
 	TRefCountPtr<FRDGPooledBuffer> PreviousOffsets;
