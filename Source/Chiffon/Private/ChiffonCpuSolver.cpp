@@ -23,16 +23,13 @@ struct FChiffonCpuContext
 	uint64 CommittedFrame = MAX_uint64;
 };
 
-namespace
-{
-float Decode(uint32 Bits) { float Value; FMemory::Memcpy(&Value, &Bits, sizeof(Value)); return Value; }
-
-TSharedPtr<const FChiffonCpuSkinData> ReadSkin(const FSkeletalMeshLODRenderData& LOD,
+TSharedPtr<const FChiffonCpuSkinData> ReadChiffonSkinData(const FSkeletalMeshLODRenderData& LOD,
 	const FSkinWeightVertexBuffer& Weights, const FChiffonSimulationData& Data)
 {
 	if (&Weights == &LOD.SkinWeightVertexBuffer && Data.CpuSkin) return Data.CpuSkin;
 	const auto& Positions = LOD.StaticVertexBuffers.PositionVertexBuffer;
 	if (!Positions.GetVertexData() || !Weights.GetDataVertexBuffer()->GetWeightData() ||
+		(Weights.GetVariableBonesPerVertex() && !Weights.GetLookupVertexBuffer()->GetLookupData()) ||
 		Positions.GetNumVertices() != uint32(Data.RenderToParticle.Num()) || Weights.GetNumVertices() != Positions.GetNumVertices()) return nullptr;
 	auto Skin = MakeShared<FChiffonCpuSkinData>();
 	Skin->Ranges.SetNumZeroed(Positions.GetNumVertices());
@@ -58,6 +55,10 @@ TSharedPtr<const FChiffonCpuSkinData> ReadSkin(const FSkeletalMeshLODRenderData&
 	}
 	return Skin;
 }
+
+namespace
+{
+float Decode(uint32 Bits) { float Value; FMemory::Memcpy(&Value, &Bits, sizeof(Value)); return Value; }
 
 // Copy immutable deltas once, while morph UObjects and component weights are on the game thread.
 bool CaptureMorphs(FChiffonCpuContext& Context, const USkinnedMeshComponent& Component, int32 LOD, FChiffonFrame& Frame)
@@ -538,7 +539,7 @@ void PrepareChiffonCpu(TSharedPtr<FChiffonCpuContext>& Context, const USkinnedMe
 		Context=MakeShared<FChiffonCpuContext>();
 		Context->Data=Data; Context->WeightKey=Weights;
 		Context->BorderEdges=MakeShared<TArray<uint32>>(GetChiffonBorderEdgeFlags(*Data));
-		if (Weights) Context->Skin=ReadSkin(Render->LODRenderData[LOD],*Weights,*Data);
+		if (Weights) Context->Skin=ReadChiffonSkinData(Render->LODRenderData[LOD],*Weights,*Data);
 	}
 	if (!Context->Skin)
 	{

@@ -1,0 +1,30 @@
+cbuffer SkinParameters : register(b0) { uint Base; uint Count; uint Weight16; }
+StructuredBuffer<uint2> Order : register(t0);
+StructuredBuffer<float3> Rest : register(t1);
+StructuredBuffer<int2> Ranges : register(t2);
+StructuredBuffer<uint> Influences : register(t3);
+StructuredBuffer<float4> Bones : register(t4);
+RWStructuredBuffer<float4> Skin : register(u0);
+RWBuffer<float> Output : register(u1);
+
+[numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
+void MainCS(uint3 Id : SV_DispatchThreadID)
+{
+	if (Id.x >= Count) return;
+	uint Vertex = Order[Base + Id.x].x;
+	float4 Reference = float4(Rest[Vertex], 1);
+	int2 Range = Ranges[Vertex];
+	float3 Position = 0;
+	for (int I = 0; I < Range.y; ++I)
+	{
+		uint Influence = Influences[Range.x + I];
+		uint B = (Influence >> 16) * 3;
+		// The packed CPU table expands 8-bit weights by replicating the byte.
+		float Weight = Weight16 ? float(Influence & 65535) / 65535.0 : float(Influence & 255) / 255.0;
+		Position += Weight * float3(dot(Bones[B], Reference), dot(Bones[B+1], Reference), dot(Bones[B+2], Reference));
+	}
+	Skin[Vertex] = float4(Position, 1);
+	Output[3*Vertex] = Position.x;
+	Output[3*Vertex+1] = Position.y;
+	Output[3*Vertex+2] = Position.z;
+}

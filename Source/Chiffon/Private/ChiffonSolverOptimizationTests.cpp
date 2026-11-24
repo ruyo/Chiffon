@@ -11,6 +11,7 @@
 #include "RenderGraphUtils.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
+#include <cmath>
 
 namespace
 {
@@ -112,8 +113,10 @@ struct FOptimizationRun
 };
 
 FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
-	int32 Mode, bool bColored, int32 Scenario, int32 Frames, bool bReadback)
+	int32 Mode, bool bColored, int32 Scenario, int32 Frames, bool bReadback, int32 Fuse = 0, bool bTethers = false, bool bPerturb = false) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
 {
+	TGuardConsoleVariable<int32> FusePasses(TEXT("chiffon.FusePasses"), Fuse != 0 ? 1 : 0, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> FuseMask(TEXT("chiffon.FuseMask"), Fuse != 0 ? Fuse : 15, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> Shape(TEXT("chiffon.CompactShape"), Mode == 4 ? 1 : Mode & 1, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> Early(TEXT("chiffon.EarlyStiffness"), Mode == 4 ? -1 : (Mode >> 1) & 1, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> Solver(TEXT("chiffon.SolverMode"), bColored ? 1 : 0, ECVF_SetByConsole);
@@ -131,8 +134,24 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 		Frame.Thickness = { 0.2f, 0.2f }; Frame.EdgeContacts = { 0, 0 };
 		Frame.CollisionRules.Init(0, 8);
 		Frame.Capsules = { FVector4f(2, 0, -3, 1), FVector4f(2, 0, -3, 0), FVector4f(102, 0, -3, 1), FVector4f(102, 0, -3, 0) };
+		if (bPerturb) Frame.SolverGroups[0].Z = std::nextafter(Frame.SolverGroups[0].Z, 0.f);
 		FChiffonSimulationState State;
 		const uint32 Count = Data->Particles.Num(), RenderCount = Data->RenderToParticle.Num();
+		TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Tethered;
+		if (bTethers)
+		{
+			// Group 0 hangs from the half-pinned second row: anchors move, so the read order of the anchor matters.
+			Tethered = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>(*Data);
+			const int32 Side = FMath::RoundToInt(FMath::Sqrt(float(Count / 2)));
+			for (int32 P = 2 * Side; P < Side * Side; ++P)
+			{
+				const int32 Anchor = Side + P % Side;
+				const float Length = FVector3f::Distance(Data->RestPositions[P], Data->RestPositions[Anchor]);
+				uint32 Bits; FMemory::Memcpy(&Bits, &Length, sizeof(Bits));
+				Tethered->Tethers[P] = FIntPoint(Anchor, int32(Bits));
+			}
+			Data = Tethered;
+		}
 		auto Pool = RHICreateRenderQueryPool(RQT_AbsoluteTime, Frames * 2);
 		TArray<FRHIPooledRenderQuery> Queries;
 		TArray<TUniquePtr<FRHIGPUBufferReadback>> Readbacks, RenderReadbacks;
@@ -168,7 +187,10 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.Begin"), ERDGPassFlags::None, [Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
 			State.LastFrame = MAX_uint64;
 			const float Dt = Scenario == 2 && Tick % 8 < 2 ? 1.f / 120.f : Scenario == 2 && Tick % 8 == 2 ? 1.f / 30.f : 1.f / 60.f;
+			const TArray<float> Shapes = Frame.ShapeStiffness;
+			if (bPerturb) for (float& Shape : Frame.ShapeStiffness) if (Shape > 0 && Shape < 1) Shape = std::nextafter(Shape, 1.f);
 			AddChiffonSimulationPasses(GraphBuilder, ERHIFeatureLevel::SM6, State, Data, Targets, Output, Tangents, nullptr, Dt, Tick == 0, Frame);
+			Frame.ShapeStiffness = Shapes;
 			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.End"), ERDGPassFlags::None, [End](FRHICommandList& Cmd) { Cmd.EndRenderQuery(End); });
 			if (bReadback)
 			{
@@ -325,6 +347,107 @@ bool FChiffonSolverOptimizationBenchmark::RunTest(const FString& Parameters)
 				AddInfo(FString::Printf(TEXT("Optimization benchmark particles=%d scenario=%d mode=%d n=%d medianMs=%.6f p95Ms=%.6f"),
 					Data->Particles.Num(), Scenario, Mode, Times[Mode].Num(), Times[Mode][Times[Mode].Num() / 2], Times[Mode][FMath::FloorToInt(Times[Mode].Num() * 0.95f)]));
 			}
+		}
+	}
+	return TestTrue(TEXT("Benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonFusedPassesTest, "Chiffon.Solver.FusedPasses", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonFusedPassesTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
+	const auto Data = MakeOptimizationMesh(9);
+	for (int32 Mask : { 1, 2, 18, 15 })
+	{
+		const auto Reference = RunOptimizationMesh(Data, 4, false, 0, 4, true, 0);
+		const auto Partial = RunOptimizationMesh(Data, 4, false, 0, 4, true, Mask);
+		float Diff[4] = { 0, 0, 0, 0 };
+		int32 Worst = INDEX_NONE, Differing = 0;
+		for (int32 T = 0; T < 4 && Reference.bOK && Partial.bOK; ++T) for (int32 P = 0; P < Data->Particles.Num(); ++P)
+		{
+			const float D = FVector3f(Reference.Particles[T][P] - Partial.Particles[T][P]).Size();
+			if (T == 0 && D > 0) ++Differing;
+			if (T == 0 && D > Diff[0]) Worst = P;
+			Diff[T] = FMath::Max(Diff[T], D);
+		}
+		AddInfo(FString::Printf(TEXT("Fuse mask=%d frame0Cm=%.9f frame1Cm=%.9f frame2Cm=%.9f frame3Cm=%.9f frame0Differing=%d worst=%d"), Mask, Diff[0], Diff[1], Diff[2], Diff[3], Differing, Worst));
+		if (Worst != INDEX_NONE)
+		{
+			const FVector4f& A = Reference.Particles[0][Worst]; const FVector4f& B = Partial.Particles[0][Worst];
+			AddInfo(FString::Printf(TEXT("Fuse mask=%d worst reference=(%.7f %.7f %.7f %.3f) fused=(%.7f %.7f %.7f %.3f)"), Mask, A.X, A.Y, A.Z, A.W, B.X, B.Y, B.Z, B.W));
+		}
+	}
+	for (bool bTethers : { false, true }) for (bool bColored : { false, true }) for (int32 Scenario : { 0, 1, 2 })
+	{
+		const auto Reference = RunOptimizationMesh(Data, 4, bColored, Scenario, 72, true, 0, bTethers);
+		const auto Fused = RunOptimizationMesh(Data, 4, bColored, Scenario, 72, true, 15, bTethers);
+		const auto Repeat = RunOptimizationMesh(Data, 4, bColored, Scenario, 72, true, 0, bTethers);
+		const auto Perturbed = RunOptimizationMesh(Data, 4, bColored, Scenario, 72, true, 0, bTethers, true);
+		if (!TestTrue(TEXT("Readbacks complete"), Reference.bOK && Fused.bOK && Repeat.bOK && Reference.Particles.Num() == 72 && Fused.Particles.Num() == 72 && Repeat.Particles.Num() == 72)) return false;
+		float MaxParticle = 0, MaxRender = 0, MaxSeam = 0, MaxRepeat = 0, MaxPerturbed = 0;
+		int32 FirstFused = INDEX_NONE, FirstRepeat = INDEX_NONE;
+		float FrameDiff[3] = { 0, 0, 0 };
+		for (int32 T = 0; T < 72; ++T)
+		{
+			for (int32 P = 0; P < Data->Particles.Num(); ++P)
+			{
+				const float Repeated = FVector3f(Reference.Particles[T][P] - Repeat.Particles[T][P]).Size();
+				const float Merged = FVector3f(Reference.Particles[T][P] - Fused.Particles[T][P]).Size();
+				MaxRepeat = FMath::Max(MaxRepeat, Repeated);
+				MaxPerturbed = FMath::Max(MaxPerturbed, FVector3f(Reference.Particles[T][P] - Perturbed.Particles[T][P]).Size());
+				if (Repeated > 0 && FirstRepeat == INDEX_NONE) FirstRepeat = T;
+				if (Merged > 1.e-5f && FirstFused == INDEX_NONE) FirstFused = T;
+				if (T < 3) FrameDiff[T] = FMath::Max(FrameDiff[T], Merged);
+			}
+			for (int32 P = 0; P < Data->Particles.Num(); ++P)
+			{
+				const auto& A = Reference.Particles[T][P]; const auto& B = Fused.Particles[T][P];
+				if (!TestTrue(TEXT("Finite particles"), !A.ContainsNaN() && !B.ContainsNaN())) return false;
+				MaxParticle = FMath::Max(MaxParticle, FVector3f(A - B).Size());
+			}
+			for (int32 V = 0; V < Data->RenderToParticle.Num(); ++V)
+				MaxRender = FMath::Max(MaxRender, FVector3f(Reference.Render[T][V] - Fused.Render[T][V]).Size());
+			MaxSeam = FMath::Max(MaxSeam, FVector3f::Distance(Fused.Render[T].Last(), Fused.Render[T][10]));
+		}
+		AddInfo(FString::Printf(TEXT("Fused passes tethers=%d colored=%d scenario=%d particleCm=%.9f renderCm=%.9f seamCm=%.9f firstFusedFrame=%d referenceRepeatCm=%.9f firstRepeatFrame=%d frame0Cm=%.9f frame1Cm=%.9f frame2Cm=%.9f oneUlpInputCm=%.9f"),
+			bTethers, bColored, Scenario, MaxParticle, MaxRender, MaxSeam, FirstFused, MaxRepeat, FirstRepeat, FrameDiff[0], FrameDiff[1], FrameDiff[2], MaxPerturbed));
+		// Bitwise equality is not expected: the pose spring is ill-conditioned (large Alpha), so a different
+		// instruction choice for the same source grows like any one-ulp input change. The reference pin pass
+		// also reads tether anchors while other threads write them; the fused pass reads a fixed copy.
+		TestTrue(TEXT("Reference repeats exactly"), MaxRepeat == 0);
+		const float Tolerance = FMath::Max(0.001f, 2.f * MaxPerturbed) + (bTethers ? 0.05f : 0.f);
+		TestTrue(TEXT("Fused passes stay within the solver's one-ulp sensitivity"), MaxParticle < Tolerance && MaxRender < Tolerance);
+		TestTrue(TEXT("Welded seam remains exact"), MaxSeam == 0);
+	}
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonFusedPassesBenchmark, "Chiffon.Solver.FusedPassesBenchmark", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonFusedPassesBenchmark::RunTest(const FString& Parameters)
+{
+	FString Path;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("ChiffonFusedCSV="), Path)) { AddInfo(TEXT("No benchmark output requested; skipped.")); return true; }
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
+	FString CSV(TEXT("side,particles,colored,round,fuse,frame,gpu_ms\n"));
+	for (int32 Side : { 18, 30, 71 }) for (bool bColored : { false, true })
+	{
+		const auto Data = MakeOptimizationMesh(Side);
+		TArray<double> Times[2];
+		for (int32 Round = 0; Round < 6; ++Round) for (int32 Slot = 0; Slot < 2; ++Slot)
+		{
+			const int32 Fuse = Round % 2 ? 1 - Slot : Slot;
+			const auto Run = RunOptimizationMesh(Data, 4, bColored, 0, 48, false, Fuse ? 15 : 0);
+			if (!TestTrue(TEXT("Benchmark queries complete"), Run.bOK && Run.Times.Num() == 48)) return false;
+			for (int32 T = 16; T < 48; ++T)
+			{
+				Times[Fuse].Add(Run.Times[T]);
+				CSV += FString::Printf(TEXT("%d,%d,%d,%d,%d,%d,%.6f\n"), Side, Data->Particles.Num(), bColored, Round, Fuse, T, Run.Times[T]);
+			}
+		}
+		for (int32 Fuse = 0; Fuse < 2; ++Fuse)
+		{
+			Times[Fuse].Sort();
+			AddInfo(FString::Printf(TEXT("Fused benchmark particles=%d colored=%d fuse=%d n=%d medianMs=%.6f p95Ms=%.6f"),
+				Data->Particles.Num(), bColored, Fuse, Times[Fuse].Num(), Times[Fuse][Times[Fuse].Num() / 2], Times[Fuse][FMath::FloorToInt(Times[Fuse].Num() * 0.95f)]));
 		}
 	}
 	return TestTrue(TEXT("Benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));

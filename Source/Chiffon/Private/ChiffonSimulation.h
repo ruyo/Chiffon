@@ -68,6 +68,9 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	mutable TWeakPtr<FChiffonStaticBuffers, ESPMode::ThreadSafe> GPU;
 };
 
+/** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
+constexpr int32 ChiffonPassCount = 48;
+
 #if WITH_DEV_AUTOMATION_TESTS
 /** Optional per-dispatch timestamps; the diagnostic owns these until the GPU completes. */
 struct FChiffonPassTiming
@@ -144,6 +147,7 @@ struct FChiffonInstanceData
 	TMap<int32, TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe>> LODs;
 };
 
+
 /** Cached dispatch indices. IDs and color ordering of the original topology stay intact. */
 struct FChiffonCollisionWork
 {
@@ -159,12 +163,15 @@ struct FChiffonCollisionWork
 /** Call again after a collision/mobility change; invalidate bValid when topology changes. */
 bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiffonFrame& Frame, FChiffonCollisionWork& Work);
 
+struct FChiffonQueueState;
 struct FChiffonSimulationState
 {
+	TSharedPtr<FChiffonQueueState> DedicatedQueue;
 	bool bSolverOnAsyncPipe = false;
 	TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data;
 	FChiffonCollisionWork CollisionWork;
 	int32 CollisionWorkStatsRequest = 0;
+	int32 DispatchLogRequest = 0;
 	TRefCountPtr<FRDGPooledBuffer> Positions, PreviousPositions, LastTargets;
 	/** Particle offset from its skin target one physics tick before the latest one, for render interpolation. */
 	TRefCountPtr<FRDGPooledBuffer> PreviousOffsets;
@@ -220,6 +227,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	FRDGBufferRef DisplaySkin = nullptr);
 
 #if !UE_BUILD_SHIPPING
+bool NeedsChiffonEdgeProfile(const FChiffonSimulationState& State);
 bool NeedsChiffonRenderDiagnostics(const FChiffonSimulationState& State);
 #endif
 

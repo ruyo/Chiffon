@@ -244,7 +244,7 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::T
 			if (!Result.bOK) break;
 			Result.Milliseconds.Add(double(End - Begin) / 1000.0);
 			auto& PassTimes = Result.PassMilliseconds.AddDefaulted_GetRef();
-			PassTimes.Init(0., 46);
+			PassTimes.Init(0., ChiffonPassCount);
 			if (bPassTiming)
 			{
 				const auto& Timing = *PassTimings[Tick];
@@ -946,7 +946,7 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 	}
 	for (int32 P=0; P<Data->Particles.Num(); ++P) { Data->Particles[P].X=P; Data->RenderToParticle.Add(P); }
 	FString CSV=TEXT("stable,frame,gpu_ms,mean_abs_strain,max_strain");
-	for (int32 P = 0; P < 46; ++P) CSV += FString::Printf(TEXT(",pass_%d_ms"), P);
+	for (int32 P = 0; P < ChiffonPassCount; ++P) CSV += FString::Printf(TEXT(",pass_%d_ms"), P);
 	CSV += TEXT("\n");
 	for (bool Stable : { false,true })
 	{

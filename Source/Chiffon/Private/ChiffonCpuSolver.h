@@ -29,3 +29,7 @@ struct FChiffonCpuContext;
 void PrepareChiffonCpu(TSharedPtr<FChiffonCpuContext>& Context, const USkinnedMeshComponent& Component,
 	const FChiffonInstanceData& Input, FChiffonFrame& Frame, float Delta, bool bPublish);
 bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B);
+
+class FSkeletalMeshLODRenderData;
+class FSkinWeightVertexBuffer;
+TSharedPtr<const FChiffonCpuSkinData> ReadChiffonSkinData(const FSkeletalMeshLODRenderData& LOD, const FSkinWeightVertexBuffer& Weights, const FChiffonSimulationData& Data);
