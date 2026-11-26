@@ -2,8 +2,22 @@
 #include "ChiffonCookCache.h"
 #include "ChiffonSetting.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogChiffonProxy, Log, All);
+
 namespace
 {
+/** Why an edge was not collapsed in a round. Only the first failing check is counted. */
+enum class EProxyBlock : uint8
+{
+	Pinned, Tether, Stitch, Boundary, NonManifold, Neighbor, CrossGroup, Mask, Target, Spacing, Link, Cluster, Flip, Count
+};
+const TCHAR* const ProxyBlockNames[] = {
+	TEXT("pinned"), TEXT("tether"), TEXT("stitch"), TEXT("boundary"), TEXT("nonManifold"), TEXT("neighbor"), TEXT("crossGroup"),
+	TEXT("mask"), TEXT("target"), TEXT("spacing"), TEXT("link"), TEXT("cluster"), TEXT("flip")
+};
+static_assert(UE_ARRAY_COUNT(ProxyBlockNames) == int32(EProxyBlock::Count), "Name every proxy block reason");
+enum class EProxyLock : uint8 { None, Pinned, Tether, Stitch };
+
 uint64 Key(int32 A, int32 B) { return (uint64(uint32(FMath::Min(A,B)))<<32)|uint32(FMath::Max(A,B)); }
 struct FProxyEdge { int32 A=0, B=0; TArray<int32> Faces; };
 FVector3f ClosestBary(const FVector3f& P, const FVector3f& A, const FVector3f& B, const FVector3f& C)
@@ -59,18 +73,37 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	TArray<int32> Parent,Component;
 	TArray<TArray<int32>> Cluster;
 	TArray<bool> Locked;
-	Locked.Init(false,Count); Cluster.SetNum(Count);
-	for (int32 I=0; I<Count; ++I) { Parent.Add(I); Component.Add(I); Cluster[I].Add(I); Locked[I]=Original[I].Mask<=0; }
+	TArray<EProxyLock> LockReason;
+	Locked.Init(false,Count); LockReason.Init(EProxyLock::None,Count); Cluster.SetNum(Count);
+	for (int32 I=0; I<Count; ++I)
+	{
+		Parent.Add(I); Component.Add(I); Cluster[I].Add(I); Locked[I]=Original[I].Mask<=0;
+		if (Locked[I]) LockReason[I]=EProxyLock::Pinned;
+	}
 	auto Root=[](TArray<int32>& Set,int32 I) { while (Set[I]!=I) { Set[I]=Set[Set[I]]; I=Set[I]; } return I; };
 	for (const auto& T:Data.Triangles) for (int32 K=1; K<3; ++K) Component[Root(Component,T[K])]=Root(Component,T[0]);
 	// Preserve tether anchors, and stitches that do not belong to the triangle surface.
 	TSet<uint64> SurfaceEdges;
 	for (const auto& T:Data.Triangles) for (int32 K=0; K<3; ++K) SurfaceEdges.Add(Key(T[K],T[(K+1)%3]));
-	for (const auto& P:Original) if (P.TetherAnchor!=INDEX_NONE) Locked[P.TetherAnchor]=true;
-	for (const auto& E:OriginalDistances) if (!SurfaceEdges.Contains(Key(E.A,E.B))) { Locked[E.A]=true; Locked[E.B]=true; }
+	auto Lock=[&](int32 I, EProxyLock Reason) { if (!Locked[I]) LockReason[I]=Reason; Locked[I]=true; };
+	for (const auto& P:Original) if (P.TetherAnchor!=INDEX_NONE) Lock(P.TetherAnchor, EProxyLock::Tether);
+	for (const auto& E:OriginalDistances) if (!SurfaceEdges.Contains(Key(E.A,E.B))) { Lock(E.A, EProxyLock::Stitch); Lock(E.B, EProxyLock::Stitch); }
 	TArray<FIntVector> Triangles=Data.Triangles;
+	// Block counts of the last round, per group: they say what stopped the reduction.
+	TArray<TArray<int32>> Blocks;
+	Blocks.SetNum(Settings.Num());
+	int32 Rounds=0;
+	bool bRoundCap=false;
 	for (int32 Round=0; Round<64; ++Round)
 	{
+		++Rounds;
+		for (auto& Group:Blocks) Group.Init(0, int32(EProxyBlock::Count));
+		auto Block=[&](int32 Group, EProxyBlock Reason) { if (Blocks.IsValidIndex(Group)) ++Blocks[Group][int32(Reason)]; };
+		auto LockBlock=[&](int32 A, int32 B)
+		{
+			const EProxyLock L = LockReason[Locked[A] ? A : B];
+			return L==EProxyLock::Tether ? EProxyBlock::Tether : L==EProxyLock::Stitch ? EProxyBlock::Stitch : EProxyBlock::Pinned;
+		};
 		TMap<uint64,FProxyEdge> Edges;
 		TArray<TSet<int32>> Neighbors; Neighbors.SetNum(Count);
 		TArray<TArray<int32>> Faces; Faces.SetNum(Count);
@@ -98,24 +131,32 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 		for (uint64 EdgeKey:Order)
 		{
 			const auto& E=Edges[EdgeKey]; int32 A=E.A,B=E.B;
-			if (Locked[A] || Locked[B] || Boundary[A] || Boundary[B] || Touched.Contains(A) || Touched.Contains(B) || E.Faces.Num()!=2) continue;
-			if (Original[A].Group!=Original[B].Group) continue;
+			const int32 EdgeGroup = Original[A].Group;
+			if (Locked[A] || Locked[B]) { Block(EdgeGroup, LockBlock(A, B)); continue; }
+			if (Boundary[A] || Boundary[B]) { Block(EdgeGroup, EProxyBlock::Boundary); continue; }
+			if (E.Faces.Num()!=2) { Block(EdgeGroup, EProxyBlock::NonManifold); continue; }
+			if (Touched.Contains(A) || Touched.Contains(B)) { Block(EdgeGroup, EProxyBlock::Neighbor); continue; }
+			if (Original[A].Group!=Original[B].Group) { Block(EdgeGroup, EProxyBlock::CrossGroup); continue; }
 			const int32 Group = Original[A].Group;
 			const UChiffonSetting* Setting = Settings[Group];
 			if (!Setting) continue;
 			const float MaskPercent = FMath::IsFinite(Setting->SimulationMaskTolerancePercent) ? FMath::Clamp(Setting->SimulationMaskTolerancePercent, 0.f, 100.f) : 0.f;
 			const float MaskTolerance = FMath::Lerp(0.05f, 1.0f, MaskPercent / 100.f);
-			if (FMath::Abs(Original[A].Mask - Original[B].Mask) > MaskTolerance) continue;
+			if (FMath::Abs(Original[A].Mask - Original[B].Mask) > MaskTolerance) { Block(Group, EProxyBlock::Mask); continue; }
 			const bool bPercentage = Setting->SimulationReductionMode == EChiffonReductionMode::Percentage;
 			const float Spacing = FMath::IsFinite(Setting->SimulationVertexSpacing) ? FMath::Clamp(Setting->SimulationVertexSpacing, 0.f, 50.f) : 0.f;
 			if (bPercentage ? Remaining[Group] <= Targets[Group] :
-				(Spacing <= 0 || FVector3f::DistSquared(Original[A].Position, Original[B].Position) >= Spacing * Spacing)) continue;
+				(Spacing <= 0 || FVector3f::DistSquared(Original[A].Position, Original[B].Position) >= Spacing * Spacing))
+			{
+				Block(Group, bPercentage ? EProxyBlock::Target : EProxyBlock::Spacing);
+				continue;
+			}
 			// Link condition: only the two opposite corners may be shared neighbors.
 			int32 Shared=0; for (int32 V:Neighbors[A]) Shared+=Neighbors[B].Contains(V)?1:0;
-			if (Shared!=2) continue;
+			if (Shared!=2) { Block(Group, EProxyBlock::Link); continue; }
 			bool Safe=true;
 			if (!bPercentage) for (int32 V:Cluster[B]) if (FVector3f::DistSquared(Original[A].Position,Original[V].Position)>Spacing*Spacing) { Safe=false; break; }
-			if (!Safe) continue;
+			if (!Safe) { Block(Group, EProxyBlock::Cluster); continue; }
 			for (int32 F:Faces[B])
 			{
 				const auto& T=Triangles[F]; if (T.X==A || T.Y==A || T.Z==A) continue;
@@ -124,13 +165,14 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 				const FVector3f NewN=FVector3f::CrossProduct(Original[Next.Y].Position-Original[Next.X].Position,Original[Next.Z].Position-Original[Next.X].Position);
 				if (NewN.SizeSquared()<SMALL_NUMBER || FVector3f::DotProduct(OldN,NewN)<0.5f*OldN.Size()*NewN.Size()) { Safe=false; break; }
 			}
-			if (!Safe) continue;
+			if (!Safe) { Block(Group, EProxyBlock::Flip); continue; }
 			Parent[B]=A; Cluster[A].Append(Cluster[B]); Cluster[B].Reset();
 			Touched.Add(A); Touched.Add(B); for (int32 V:Neighbors[A]) Touched.Add(V); for (int32 V:Neighbors[B]) Touched.Add(V);
 			--Remaining[Group];
 			++Collapsed;
 		}
 		if (!Collapsed) break;
+		bRoundCap = Round == 63;
 		TArray<FIntVector> Next;
 		for (auto T:Triangles)
 		{
@@ -138,6 +180,25 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			if (T.X!=T.Y && T.Y!=T.Z && T.Z!=T.X) Next.Add(T);
 		}
 		Triangles=MoveTemp(Next);
+	}
+	// One line per reducing group: particles before and after, and why the last round's edges stayed.
+	{
+		TArray<int32> Before; Before.Init(0, Settings.Num());
+		for (const auto& P:Original) ++Before[P.Group];
+		TArray<int32> After; After.Init(0, Settings.Num());
+		for (int32 I=0; I<Count; ++I) if (Root(Parent,I)==I) ++After[Original[I].Group];
+		for (int32 Group=0; Group<Settings.Num(); ++Group)
+		{
+			const UChiffonSetting* Setting = Settings[Group];
+			if (!Setting) continue;
+			const bool bPercentage = Setting->SimulationReductionMode == EChiffonReductionMode::Percentage;
+			if (bPercentage ? Before[Group] <= Targets[Group] : !(FMath::IsFinite(Setting->SimulationVertexSpacing) && Setting->SimulationVertexSpacing > 0)) continue;
+			FString Reasons;
+			for (int32 R=0; R<int32(EProxyBlock::Count); ++R) Reasons += FString::Printf(TEXT(" %s=%d"), ProxyBlockNames[R], Blocks[Group][R]);
+			UE_LOG(LogChiffonProxy, Display, TEXT("Proxy group=%d (%s) mode=%s particles=%d->%d target=%d rounds=%d roundCap=%d blocked:%s"),
+				Group, *Setting->GetName(), bPercentage ? TEXT("percent") : TEXT("spacing"), Before[Group], After[Group],
+				bPercentage ? Targets[Group] : -1, Rounds, bRoundCap ? 1 : 0, *Reasons);
+		}
 	}
 	TArray<int32> Remap; Remap.Init(INDEX_NONE,Count);
 	TArray<FChiffonParticle> Particles;
