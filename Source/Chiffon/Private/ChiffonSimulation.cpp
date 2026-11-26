@@ -1,5 +1,6 @@
-#include "ChiffonQueue.h"
 #include "ChiffonSimulation.h"
+#include "ChiffonQueue.h"
+#include "ChiffonShaderPlatform.h"
 
 #include "GlobalShader.h"
 #include "HAL/IConsoleManager.h"
@@ -251,7 +252,7 @@ public:
 	{
 		const FPermutationDomain Permutation(Parameters.PermutationId);
 		const int32 Pass = Permutation.Get<FPass>();
-		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM6) &&
+		return SupportsChiffonShaders(Parameters.Platform) &&
 			(!Permutation.Get<FCompactCollision>() || Pass == ChiffonPass::Hash || Pass == ChiffonPass::TriangleContact || Pass == ChiffonPass::RefreshFaces || Pass == ChiffonPass::EdgeContact) &&
 			(!Permutation.Get<FCandidateCache>() || Pass == ChiffonPass::Hash || Pass == ChiffonPass::TriangleContact || Pass == ChiffonPass::RefreshFaces || (Pass == ChiffonPass::ParticleFinish && Permutation.Get<FFuseContacts>())) &&
 			(!Permutation.Get<FFuseContacts>() || Pass == ChiffonPass::ParticleFinish) &&

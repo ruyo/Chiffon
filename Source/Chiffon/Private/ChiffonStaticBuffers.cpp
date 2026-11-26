@@ -85,7 +85,7 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 		Buffers->Faces = Upload(Data->Faces, TEXT("Chiffon.Faces"));
 		TArray<uint32> FaceEdgeBits, EdgeQueryFlags;
 		const uint32 MarkedEdges = MarkBorderAndFoldEdges(*Data, FaceEdgeBits, EdgeQueryFlags);
-		UE_LOG(LogChiffonStaticBuffers, Display, TEXT("Edge contacts %s: %u of %d distance edges are borders or folds"), *Data->Name, MarkedEdges,
+		UE_LOG(LogChiffonStaticBuffers, Display, TEXT("Edge contacts %s: %u of %zu distance edges are borders or folds"), *Data->Name, MarkedEdges,
 			Algo::CountIf(Data->Constraints, [](const auto& C) { return C.Rest.Y == 0; }));
 		TArray<uint32> BorderEdges;
 		for (int32 Index = 0; Index < EdgeQueryFlags.Num(); ++Index)

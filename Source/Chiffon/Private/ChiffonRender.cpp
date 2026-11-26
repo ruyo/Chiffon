@@ -1,6 +1,7 @@
-#include "ChiffonQueue.h"
-#include "Rendering/SkinWeightVertexBuffer.h"
 #include "ChiffonRender.h"
+#include "ChiffonQueue.h"
+#include "ChiffonShaderPlatform.h"
+#include "Rendering/SkinWeightVertexBuffer.h"
 #include "ChiffonCpuSolver.h"
 #if WITH_EDITOR
 #include "ChiffonFrameProbe.h"
@@ -68,7 +69,7 @@ class FChiffonSkinningCS : public FGlobalShader
 
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
 	{
-		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM6);
+		return SupportsChiffonShaders(Parameters.Platform);
 	}
 };
 
@@ -94,7 +95,7 @@ class FChiffonEarlySkinCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, ParticlePositions)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float>, OutputPositions)
 	END_SHADER_PARAMETER_STRUCT()
-	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return IsFeatureLevelSupported(P.Platform, ERHIFeatureLevel::SM6); }
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return SupportsChiffonShaders(P.Platform); }
 };
 IMPLEMENT_GLOBAL_SHADER(FChiffonEarlySkinCS, "/Plugin/Chiffon/Private/ChiffonSkinning.usf", "EarlySkinCS", SF_Compute);
 
@@ -115,7 +116,7 @@ class FChiffonPublishCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, CpuWeights)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float>, OutputPositions)
 	END_SHADER_PARAMETER_STRUCT()
-	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return IsFeatureLevelSupported(P.Platform, ERHIFeatureLevel::SM6); }
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return SupportsChiffonShaders(P.Platform); }
 };
 IMPLEMENT_GLOBAL_SHADER(FChiffonPublishCS, "/Plugin/Chiffon/Private/ChiffonSkinning.usf", "PublishCS", SF_Compute);
 
@@ -156,7 +157,7 @@ class FChiffonGatherBonesCS : public FGlobalShader
 
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
 	{
-		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM6);
+		return SupportsChiffonShaders(Parameters.Platform);
 	}
 	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& Environment)
 	{
@@ -367,7 +368,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 #endif
 	FSkeletalMeshObject* Mesh = FSkeletalMeshDeformerHelpers::GetSkeletalMeshObject(
 		const_cast<FSceneInterface*>(Context.Scene), Work.ComponentId);
-	if (!Mesh || Context.FeatureLevel < ERHIFeatureLevel::SM6)
+	if (!Mesh || !SupportsChiffonShaders(Context.Scene->GetShaderPlatform()))
 	{
 		return false;
 	}
