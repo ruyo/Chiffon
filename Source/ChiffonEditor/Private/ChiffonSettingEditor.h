@@ -225,6 +225,7 @@ private:
 	/** Highlights the vertices of the bone under the mouse while picking. */
 	void UpdateBoneHighlight();
 	/** Step 4: one checkbox per other swing this swing collides with. */
+	TSharedRef<SWidget> BuildFollowTargetMenu();
 	void RebuildCollisionGroups();
 	/** Right-hand side: the four steps of one swing (Range, Pin, Motion, Collision) and the view buttons. */
 	TSharedRef<SWidget> BuildInspector();

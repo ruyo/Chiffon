@@ -120,6 +120,44 @@ class FChiffonPublishCS : public FGlobalShader
 };
 IMPLEMENT_GLOBAL_SHADER(FChiffonPublishCS, "/Plugin/Chiffon/Private/ChiffonSkinning.usf", "PublishCS", SF_Compute);
 
+class FChiffonFollowCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FChiffonFollowCS);
+	SHADER_USE_PARAMETER_STRUCT(FChiffonFollowCS, FGlobalShader);
+public:
+	static constexpr int32 Threads = 64;
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER(uint32, NumFollowers)
+		SHADER_PARAMETER(uint32, DispatchStride)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FFollowBinding>, Followers)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Skin)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float>, OutputPositions)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float4>, OutputTangents)
+	END_SHADER_PARAMETER_STRUCT()
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return SupportsChiffonShaders(P.Platform); }
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& P, FShaderCompilerEnvironment& Environment)
+	{
+		FGlobalShader::ModifyCompilationEnvironment(P, Environment);
+		Environment.SetDefine(TEXT("CHIFFON_FOLLOW_THREADS"), Threads);
+	}
+};
+IMPLEMENT_GLOBAL_SHADER(FChiffonFollowCS, "/Plugin/Chiffon/Private/ChiffonFollow.usf", "MainCS", SF_Compute);
+
+void AddChiffonFollowPass(FRDGBuilder& Graph, ERHIFeatureLevel::Type Level, ERDGPassFlags Flags, int32 Count,
+	FRDGBufferRef Bindings, FRDGBufferRef Skin, FRDGBufferRef Positions, FRDGBufferRef Tangents)
+{
+	auto* P = Graph.AllocParameters<FChiffonFollowCS::FParameters>();
+	const FIntVector Groups = FComputeShaderUtils::GetGroupCountWrapped(Count, FChiffonFollowCS::Threads);
+	P->NumFollowers = Count;
+	P->DispatchStride = Groups.X * FChiffonFollowCS::Threads;
+	P->Followers = Graph.CreateSRV(Bindings);
+	P->Skin = Graph.CreateSRV(Skin);
+	P->OutputPositions = Graph.CreateUAV(Positions, PF_R32_FLOAT);
+	P->OutputTangents = Graph.CreateUAV(Tangents, PF_R16G16B16A16_SNORM);
+	TShaderMapRef<FChiffonFollowCS> Shader(GetGlobalShaderMap(Level));
+	FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Chiffon.Follow"), Flags, Shader, P, Groups);
+}
+
 struct FChiffonEarlySkin
 {
 	uint32 ParticleCount = 0;
@@ -697,6 +735,17 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 			if (Work.Frame.bValidateEarly) MarkChiffonEarlyStage(GraphBuilder, State, Work.Frame, 1);
 			if (State.FrameProbe) MarkChiffonProductionSolver(GraphBuilder, State, Work.Frame, false);
 #endif
+		}
+	}
+	// Follow the final displayed surface, including proxy interpolation, morphs and early/CPU publication.
+	if (!bPreviewReplay && State.Input)
+	{
+		const auto Data = State.Input->LODs.FindRef(LODIndex);
+		if (Data && !Data->Followers.IsEmpty() && Data->RenderToParticle.Num() == int32(VertexCount))
+		{
+			auto Buffers = GetChiffonStaticBuffers(GraphBuilder, Data);
+			AddChiffonFollowPass(GraphBuilder, Context.FeatureLevel, PassFlags, Data->Followers.Num(),
+				GraphBuilder.RegisterExternalBuffer(Buffers->Followers), Particles, OutputPosition, OutputTangent);
 		}
 	}
 #if WITH_EDITOR

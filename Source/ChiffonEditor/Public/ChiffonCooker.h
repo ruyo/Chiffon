@@ -38,6 +38,8 @@ struct FChiffonCookMesh
 struct FChiffonMaskPreview
 {
 	TArray<bool> Selected;
+	const UChiffonSetting* FollowCard = nullptr;
+	TArray<FChiffonFollowBinding> FollowBindings;
 	/** Final pin mask (0 = pinned, 1 = free) after all layers and UV seam merging. */
 	TArray<float> Final;
 	/** Mask after the non-painted layers only. */

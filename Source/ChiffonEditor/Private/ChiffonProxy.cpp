@@ -9,11 +9,12 @@ namespace
 /** Why an edge was not collapsed in a round. Only the first failing check is counted. */
 enum class EProxyBlock : uint8
 {
-	Pinned, Tether, Stitch, Boundary, NonManifold, Neighbor, CrossGroup, Mask, Target, Spacing, Link, Cluster, Flip, Count
+	Pinned, PinnedFront, Tether, Stitch, Boundary, OpenEdgeJoint, Corner, NonManifold, Neighbor, CrossGroup, Mask, Target, Link, Flip, Duplicate, Count
 };
 const TCHAR* const ProxyBlockNames[] = {
-	TEXT("pinned"), TEXT("tether"), TEXT("stitch"), TEXT("boundary"), TEXT("nonManifold"), TEXT("neighbor"), TEXT("crossGroup"),
-	TEXT("mask"), TEXT("target"), TEXT("spacing"), TEXT("link"), TEXT("cluster"), TEXT("flip")
+	TEXT("pinned"), TEXT("pinnedFront"), TEXT("tether"), TEXT("stitch"), TEXT("boundary"), TEXT("openEdgeJoint"), TEXT("corner"), TEXT("nonManifold"),
+	TEXT("neighbor"), TEXT("crossGroup"), TEXT("mask"), TEXT("target"), TEXT("link"), TEXT("flip"),
+	TEXT("duplicate")
 };
 static_assert(UE_ARRAY_COUNT(ProxyBlockNames) == int32(EProxyBlock::Count), "Name every proxy block reason");
 enum class EProxyLock : uint8 { None, Pinned, Tether, Stitch };
@@ -54,40 +55,43 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	for (int32 Group = 0; Group < Settings.Num(); ++Group)
 	{
 		const UChiffonSetting* Setting = Settings[Group];
-		if (!Setting) continue;
-		if (Setting->SimulationReductionMode == EChiffonReductionMode::Percentage)
-		{
-			const float Percent = FMath::IsFinite(Setting->SimulationReductionPercent) ? FMath::Clamp(Setting->SimulationReductionPercent, 0.f, 100.f) : 0.f;
-			Targets[Group] = FMath::Max(1, FMath::CeilToInt(Remaining[Group] * (1.0 - double(Percent) / 100.0)));
-			Enabled |= Remaining[Group] > Targets[Group];
-		}
-		else
-		{
-			Enabled |= FMath::IsFinite(Setting->SimulationVertexSpacing) && Setting->SimulationVertexSpacing > 0;
-		}
+		if (!Setting || !Setting->bEnableReduction) continue;
+		const float Percent = FMath::IsFinite(Setting->SimulationReductionPercent) ? FMath::Clamp(Setting->SimulationReductionPercent, 0.f, 100.f) : 0.f;
+		Targets[Group] = FMath::Max(1, FMath::CeilToInt(Remaining[Group] * (1.0 - double(Percent) / 100.0)));
+		Enabled |= Remaining[Group] > Targets[Group];
 	}
 	if (!Enabled || Count<4) return true;
 	const auto Original=Data.Particles;
 	const auto OriginalMap=Data.RenderToParticle;
 	const auto OriginalDistances=Data.Distances;
 	TArray<int32> Parent,Component;
-	TArray<TArray<int32>> Cluster;
 	TArray<bool> Locked;
 	TArray<EProxyLock> LockReason;
-	Locked.Init(false,Count); LockReason.Init(EProxyLock::None,Count); Cluster.SetNum(Count);
+	Locked.Init(false,Count); LockReason.Init(EProxyLock::None,Count);
+	// Pinned particles stay unless the swing reduces them (Reduce Pinned Vertices); then the edge loop keeps the pinned front.
+	auto Reduces=[&Settings](int32 Group) { return Settings.IsValidIndex(Group) && Settings[Group] && Settings[Group]->bEnableReduction; };
+	auto ReducesPinned=[&](int32 Group) { return Reduces(Group) && Settings[Group]->bReducePinnedVertices; };
 	for (int32 I=0; I<Count; ++I)
 	{
-		Parent.Add(I); Component.Add(I); Cluster[I].Add(I); Locked[I]=Original[I].Mask<=0;
+		Parent.Add(I); Component.Add(I); Locked[I]=Original[I].Mask<=0 && !ReducesPinned(Original[I].Group);
 		if (Locked[I]) LockReason[I]=EProxyLock::Pinned;
 	}
 	auto Root=[](TArray<int32>& Set,int32 I) { while (Set[I]!=I) { Set[I]=Set[Set[I]]; I=Set[I]; } return I; };
 	for (const auto& T:Data.Triangles) for (int32 K=1; K<3; ++K) Component[Root(Component,T[K])]=Root(Component,T[0]);
-	// Preserve tether anchors, and stitches that do not belong to the triangle surface.
-	TSet<uint64> SurfaceEdges;
-	for (const auto& T:Data.Triangles) for (int32 K=0; K<3; ++K) SurfaceEdges.Add(Key(T[K],T[(K+1)%3]));
+	// Preserve tether anchors. Stitched vertices may collapse (Reduce Stitched Vertices): a stitch only joins two pieces, a
+	// collapse stays inside one piece, and the distance rebuild below moves each stitch to the surviving particles at their
+	// reference distance. With the option off, both ends of every stitch (a distance off the triangle surface) stay.
 	auto Lock=[&](int32 I, EProxyLock Reason) { if (!Locked[I]) LockReason[I]=Reason; Locked[I]=true; };
 	for (const auto& P:Original) if (P.TetherAnchor!=INDEX_NONE) Lock(P.TetherAnchor, EProxyLock::Tether);
-	for (const auto& E:OriginalDistances) if (!SurfaceEdges.Contains(Key(E.A,E.B))) { Lock(E.A, EProxyLock::Stitch); Lock(E.B, EProxyLock::Stitch); }
+	{
+		TSet<uint64> SurfaceEdges;
+		for (const auto& T:Data.Triangles) for (int32 K=0; K<3; ++K) SurfaceEdges.Add(Key(T[K],T[(K+1)%3]));
+		for (const auto& E:OriginalDistances)
+		{
+			const UChiffonSetting* Setting = Settings.IsValidIndex(Original[E.A].Group) ? Settings[Original[E.A].Group] : nullptr;
+			if (Setting && !Setting->bReduceStitchedVertices && !SurfaceEdges.Contains(Key(E.A,E.B))) { Lock(E.A, EProxyLock::Stitch); Lock(E.B, EProxyLock::Stitch); }
+		}
+	}
 	TArray<FIntVector> Triangles=Data.Triangles;
 	// Block counts of the last round, per group: they say what stopped the reduction.
 	TArray<TArray<int32>> Blocks;
@@ -118,7 +122,17 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			}
 		}
 		TArray<bool> Boundary; Boundary.Init(false,Count);
-		for (const auto& Pair:Edges) if (Pair.Value.Faces.Num()!=2) { Boundary[Pair.Value.A]=true; Boundary[Pair.Value.B]=true; }
+		// Open edges (one face) per vertex, for collapsing along hems; a vertex on a non-manifold edge is never moved.
+		TArray<TArray<int32, TInlineAllocator<2>>> OpenNeighbors; OpenNeighbors.SetNum(Count);
+		TArray<bool> Junction; Junction.Init(false,Count);
+		for (const auto& Pair:Edges)
+		{
+			const FProxyEdge& E=Pair.Value;
+			if (E.Faces.Num()==2) continue;
+			Boundary[E.A]=true; Boundary[E.B]=true;
+			if (E.Faces.Num()==1) { OpenNeighbors[E.A].Add(E.B); OpenNeighbors[E.B].Add(E.A); }
+			else { Junction[E.A]=true; Junction[E.B]=true; }
+		}
 		TArray<uint64> Order; Edges.GetKeys(Order);
 		Order.Sort([&](uint64 L,uint64 R)
 		{
@@ -132,9 +146,40 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 		{
 			const auto& E=Edges[EdgeKey]; int32 A=E.A,B=E.B;
 			const int32 EdgeGroup = Original[A].Group;
+			if (!Reduces(EdgeGroup)) continue;
 			if (Locked[A] || Locked[B]) { Block(EdgeGroup, LockBlock(A, B)); continue; }
-			if (Boundary[A] || Boundary[B]) { Block(EdgeGroup, EProxyBlock::Boundary); continue; }
-			if (E.Faces.Num()!=2) { Block(EdgeGroup, EProxyBlock::NonManifold); continue; }
+			// Reduced pinned particles merge only with each other, and B, which disappears, must touch no free particle:
+			// a free particle merged into a pinned one would be held to the skin, and the front must keep its anchors.
+			{
+				const bool bPinnedA=Original[A].Mask<=0, bPinnedB=Original[B].Mask<=0;
+				if (bPinnedA!=bPinnedB) { Block(EdgeGroup, EProxyBlock::Pinned); continue; }
+				if (bPinnedB)
+				{
+					auto IsFront=[&](int32 V) { for (int32 N:Neighbors[V]) if (Original[N].Mask>0) return true; return false; };
+					// Keep whichever end is on the front.
+					if (IsFront(B)) { if (IsFront(A)) { Block(EdgeGroup, EProxyBlock::PinnedFront); continue; } Swap(A,B); }
+				}
+			}
+			// An open edge collapses along itself (Reduce Open Edges): B moves onto A, so the hem loses B and keeps A.
+			bool bOpenEdge=false;
+			if (Boundary[A] || Boundary[B])
+			{
+				const UChiffonSetting* EdgeSetting = Settings.IsValidIndex(EdgeGroup) ? Settings[EdgeGroup] : nullptr;
+				if (!EdgeSetting || !EdgeSetting->bReduceOpenEdges || E.Faces.Num()!=1) { Block(EdgeGroup, EProxyBlock::Boundary); continue; }
+				// Both ends on one simple open loop: exactly two open edges each, no non-manifold edge.
+				if (Junction[A] || Junction[B] || OpenNeighbors[A].Num()!=2 || OpenNeighbors[B].Num()!=2) { Block(EdgeGroup, EProxyBlock::OpenEdgeJoint); continue; }
+				const int32 C = OpenNeighbors[B][0]==A ? OpenNeighbors[B][1] : OpenNeighbors[B][0];
+				const int32 AOther = OpenNeighbors[A][0]==B ? OpenNeighbors[A][1] : OpenNeighbors[A][0];
+				// A three-vertex hole would close into a two-edge loop.
+				if (C==AOther) { Block(EdgeGroup, EProxyBlock::Link); continue; }
+				// The open edge turns at B by at most the swing's angle, so corners stay.
+				const FVector3f In=(Original[B].Position-Original[A].Position).GetSafeNormal();
+				const FVector3f Out=(Original[C].Position-Original[B].Position).GetSafeNormal();
+				const float MaxTurn = FMath::IsFinite(EdgeSetting->OpenEdgeMaxTurnAngle) ? FMath::Clamp(EdgeSetting->OpenEdgeMaxTurnAngle, 0.f, 90.f) : 0.f;
+				if (In.IsNearlyZero() || Out.IsNearlyZero() || FVector3f::DotProduct(In,Out) < FMath::Cos(FMath::DegreesToRadians(MaxTurn))) { Block(EdgeGroup, EProxyBlock::Corner); continue; }
+				bOpenEdge=true;
+			}
+			else if (E.Faces.Num()!=2) { Block(EdgeGroup, EProxyBlock::NonManifold); continue; }
 			if (Touched.Contains(A) || Touched.Contains(B)) { Block(EdgeGroup, EProxyBlock::Neighbor); continue; }
 			if (Original[A].Group!=Original[B].Group) { Block(EdgeGroup, EProxyBlock::CrossGroup); continue; }
 			const int32 Group = Original[A].Group;
@@ -143,30 +188,28 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			const float MaskPercent = FMath::IsFinite(Setting->SimulationMaskTolerancePercent) ? FMath::Clamp(Setting->SimulationMaskTolerancePercent, 0.f, 100.f) : 0.f;
 			const float MaskTolerance = FMath::Lerp(0.05f, 1.0f, MaskPercent / 100.f);
 			if (FMath::Abs(Original[A].Mask - Original[B].Mask) > MaskTolerance) { Block(Group, EProxyBlock::Mask); continue; }
-			const bool bPercentage = Setting->SimulationReductionMode == EChiffonReductionMode::Percentage;
-			const float Spacing = FMath::IsFinite(Setting->SimulationVertexSpacing) ? FMath::Clamp(Setting->SimulationVertexSpacing, 0.f, 50.f) : 0.f;
-			if (bPercentage ? Remaining[Group] <= Targets[Group] :
-				(Spacing <= 0 || FVector3f::DistSquared(Original[A].Position, Original[B].Position) >= Spacing * Spacing))
-			{
-				Block(Group, bPercentage ? EProxyBlock::Target : EProxyBlock::Spacing);
-				continue;
-			}
-			// Link condition: only the two opposite corners may be shared neighbors.
+			if (Remaining[Group] <= Targets[Group]) { Block(Group, EProxyBlock::Target); continue; }
+			// Link condition: only the opposite corners of the edge's faces (two inside, one on an open edge) may be shared neighbors.
 			int32 Shared=0; for (int32 V:Neighbors[A]) Shared+=Neighbors[B].Contains(V)?1:0;
-			if (Shared!=2) { Block(Group, EProxyBlock::Link); continue; }
+			if (Shared!=(bOpenEdge ? 1 : 2)) { Block(Group, EProxyBlock::Link); continue; }
 			bool Safe=true;
-			if (!bPercentage) for (int32 V:Cluster[B]) if (FVector3f::DistSquared(Original[A].Position,Original[V].Position)>Spacing*Spacing) { Safe=false; break; }
-			if (!Safe) { Block(Group, EProxyBlock::Cluster); continue; }
+			// A face of B that becomes a face A already has (a closed piece collapsing to a tetrahedron) would leave a
+			// two-sided pillow whose hinge repeats a vertex.
+			auto SortedFace=[](FIntVector T) { if (T.X>T.Y) Swap(T.X,T.Y); if (T.Y>T.Z) Swap(T.Y,T.Z); if (T.X>T.Y) Swap(T.X,T.Y); return T; };
+			TSet<FIntVector> FacesOfA;
+			bool bDuplicate=false;
+			for (int32 F:Faces[A]) FacesOfA.Add(SortedFace(Triangles[F]));
 			for (int32 F:Faces[B])
 			{
 				const auto& T=Triangles[F]; if (T.X==A || T.Y==A || T.Z==A) continue;
 				FIntVector Next=T; for (int32 K=0; K<3; ++K) if (Next[K]==B) Next[K]=A;
+				if (FacesOfA.Contains(SortedFace(Next))) { Safe=false; bDuplicate=true; break; }
 				const FVector3f OldN=FVector3f::CrossProduct(Original[T.Y].Position-Original[T.X].Position,Original[T.Z].Position-Original[T.X].Position);
 				const FVector3f NewN=FVector3f::CrossProduct(Original[Next.Y].Position-Original[Next.X].Position,Original[Next.Z].Position-Original[Next.X].Position);
 				if (NewN.SizeSquared()<SMALL_NUMBER || FVector3f::DotProduct(OldN,NewN)<0.5f*OldN.Size()*NewN.Size()) { Safe=false; break; }
 			}
-			if (!Safe) { Block(Group, EProxyBlock::Flip); continue; }
-			Parent[B]=A; Cluster[A].Append(Cluster[B]); Cluster[B].Reset();
+			if (!Safe) { Block(Group, bDuplicate ? EProxyBlock::Duplicate : EProxyBlock::Flip); continue; }
+			Parent[B]=A;
 			Touched.Add(A); Touched.Add(B); for (int32 V:Neighbors[A]) Touched.Add(V); for (int32 V:Neighbors[B]) Touched.Add(V);
 			--Remaining[Group];
 			++Collapsed;
@@ -187,17 +230,36 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 		for (const auto& P:Original) ++Before[P.Group];
 		TArray<int32> After; After.Init(0, Settings.Num());
 		for (int32 I=0; I<Count; ++I) if (Root(Parent,I)==I) ++After[Original[I].Group];
+		// Pinned particles left, and how many touch only pinned particles off any open edge: those could merge without
+		// changing the pinned front that free particles hang from.
+		TArray<int32> PinnedLeft, PinnedInner; PinnedLeft.Init(0, Settings.Num()); PinnedInner.Init(0, Settings.Num());
+		{
+			TArray<bool> FreeNeighbor; FreeNeighbor.Init(false, Count);
+			TMap<uint64,int32> FaceCount;
+			for (const auto& T:Triangles) for (int32 K=0; K<3; ++K)
+			{
+				const int32 A=T[K], B=T[(K+1)%3];
+				++FaceCount.FindOrAdd(Key(A,B));
+				if (Original[B].Mask>0) FreeNeighbor[A]=true;
+				if (Original[A].Mask>0) FreeNeighbor[B]=true;
+			}
+			TArray<bool> OnOpenEdge; OnOpenEdge.Init(false, Count);
+			for (const auto& Pair:FaceCount) if (Pair.Value!=2) { OnOpenEdge[uint32(Pair.Key>>32)]=true; OnOpenEdge[uint32(Pair.Key)]=true; }
+			for (int32 I=0; I<Count; ++I) if (Root(Parent,I)==I && Original[I].Mask<=0)
+			{
+				++PinnedLeft[Original[I].Group];
+				if (!FreeNeighbor[I] && !OnOpenEdge[I]) ++PinnedInner[Original[I].Group];
+			}
+		}
 		for (int32 Group=0; Group<Settings.Num(); ++Group)
 		{
 			const UChiffonSetting* Setting = Settings[Group];
-			if (!Setting) continue;
-			const bool bPercentage = Setting->SimulationReductionMode == EChiffonReductionMode::Percentage;
-			if (bPercentage ? Before[Group] <= Targets[Group] : !(FMath::IsFinite(Setting->SimulationVertexSpacing) && Setting->SimulationVertexSpacing > 0)) continue;
+			if (!Setting || !Setting->bEnableReduction) continue;
+			if (Before[Group] <= Targets[Group]) continue;
 			FString Reasons;
 			for (int32 R=0; R<int32(EProxyBlock::Count); ++R) Reasons += FString::Printf(TEXT(" %s=%d"), ProxyBlockNames[R], Blocks[Group][R]);
-			UE_LOG(LogChiffonProxy, Display, TEXT("Proxy group=%d (%s) mode=%s particles=%d->%d target=%d rounds=%d roundCap=%d blocked:%s"),
-				Group, *Setting->GetName(), bPercentage ? TEXT("percent") : TEXT("spacing"), Before[Group], After[Group],
-				bPercentage ? Targets[Group] : -1, Rounds, bRoundCap ? 1 : 0, *Reasons);
+			UE_LOG(LogChiffonProxy, Display, TEXT("Proxy group=%d (%s) particles=%d->%d target=%d rounds=%d roundCap=%d pinnedLeft=%d pinnedInner=%d blocked:%s"),
+				Group, *Setting->GetName(), Before[Group], After[Group], Targets[Group], Rounds, bRoundCap ? 1 : 0, PinnedLeft[Group], PinnedInner[Group], *Reasons);
 		}
 	}
 	TArray<int32> Remap; Remap.Init(INDEX_NONE,Count);
@@ -252,8 +314,8 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	for (uint64 K:Order)
 	{
 		const auto& H=Hinges[K];
-		if (H.Opposite.Num()>2 || (H.Opposite.Num()==2 && H.Forward[0]==H.Forward[1])) { Error=TEXT("Proxy topology validation failed"); return false; }
-		if (H.Opposite.Num()!=2) continue;
+		// Non-manifold edges and faces flipped in the source mesh keep no bend, as in the full cook.
+		if (H.Opposite.Num()!=2 || H.Forward[0]==H.Forward[1]) continue;
 		FChiffonBendConstraint C; C.A=H.A; C.B=H.B; C.C=H.Opposite[H.Forward[0]?0:1]; C.D=H.Opposite[H.Forward[0]?1:0];
 		const auto A=Data.Particles[C.A].Position,B=Data.Particles[C.B].Position;
 		const auto N0=FVector3f::CrossProduct(B-A,Data.Particles[C.C].Position-A).GetSafeNormal();

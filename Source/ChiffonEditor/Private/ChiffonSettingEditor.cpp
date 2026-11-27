@@ -783,7 +783,13 @@ void FChiffonSettingEditor::RefreshMask()
 				const float Value = Preview.Final[Vertex];
 				++(Value <= 0.0f ? PinnedCount : Value >= 1.0f ? FreeCount : PartialCount);
 			}
-			Status = FText::Format(LOCTEXT("Summary", "{0} of {1} vertices are simulated."), SelectedCount, Preview.Selected.Num());
+			if (Setting->IsFollower())
+			{
+				int32 Bound = 0;
+				for (const auto& Binding : Preview.FollowBindings) Bound += Binding.Vertices.Y != INDEX_NONE;
+				Status = FText::Format(LOCTEXT("FollowSummary", "{0} of {1} selected vertices bound to the target."), Bound, SelectedCount);
+			}
+			else Status = FText::Format(LOCTEXT("Summary", "{0} of {1} vertices are simulated."), SelectedCount, Preview.Selected.Num());
 		}
 		else
 		{
@@ -877,6 +883,26 @@ void FChiffonSettingEditor::RebuildOverlayColors()
 
 void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 {
+	if (bPreviewValid && Setting && Setting->IsFollower() && View == EChiffonMaskView::Selection)
+	{
+		for (const auto& Binding : Preview.FollowBindings)
+		{
+			const auto& V = Binding.Vertices;
+			if (V.Y == INDEX_NONE)
+			{
+				PDI->DrawPoint(OverlayPositions[V.X], FLinearColor::Red, 4, SDPG_Foreground);
+				continue;
+			}
+			const FVector& A = OverlayPositions[V.Y];
+			const FVector& B = OverlayPositions[V.Z];
+			const FVector& C = OverlayPositions[V.W];
+			const FVector Closest = A + (B - A) * Binding.Coordinates.X + (C - A) * Binding.Coordinates.Y;
+			PDI->DrawLine(OverlayPositions[V.X], Closest, FLinearColor::Green, SDPG_Foreground);
+			PDI->DrawLine(A, B, FLinearColor::Yellow, SDPG_Foreground);
+			PDI->DrawLine(B, C, FLinearColor::Yellow, SDPG_Foreground);
+			PDI->DrawLine(C, A, FLinearColor::Yellow, SDPG_Foreground);
+		}
+	}
 	if (ActiveTab == 3 && bShowPhysicsAsset)
 	{
 		DrawCollisionShapes(PDI);
@@ -1090,7 +1116,7 @@ void FChiffonSettingEditor::DrawHud(FCanvas& Canvas)
 		Y += DrawComparison(Canvas, Y + 6.0, Font);
 		Y += 8.0;
 	}
-	if (bPreviewValid && Preview.Selected.IsValidIndex(HoverVertex))
+	if (bPreviewValid && Setting && !Setting->IsFollower() && Preview.Selected.IsValidIndex(HoverVertex))
 	{
 		FNumberFormattingOptions Format;
 		Format.MinimumFractionalDigits = 2;
@@ -1333,6 +1359,12 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 	else if (Deformer->Settings.Contains(Object))
 	{
 		// Only cook inputs are baked into the cooked data; the other motion and collision values are read live.
+		if (Event.GetMemberPropertyName() == GET_MEMBER_NAME_CHECKED(UChiffonSetting, Mode))
+		{
+			RebuildCollisionGroups();
+			if (Object == Setting && Setting->IsFollower()) SetActiveTab(0);
+			if (TabDetails[0]) TabDetails[0]->ForceRefresh();
+		}
 		const FProperty* Member = Event.MemberProperty;
 		if (!Member || FChiffonCooker::IsCookInput(Member))
 		{
@@ -1742,6 +1774,8 @@ FText FChiffonSettingEditor::GetLegendText() const
 	case EChiffonMaskView::Model:
 		return LOCTEXT("LegendModel", "The mesh with its own materials.");
 	case EChiffonMaskView::Selection:
+		if (Setting && Setting->IsFollower())
+			return LOCTEXT("FollowLegend", "Green lines connect the lining to its yellow target faces. Red points are unbound and follow the skin.");
 		return LOCTEXT("LegendSelection", "Orange: simulated. Red: simulated piece without a pinned vertex. Gray: not simulated.");
 	case EChiffonMaskView::SkinWeight:
 		return bPreviewValid && !Preview.SkinWeightBones.IsEmpty()
@@ -2197,6 +2231,7 @@ void FChiffonSettingEditor::SelectSwing(int32 Index, bool bForce)
 	if (NewSetting != Setting || bForce)
 	{
 		Setting = NewSetting;
+		if (Setting && Setting->IsFollower()) { ActiveTab = 0; View = EChiffonMaskView::Selection; }
 		if (Setting)
 		{
 			Setting->SetFlags(RF_Transactional);
@@ -2309,6 +2344,7 @@ void FChiffonSettingEditor::DuplicateSwing(const UChiffonSetting* Source)
 	{
 		// Indices of another character's swings mean nothing here.
 		Swing->CollisionGroups.Reset();
+		Swing->FollowTarget = INDEX_NONE;
 	}
 	Deformer->Settings.Add(Swing);
 	SwingsChanged();
@@ -2907,6 +2943,30 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildSelectionBonesPanel()
 		+ SVerticalBox::Slot().AutoHeight()[SAssignNew(SelectionBonesBox, SVerticalBox)];
 }
 
+TSharedRef<SWidget> FChiffonSettingEditor::BuildFollowTargetMenu()
+{
+	FMenuBuilder Menu(true, nullptr);
+	auto AddTarget = [&](int32 Target, FText Label)
+	{
+		Menu.AddMenuEntry(Label, FText::GetEmpty(), FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([this, Target]()
+		{
+			if (!Setting || Setting->FollowTarget == Target) return;
+			const FScopedTransaction Transaction(LOCTEXT("ChangeFollowTarget", "Change follow target"));
+			Setting->Modify();
+			Setting->FollowTarget = Target;
+			FPropertyChangedEvent Event(FindFProperty<FProperty>(UChiffonSetting::StaticClass(), GET_MEMBER_NAME_CHECKED(UChiffonSetting, FollowTarget)));
+			Setting->PostEditChangeProperty(Event);
+		})));
+	};
+	AddTarget(INDEX_NONE, LOCTEXT("NoFollowTarget", "None"));
+	for (int32 Index = 0; Deformer && Index < Deformer->Settings.Num(); ++Index)
+	{
+		const UChiffonSetting* Card = Deformer->Settings[Index];
+		if (Card && Card != Setting && Card->bEnabled && !Card->IsFollower()) AddTarget(Index, GetSwingName(Index));
+	}
+	return Menu.MakeWidget();
+}
+
 void FChiffonSettingEditor::RebuildCollisionGroups()
 {
 	if (!CollisionGroupsBox)
@@ -2925,7 +2985,7 @@ void FChiffonSettingEditor::RebuildCollisionGroups()
 	];
 	for (int32 Index = 0; Index < Deformer->Settings.Num(); ++Index)
 	{
-		if (Index == SelectedSwing)
+		if (Index == SelectedSwing || !Deformer->Settings[Index] || Deformer->Settings[Index]->IsFollower())
 		{
 			continue;
 		}
@@ -3025,7 +3085,7 @@ void FChiffonSettingEditor::SetActiveTab(int32 Tab)
 	{
 		EndStroke();
 	}
-	ActiveTab = FMath::Clamp(Tab, 0, 3);
+	ActiveTab = Setting && Setting->IsFollower() ? 0 : FMath::Clamp(Tab, 0, 3);
 	UpdateBoneHighlight();
 	// Each step has the view that shows what it edits; the Show buttons still change it.
 	SetView(ActiveTab == 0 ? EChiffonMaskView::Selection : ActiveTab == 1 ? EChiffonMaskView::FinalMask : EChiffonMaskView::Model);
@@ -3060,6 +3120,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 		+ SVerticalBox::Slot().AutoHeight()
 		[
 			SNew(SSegmentedControl<int32>)
+			.Visibility_Lambda([this]() { return Setting && Setting->IsFollower() ? EVisibility::Collapsed : EVisibility::Visible; })
 			.Value_Lambda([this]() { return ActiveTab; })
 			.OnValueChanged_Lambda([this](int32 Tab) { SetActiveTab(Tab); })
 			+ SSegmentedControl<int32>::Slot(0).Text(LOCTEXT("TabRange", "1 Range"))
@@ -3075,6 +3136,16 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
 		[
 			SNew(SSegmentedControl<EChiffonMaskView>)
+			.Visibility_Lambda([this]() { return Setting && Setting->IsFollower() ? EVisibility::Visible : EVisibility::Collapsed; })
+			.Value_Lambda([this]() { return View; })
+			.OnValueChanged_Lambda([this](EChiffonMaskView NewView) { SetView(NewView); })
+			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::Selection).Text(LOCTEXT("FollowBindingsView", "Surface bindings"))
+			+ SSegmentedControl<EChiffonMaskView>::Slot(EChiffonMaskView::Model).Text(LOCTEXT("ViewModel", "Model"))
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SSegmentedControl<EChiffonMaskView>)
+			.Visibility_Lambda([this]() { return Setting && Setting->IsFollower() ? EVisibility::Collapsed : EVisibility::Visible; })
 			.MaxSegmentsPerLine(3)
 			.Value_Lambda([this]() { return View; })
 			.OnValueChanged_Lambda([this](EChiffonMaskView NewView) { SetView(NewView); })
@@ -3102,6 +3173,23 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 			[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight()[TabDetails[0].ToSharedRef()]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SHorizontalBox)
+					.Visibility_Lambda([this]() { return Setting && Setting->IsFollower() ? EVisibility::Visible : EVisibility::Collapsed; })
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)
+					[SNew(STextBlock).Text(LOCTEXT("FollowTarget", "Follow target"))]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SComboButton).OnGetMenuContent_Raw(this, &FChiffonSettingEditor::BuildFollowTargetMenu)
+						.ButtonContent()[SNew(STextBlock).Text_Lambda([this]()
+						{
+							if (Setting && Deformer && Deformer->Settings.IsValidIndex(Setting->FollowTarget))
+								return GetSwingName(Setting->FollowTarget);
+							return LOCTEXT("NoFollowTarget", "None");
+						})]
+					]
+				]
 				+ SVerticalBox::Slot().AutoHeight()[BuildSelectionBonesPanel()]
 			]
 			+ SWidgetSwitcher::Slot()
@@ -3464,6 +3552,7 @@ bool FChiffonSettingEditor::HasIssues() const
 	{
 		return true;
 	}
+	if (Setting && Setting->IsFollower()) return Preview.Unpinned.Contains(true);
 	if (Preview.UnpinnedPieces > 0 && Setting && Setting->MaxDistance > 0.0f)
 	{
 		return true;
@@ -3510,6 +3599,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildIssuesBar()
 					{
 						return FText::GetEmpty();
 					}
+					if (Setting && Setting->IsFollower()) return Status;
 					return FText::Format(LOCTEXT("IssueSummary", "{0} of {1} vertices simulated: {2} pinned, {3} in between, {4} free. Pieces: {5}."),
 						SelectedCount, Preview.Selected.Num(), PinnedCount, PartialCount, FreeCount, Preview.Pieces);
 				})
@@ -3525,7 +3615,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildIssuesBar()
 		[
 			SNew(STextBlock).Text_Lambda([this]()
 			{
-				if (!Cache || Cache->Data.OriginalParticleCount<=0) return FText::GetEmpty();
+				if ((Setting && Setting->IsFollower()) || !Cache || Cache->Data.OriginalParticleCount<=0) return FText::GetEmpty();
 				return FText::Format(LOCTEXT("ProxyParticleSummary", "Simulation particles: {0} / {1} ({2}% reduction)."),
 					FText::AsNumber(Cache->Data.Particles.Num()), FText::AsNumber(Cache->Data.OriginalParticleCount),
 					FText::AsNumber(FMath::RoundToInt(100.f*(1.f-float(Cache->Data.Particles.Num())/Cache->Data.OriginalParticleCount))));
@@ -3551,7 +3641,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildIssuesBar()
 			[this]() { RebuildPreviewCache(); })]
 		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()
 		{
-			return Mesh && Setting && Setting->bPhysicsAssetCollision && !Mesh->GetPhysicsAsset() && !Deformer->PhysicsAsset
+			return Mesh && Setting && !Setting->IsFollower() && Setting->bPhysicsAssetCollision && !Mesh->GetPhysicsAsset() && !Deformer->PhysicsAsset
 				? LOCTEXT("IssueNoPhysicsAssetSet", "The mesh has no physics asset, so the preview has no capsules to collide with. Set Physics Asset (Character, on the left), or the character's own is used in the level.") : FText::GetEmpty();
 		})]
 		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()

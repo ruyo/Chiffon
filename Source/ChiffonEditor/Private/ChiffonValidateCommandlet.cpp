@@ -173,14 +173,17 @@ int32 UChiffonValidateCommandlet::Main(const FString& Params)
 	Mesh = SeamMesh;
 	FChiffonCookVertex Extra; Extra.Position = FVector3f(0,1,0); Extra.MaterialSlot = TEXT("Cloth"); Mesh.Vertices.Add(Extra);
 	Mesh.Triangles.Add(FIntVector(1,2,6));
-	Test(!Cook(), TEXT("non-manifold shared edge is rejected"));
+	// The seam stays unwelded (three faces would meet), so the extra face only meets the first one, flipped: a warning, no bend.
+	Test(Cook() && Data.Triangles.Num() == 3 && Data.Bends.IsEmpty(), TEXT("a flipped third face on a seam keeps the seam apart and gets no bend"));
 	Mesh = SeamMesh; Mesh.Triangles[1] = FIntVector(3,5,4);
 	Test(Cook() && Data.Particles.Num() == 6 && Data.Bends.IsEmpty(), TEXT("same-direction seam stays separate instead of creating a winding error"));
 	Mesh = SeamMesh; Mesh.Triangles[1] = FIntVector(1,2,5);
-	Test(!Cook(), TEXT("inconsistent winding already present in source indices is still rejected"));
+	Test(Cook() && Data.Triangles.Num() == 2 && Data.Bends.IsEmpty(),
+		TEXT("inconsistent winding already present in source indices cooks with a warning and no bend on that edge"));
 	Mesh = SeamMesh; Mesh.Triangles[1] = FIntVector(2,1,5);
 	Mesh.Vertices.Add(Extra); Mesh.Triangles.Add(FIntVector(1,2,6));
-	Test(!Cook(), TEXT("non-manifold edge already present in source indices is still rejected"));
+	Test(Cook() && Data.NonManifoldEdges == 1 && Data.Triangles.Num() == 3 && Data.Bends.IsEmpty(),
+		TEXT("non-manifold edge already present in source indices cooks with a warning and no bend on that edge"));
 	Mesh = SeamMesh; Mesh.Vertices.Add(Extra); Mesh.Triangles.Add(FIntVector(2,1,6));
 	Test(Cook() && Data.Particles.Num() == 7 && Data.NonManifoldEdges == 0 && Data.Triangles.Num() == 3,
 		TEXT("ambiguous three-sided positional edge is not welded or discarded"));

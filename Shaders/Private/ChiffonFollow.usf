@@ -1,0 +1,59 @@
+#include "/Engine/Public/Platform.ush"
+
+struct FFollowBinding
+{
+	int4 Vertices;
+	float4 Coordinates;
+	float NormalOffset;
+	float3 Padding;
+};
+StructuredBuffer<FFollowBinding> Followers;
+StructuredBuffer<float4> Skin;
+RWBuffer<float> OutputPositions;
+RWBuffer<float4> OutputTangents;
+uint NumFollowers;
+uint DispatchStride;
+
+float3 ReadPosition(uint V)
+{
+	return float3(OutputPositions[3*V], OutputPositions[3*V+1], OutputPositions[3*V+2]);
+}
+
+float3 RotateDirection(float3 V, float3 X, float3 N, float3 NewX, float3 NewN)
+{
+	return dot(V, X) * NewX + dot(V, cross(N, X)) * cross(NewN, NewX) + dot(V, N) * NewN;
+}
+
+[numthreads(CHIFFON_FOLLOW_THREADS, 1, 1)]
+void MainCS(uint3 Id : SV_DispatchThreadID)
+{
+	uint I = Id.x + Id.y * DispatchStride;
+	if (I >= NumFollowers) return;
+	FFollowBinding Binding = Followers[I];
+	uint4 V = Binding.Vertices;
+	float3 A = ReadPosition(V.y), AB = ReadPosition(V.z) - A, AC = ReadPosition(V.w) - A;
+	float3 N = cross(AB, AC);
+	float3 SkinAB = Skin[V.z].xyz - Skin[V.y].xyz, SkinAC = Skin[V.w].xyz - Skin[V.y].xyz;
+	float3 SkinN = cross(SkinAB, SkinAC);
+	float3 Position = Skin[V.x].xyz + A - Skin[V.y].xyz;
+	if (dot(N, N) > 1.e-12)
+	{
+		N = normalize(N);
+		float3 X = normalize(AB);
+		Position = A + AB * Binding.Coordinates.x + AC * Binding.Coordinates.y
+			+ X * Binding.Coordinates.z + cross(N, X) * Binding.Coordinates.w + N * Binding.NormalOffset;
+		if (dot(SkinN, SkinN) > 1.e-12)
+		{
+			float3 SkinX = normalize(SkinAB);
+			SkinN = normalize(SkinN);
+			[unroll] for (uint K = 0; K < 2; ++K)
+			{
+				float4 T = OutputTangents[2 * V.x + K];
+				OutputTangents[2 * V.x + K] = float4(RotateDirection(T.xyz, SkinX, SkinN, X, N), T.w);
+			}
+		}
+	}
+	OutputPositions[3 * V.x] = Position.x;
+	OutputPositions[3 * V.x + 1] = Position.y;
+	OutputPositions[3 * V.x + 2] = Position.z;
+}

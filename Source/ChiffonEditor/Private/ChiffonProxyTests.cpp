@@ -23,9 +23,12 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 	UChiffonSetting* Setting=NewObject<UChiffonSetting>(); Setting->MaskLayers.Reset(); Setting->StitchDistance=0;
 	FChiffonMaskLayer Layer; Layer.Source=EChiffonMaskSource::Height; Layer.RangeMin=0; Layer.RangeMax=2; Setting->MaskLayers.Add(Layer);
 	FChiffonCookedData Full,Reduced,Again; FString Error;
+	TestEqual(TEXT("Reduction defaults to 25 percent"),Setting->SimulationReductionPercent,25.f);
+	Setting->bEnableReduction=false;
 	if (!TestTrue(TEXT("Original cooks"),FChiffonCooker::Cook(Mesh,nullptr,{Setting},0,Full,Error))) { AddError(Error); return false; }
-	TestTrue(TEXT("Spacing zero has no binding overhead"),Full.RenderBindingParticles.IsEmpty());
-	Setting->SimulationVertexSpacing=1.5f;
+	TestTrue(TEXT("Reduction off has no binding overhead"),Full.RenderBindingParticles.IsEmpty());
+	Setting->bEnableReduction=true;
+	Setting->SimulationReductionPercent=50;
 	if (!TestTrue(TEXT("Reduced cooks"),FChiffonCooker::Cook(Mesh,nullptr,{Setting},0,Reduced,Error))) { AddError(Error); return false; }
 	TestTrue(TEXT("Interior particles reduced"),Reduced.Particles.Num()<Full.Particles.Num());
 	TestEqual(TEXT("Full render mesh preserved"),Reduced.RenderTriangles.Num(),Full.RenderTriangles.Num());
@@ -49,10 +52,14 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 	if (!Again.RenderBindingParticles.IsEmpty()) { Again.RenderBindingParticles[0].X=999999; TestFalse(TEXT("Invalid bindings rejected"),FChiffonCooker::Validate(Again,Error)); }
 	AddInfo(FString::Printf(TEXT("Proxy particles %d -> %d, faces %d -> %d"),Full.Particles.Num(),Reduced.Particles.Num(),Full.Triangles.Num(),Reduced.Triangles.Num()));
 	// Percentage is a per-swing target, with the same pin and topology protections.
-	Setting->SimulationReductionMode = EChiffonReductionMode::Percentage;
 	Setting->SimulationReductionPercent = 0;
 	TestTrue(TEXT("Zero percent cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Again, Error));
-	TestTrue(TEXT("Zero percent ignores inactive spacing and keeps full mesh"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Full, &Again, 0));
+	TestTrue(TEXT("Zero percent keeps full mesh"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Full, &Again, 0));
+	Setting->SimulationReductionPercent = 100;
+	Setting->bEnableReduction = false;
+	TestTrue(TEXT("Reduction off cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Again, Error));
+	TestTrue(TEXT("Reduction off ignores the kept percentage"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Full, &Again, 0));
+	Setting->bEnableReduction = true;
 	int32 PreviousCount = Full.Particles.Num();
 	for (float Percent : {25.f, 50.f, 100.f})
 	{
@@ -83,9 +90,8 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 	Setting->Selection = Other->Selection = EChiffonSelection::ManualVertices;
 	for (int32 V = 0; V < Side * Side; ++V) { Setting->SelectedVertices.Add(V); Other->SelectedVertices.Add(V + Side * Side); }
 	Setting->SimulationReductionPercent = 25;
-	Other->SimulationReductionMode = EChiffonReductionMode::Distance;
-	Other->SimulationVertexSpacing = 0;
-	TestTrue(TEXT("Mixed reduction modes cook"), FChiffonCooker::Cook(Mesh, nullptr, {Setting, Other}, 0, Reduced, Error));
+	Other->bEnableReduction = false;
+	TestTrue(TEXT("Mixed reduction cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting, Other}, 0, Reduced, Error));
 	TestTrue(TEXT("Mixed reduction validates"), FChiffonCooker::Validate(Reduced, Error));
 	TestEqual(TEXT("First swing reaches its own target"), Reduced.GroupParticleCounts[0], Side * Side * 3 / 4);
 	TestEqual(TEXT("Disabled second swing stays full"), Reduced.GroupParticleCounts[1], Side * Side);
@@ -94,10 +100,7 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 	Setting->Selection = EChiffonSelection::MaterialSections;
 	Setting->SelectedVertices.Reset();
 	Setting->MaskLayers[0].RangeMax = 7.5f;
-	for (EChiffonReductionMode Mode : {EChiffonReductionMode::Distance, EChiffonReductionMode::Percentage})
 	{
-		Setting->SimulationReductionMode = Mode;
-		Setting->SimulationVertexSpacing = 50;
 		Setting->SimulationReductionPercent = 100;
 		Setting->SimulationMaskTolerancePercent = 0;
 		TestTrue(TEXT("Protected gradient cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Full, Error));
@@ -114,7 +117,7 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 		Setting->SimulationMaskTolerancePercent = 0;
 		TestTrue(TEXT("Restored protection cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Again, Error));
 		TestTrue(TEXT("Zero restores original protected result"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Full, &Again, 0));
-		AddInfo(FString::Printf(TEXT("Mask tolerance mode %d: 0%% = %d, 100%% = %d particles"), int32(Mode), Full.Particles.Num(), Reduced.Particles.Num()));
+		AddInfo(FString::Printf(TEXT("Mask tolerance: 0%% = %d, 100%% = %d particles"), Full.Particles.Num(), Reduced.Particles.Num()));
 	}
 
 	return true;

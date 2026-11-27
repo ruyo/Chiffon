@@ -115,6 +115,12 @@ void UChiffonAutomationLibrary::ApplySwingOrder(UChiffonDeformer* Deformer, cons
 		{
 			if (OldToNew.IsValidIndex(Group) && OldToNew[Group] != INDEX_NONE) Groups.AddUnique(OldToNew[Group]);
 		}
+		const int32 Target = OldToNew.IsValidIndex(Swing->FollowTarget) ? OldToNew[Swing->FollowTarget] : INDEX_NONE;
+		if (Target != Swing->FollowTarget)
+		{
+			Swing->Modify();
+			Swing->FollowTarget = Target;
+		}
 		if (Groups != Swing->CollisionGroups)
 		{
 			Swing->Modify();

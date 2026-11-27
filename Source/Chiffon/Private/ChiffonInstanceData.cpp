@@ -20,6 +20,9 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 	Out->OriginalParticleCount = FMath::Max(Cook.OriginalParticleCount, Cook.Particles.Num());
 	Out->Name = Cache.GetName(); Out->RenderToParticle = Cook.RenderToParticle;
 	Out->NormalMapping = Cook.RenderNormalGroups.IsEmpty() ? Cook.RenderToParticle : Cook.RenderNormalGroups;
+	if (!Cook.ValidateFollowers()) return nullptr;
+	for (const auto& Binding : Cook.Followers)
+		if (Binding.Vertices.Y != INDEX_NONE) Out->Followers.Add(Binding);
 	Out->BindingWeights = Cook.RenderBindingWeights;
 	for (const auto& B : Cook.RenderBindingParticles) Out->BindingParticles.Add({uint32(B.X),uint32(B.Y),uint32(B.Z),0});
 	if (!Out->BindingParticles.IsEmpty() && (Out->BindingParticles.Num()!=Out->RenderToParticle.Num() || Out->BindingWeights.Num()!=Out->RenderToParticle.Num())) return nullptr;

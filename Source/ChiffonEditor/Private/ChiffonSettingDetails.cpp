@@ -5,6 +5,7 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "DetailCategoryBuilder.h"
 #include "IDetailPropertyRow.h"
+#include "IDetailGroup.h"
 #include "DetailLayoutBuilder.h"
 #include "DetailWidgetRow.h"
 #include "IPropertyUtilities.h"
@@ -115,10 +116,22 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationReductionMode), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationVertexSpacing), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationReductionPercent), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationMaskTolerancePercent), EPropertyLocation::Advanced);
+	// Reduction: one group whose header is the on/off switch, so the full and reduced mesh can be compared at a click.
+	// Off greys out the values below and keeps them.
+	{
+		IDetailGroup& Reduction = Basic.AddGroup(TEXT("Reduction"), LOCTEXT("ReductionGroup", "Reduction"), false, true);
+		Reduction.HeaderProperty(Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableReduction)));
+		const TAttribute<bool> ReductionOn = TAttribute<bool>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->bEnableReduction; });
+		const FName Rows[] = {
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationReductionPercent),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationMaskTolerancePercent),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReduceStitchedVertices),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReducePinnedVertices),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReduceOpenEdges),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, OpenEdgeMaxTurnAngle),
+		};
+		for (const FName Row : Rows) Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn);
+	}
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);

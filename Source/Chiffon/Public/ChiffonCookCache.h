@@ -86,6 +86,18 @@ struct FChiffonCookTopology
 	void PackDistanceNeighbors(TFunctionRef<bool(uint32, uint32&, float&)> GetDistance);
 };
 
+/** Reference-pose attachment to three render vertices of a simulated card. */
+USTRUCT()
+struct FChiffonFollowBinding
+{
+	GENERATED_BODY()
+	// Destination, then the three source render vertices. Y == INDEX_NONE means unbound.
+	UPROPERTY() FIntVector4 Vertices = FIntVector4(INDEX_NONE, INDEX_NONE, INDEX_NONE, INDEX_NONE);
+	// Barycentric B and C at the closest point, then offsets along unit AB and its in-plane perpendicular.
+	UPROPERTY() FVector4f Coordinates = FVector4f(0, 0, 0, 0);
+	UPROPERTY() float NormalOffset = 0;
+};
+
 USTRUCT(BlueprintType)
 struct CHIFFON_API FChiffonCookedData
 {
@@ -96,6 +108,8 @@ struct CHIFFON_API FChiffonCookedData
 	bool BuildTopology(int32 NumGroups, FChiffonCookTopology& Out) const;
 
 	UPROPERTY() FChiffonCpuSkinData CpuSkin;
+	UPROPERTY() TArray<FChiffonFollowBinding> Followers;
+	bool ValidateFollowers() const;
 	/** INDEX_NONE marks render vertices outside the selected simulation domain. */
 	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> RenderToParticle;
 	/** Optional reduced simulation bindings; empty means original vertex simulation. */

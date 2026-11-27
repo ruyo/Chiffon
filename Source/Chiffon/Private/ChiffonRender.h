@@ -10,6 +10,9 @@
 
 class FSceneInterface;
 
+void AddChiffonFollowPass(FRDGBuilder& Graph, ERHIFeatureLevel::Type Level, ERDGPassFlags Flags, int32 Count,
+	FRDGBufferRef Bindings, FRDGBufferRef Skin, FRDGBufferRef Positions, FRDGBufferRef Tangents);
+
 // Owned by one deformer instance. Render commands retain it until their work completes.
 // All fields below are accessed only on the render thread.
 struct FChiffonRenderState

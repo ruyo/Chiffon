@@ -85,12 +85,13 @@ struct FBodyTree
 	struct FNode { FVector3f Min, Max; int32 Left = INDEX_NONE, Right = INDEX_NONE; TArray<int32> Faces; };
 	const FChiffonCookMesh& Mesh;
 	TArray<FNode> Nodes;
-	explicit FBodyTree(const FChiffonCookMesh& In) : Mesh(In)
+	explicit FBodyTree(const FChiffonCookMesh& In, const TArray<int32>* Groups = nullptr, int32 Group = INDEX_NONE) : Mesh(In)
 	{
 		TArray<int32> Faces;
 		for (int32 I = 0; I < Mesh.Triangles.Num(); ++I)
 		{
 			const FIntVector T = Mesh.Triangles[I];
+			if (Groups && ((*Groups)[T.X] != Group || (*Groups)[T.Y] != Group || (*Groups)[T.Z] != Group)) continue;
 			if (FVector3f::CrossProduct(Mesh.Vertices[T.Y].Position - Mesh.Vertices[T.X].Position, Mesh.Vertices[T.Z].Position - Mesh.Vertices[T.X].Position).SizeSquared() > SMALL_NUMBER) Faces.Add(I);
 		}
 		if (!Faces.IsEmpty()) Build(MoveTemp(Faces));
@@ -120,7 +121,7 @@ struct FBodyTree
 		Nodes[Index].Left = L; Nodes[Index].Right = R;
 		return Index;
 	}
-	void Query(int32 Index, const FVector3f& P, float& Best) const
+	void Query(int32 Index, const FVector3f& P, float& Best, int32& BestFace) const
 	{
 		const FNode& N = Nodes[Index]; float BoxDistance = 0;
 		for (int32 K = 0; K < 3; ++K) BoxDistance += FMath::Square(P[K] - FMath::Clamp(P[K], N.Min[K], N.Max[K]));
@@ -128,12 +129,57 @@ struct FBodyTree
 		for (int32 Face : N.Faces)
 		{
 			const FIntVector T = Mesh.Triangles[Face];
-			Best = FMath::Min(Best, TriangleDistanceSquared(P, Mesh.Vertices[T.X].Position, Mesh.Vertices[T.Y].Position, Mesh.Vertices[T.Z].Position));
+			const float Distance = TriangleDistanceSquared(P, Mesh.Vertices[T.X].Position, Mesh.Vertices[T.Y].Position, Mesh.Vertices[T.Z].Position);
+			if (Distance < Best || (Distance == Best && (BestFace == INDEX_NONE || Face < BestFace)))
+			{
+				Best = Distance;
+				BestFace = Face;
+			}
 		}
-		if (N.Left != INDEX_NONE) { Query(N.Left, P, Best); Query(N.Right, P, Best); }
+		if (N.Left != INDEX_NONE) { Query(N.Left, P, Best, BestFace); Query(N.Right, P, Best, BestFace); }
 	}
-	float Distance(const FVector3f& P) const { float Best = FLT_MAX; Query(0, P, Best); return FMath::Sqrt(Best); }
+	float Distance(const FVector3f& P) const { float Best = FLT_MAX; int32 Face = INDEX_NONE; Query(0, P, Best, Face); return FMath::Sqrt(Best); }
 };
+
+void BindFollowers(const FChiffonCookMesh& Mesh, const TArray<UChiffonSetting*>& Settings, TArray<int32>& Groups,
+	FChiffonCookedData& Out, FChiffonMaskPreview* Preview)
+{
+	TMap<int32, TUniquePtr<FBodyTree>> Trees;
+	for (int32 Vertex = 0; Vertex < Groups.Num(); ++Vertex)
+	{
+		const int32 Group = Groups[Vertex];
+		if (Group == INDEX_NONE || !Settings[Group]->IsFollower()) continue;
+		const UChiffonSetting& Card = *Settings[Group];
+		const int32 Target = Card.FollowTarget;
+		FChiffonFollowBinding Binding;
+		Binding.Vertices.X = Vertex;
+		if (Settings.IsValidIndex(Target) && Settings[Target]->bEnabled && !Settings[Target]->IsFollower())
+		{
+			auto& Tree = Trees.FindOrAdd(Target);
+			if (!Tree) Tree = MakeUnique<FBodyTree>(Mesh, &Groups, Target);
+			float Best = Card.MaxFollowDistance > 0 ? FMath::Square(Card.MaxFollowDistance) : FLT_MAX;
+			int32 Face = INDEX_NONE;
+			if (!Tree->Nodes.IsEmpty()) Tree->Query(0, Mesh.Vertices[Vertex].Position, Best, Face);
+			if (Face != INDEX_NONE)
+			{
+				const FIntVector T = Mesh.Triangles[Face];
+				const FVector A(Mesh.Vertices[T.X].Position), B(Mesh.Vertices[T.Y].Position), C(Mesh.Vertices[T.Z].Position);
+				const FVector N = FVector::CrossProduct(B - A, C - A).GetSafeNormal();
+				const FVector P(Mesh.Vertices[Vertex].Position);
+				const FVector Closest = FMath::ClosestPointOnTriangleToPoint(P, A, B, C);
+				const FVector Bary = FMath::ComputeBaryCentric2D(Closest, A, B, C);
+				const FVector X = (B - A).GetSafeNormal();
+				const FVector Offset = P - Closest;
+				Binding.Vertices = FIntVector4(Vertex, T.X, T.Y, T.Z);
+				Binding.Coordinates = FVector4f(Bary.Y, Bary.Z, FVector::DotProduct(Offset, X), FVector::DotProduct(Offset, FVector::CrossProduct(N, X)));
+				Binding.NormalOffset = FVector::DotProduct(Offset, N);
+			}
+		}
+		Out.Followers.Add(Binding);
+		if (Preview && Preview->FollowCard == &Card) Preview->FollowBindings.Add(Binding);
+		Groups[Vertex] = INDEX_NONE;
+	}
+}
 
 template<typename TConstraint, typename TIndices>
 void ColorConstraints(TArray<TConstraint>& Constraints, int32 ParticleCount, TArray<int32>& Offsets, TIndices Indices)
@@ -239,14 +285,16 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		const UChiffonSetting* S = Settings[G];
 		if (!S) { Error = FString::Printf(TEXT("Null setting at group %d"), G); return false; }
 		// A swing that is turned off keeps its group index but claims no vertices. Its own preview still shows its range.
-		if (!S->bEnabled && !bPreview) continue;
+		if (!S->bEnabled && (!bPreview || (Preview && Preview->FollowCard && Preview->FollowCard != S))) continue;
+		if (S->IsFollower() && (!FMath::IsFinite(S->MaxFollowDistance) || S->MaxFollowDistance < 0))
+		{ Error = TEXT("Invalid maximum follow distance"); return false; }
 		if (!FMath::IsFinite(S->InitialMask) || S->InitialMask < 0 || S->InitialMask > 1 || S->ConnectedComponent < -1 ||
 			!FMath::IsFinite(S->SelectionThreshold) || S->SelectionThreshold < 0 || S->SelectionThreshold > 1)
 		{ Error = TEXT("Invalid selection/mask parameters"); return false; }
 		for (FName Slot : S->MaterialSlots)
 			if (!Mesh.Vertices.ContainsByPredicate([&](const auto& V) { return V.MaterialSlot == Slot && V.bEnabled; }))
 			{ Error = FString::Printf(TEXT("Missing material slot: %s"), *Slot.ToString()); return false; }
-		for (const auto& Layer : S->MaskLayers)
+		if (!S->IsFollower()) for (const auto& Layer : S->MaskLayers)
 		{
 			if (!FMath::IsFinite(Layer.Strength) || Layer.Strength < 0 || Layer.Strength > 1)
 			{ Error = TEXT("Invalid mask layer strength"); return false; }
@@ -320,8 +368,11 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 				Selected[I]=Total>0 && Total>=S->MinSelectionWeight;
 			}
 		}
-		for (int32 I = 0; I < N; ++I) if (Selected[I] && Groups[I] == INDEX_NONE) { Groups[I] = G; ++Out.GroupVertexCounts[G]; }
+		for (int32 I = 0; I < N; ++I) if (Selected[I] && Groups[I] == INDEX_NONE) { Groups[I] = G; if (!S->IsFollower()) ++Out.GroupVertexCounts[G]; }
 	}
+	if (Settings.ContainsByPredicate([](const UChiffonSetting* Card) { return Card->IsFollower(); }))
+		BindFollowers(Mesh, Settings, Groups, Out, Preview);
+	if (bPreview && Preview && Preview->FollowCard) return true;
 	Out.RenderToParticle.Init(INDEX_NONE, N);
 	TMap<uint64, int32> ParticleMap;
 	TArray<TArray<int32>> Members;
@@ -372,6 +423,14 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	TArray<float> Boundary; Boundary.Init(FLT_MAX, Out.Particles.Num());
 	using FQueueEntry = std::pair<float, int32>;
 	std::priority_queue<FQueueEntry, std::vector<FQueueEntry>, std::greater<FQueueEntry>> Queue;
+	int32 InconsistentWindingEdges = 0;
+	// Welded render vertices of a particle with their material slots, so a reported edge can be found in the mesh.
+	auto Describe = [&](int32 P)
+	{
+		FString Vertices;
+		for (int32 V : Members[P]) Vertices += FString::Printf(TEXT("%s%d(%s)"), Vertices.IsEmpty() ? TEXT("") : TEXT(","), V, *Mesh.Vertices[V].MaterialSlot.ToString());
+		return Vertices;
+	};
 	for (uint64 Key : EdgeKeys)
 	{
 		const FEdge& E = Edges[Key];
@@ -382,8 +441,16 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		{
 			if (E.Forward[0] == E.Forward[1])
 			{
-				if (bPreview) continue;
-				Error = TEXT("Adjacent triangles have inconsistent winding"); return false;
+				// A face flipped in the source mesh: the edge keeps its distance constraint but gets no bend, since the two
+				// faces disagree on which side is out. Name the first ones (position, material slots, welded render vertices)
+				// so the faces can be found and fixed in the mesh.
+				if (!bPreview && ++InconsistentWindingEdges <= 20)
+				{
+					const FVector3f PA = Out.Particles[E.A].Position, PB = Out.Particles[E.B].Position;
+					UE_LOG(LogChiffonCook, Warning, TEXT("Inconsistent winding %d: edge (%.3f, %.3f, %.3f)-(%.3f, %.3f, %.3f) gets no bend; ends render %s | %s; opposite render %s | %s"),
+						InconsistentWindingEdges, PA.X, PA.Y, PA.Z, PB.X, PB.Y, PB.Z, *Describe(E.A), *Describe(E.B), *Describe(E.Opposite[0]), *Describe(E.Opposite[1]));
+				}
+				continue;
 			}
 			FChiffonBendConstraint B; B.A = E.A; B.B = E.B; B.C = E.Opposite[E.Forward[0] ? 0 : 1]; B.D = E.Opposite[E.Forward[0] ? 1 : 0];
 			const FVector3f APos = Out.Particles[B.A].Position, BPos = Out.Particles[B.B].Position;
@@ -391,9 +458,24 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 			const FVector3f N1 = FVector3f::CrossProduct(Out.Particles[B.D].Position - APos, BPos - APos).GetSafeNormal();
 			B.RestAngle = FMath::Atan2(FVector3f::DotProduct((BPos - APos).GetSafeNormal(), FVector3f::CrossProduct(N0, N1)), FMath::Clamp(FVector3f::DotProduct(N0, N1), -1.0f, 1.0f)); Out.Bends.Add(B);
 		}
-		else ++Out.NonManifoldEdges;
+		else
+		{
+			// Three or more faces on one edge: every face keeps its distance constraints, but there is no single hinge to bend
+			// around, so the edge gets no bend. The proxy never moves its ends.
+			if (++Out.NonManifoldEdges <= 20 && !bPreview)
+			{
+				FString Opposite;
+				for (int32 P : E.Opposite) Opposite += (Opposite.IsEmpty() ? TEXT("") : TEXT(" | ")) + Describe(P);
+				const FVector3f PA = Out.Particles[E.A].Position, PB = Out.Particles[E.B].Position;
+				UE_LOG(LogChiffonCook, Warning, TEXT("Non-manifold %d: edge (%.3f, %.3f, %.3f)-(%.3f, %.3f, %.3f) has %d faces and gets no bend; ends render %s | %s; opposite render %s"),
+					Out.NonManifoldEdges, PA.X, PA.Y, PA.Z, PB.X, PB.Y, PB.Z, E.Opposite.Num(), *Describe(E.A), *Describe(E.B), *Opposite);
+			}
+		}
 	}
-	if (Out.NonManifoldEdges && !bPreview) { Error = FString::Printf(TEXT("%d non-manifold edges: split/repair selection before cooking"), Out.NonManifoldEdges); return false; }
+	if (InconsistentWindingEdges)
+		UE_LOG(LogChiffonCook, Warning, TEXT("%d edges join faces with inconsistent winding (flipped faces in the mesh); they bend freely. Fix the face orientation in the mesh for a stiffer result."), InconsistentWindingEdges);
+	if (Out.NonManifoldEdges && !bPreview)
+		UE_LOG(LogChiffonCook, Warning, TEXT("%d non-manifold edges (three or more faces on one edge); they get no bend. Split or repair the mesh there for a cleaner result."), Out.NonManifoldEdges);
 	while (!Queue.empty())
 	{
 		const auto [Distance, I] = Queue.top(); Queue.pop(); if (Distance > Boundary[I]) continue;
@@ -475,7 +557,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	}
 	// Painted layers: values for the vertices of this mesh (painted layers without values are skipped).
 	TMap<const FChiffonMaskLayer*, TArray<float>> Painted;
-	for (const UChiffonSetting* S : Settings) for (const FChiffonMaskLayer& Layer : S->MaskLayers)
+	for (const UChiffonSetting* S : Settings) if (!S->IsFollower()) for (const FChiffonMaskLayer& Layer : S->MaskLayers)
 	{
 		TArray<float> Values; int32 Unmatched = 0;
 		const bool bPreviewLayer = Preview && S == Settings.Last();
@@ -855,6 +937,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 bool FChiffonCooker::Validate(const FChiffonCookedData& Data, FString& Error)
 {
 	Error.Reset();
+	if (!Data.ValidateFollowers()) { Error = TEXT("Invalid follower surface binding"); return false; }
 	for (int32 P : Data.RenderToParticle) if (P != INDEX_NONE && !Data.Particles.IsValidIndex(P)) { Error = TEXT("Invalid weld map"); return false; }
 	if (!Data.RenderBindingParticles.IsEmpty())
 	{
@@ -994,6 +1077,25 @@ bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffon
 	FChiffonCookedData Data;
 	if (!Setting) return false;
 	TArray<UChiffonSetting*> Settings;
+	if (Setting->IsFollower())
+	{
+		for (UChiffonSetting* Card : OrderedSettings) Settings.Add(Card);
+		if (Settings.IsEmpty()) Settings.Add(Setting);
+		Out.FollowCard = Setting;
+		if (!Cook(Mesh, Body, Settings, WeldTolerance, Data, Error, true, &Out)) return false;
+		const int32 Count = Mesh.Vertices.Num();
+		Out.Selected.Init(false, Count);
+		Out.Final.Init(1.f, Count);
+		Out.Preset.Init(1.f, Count);
+		Out.SkinWeight.Init(-1.f, Count);
+		Out.Unpinned.Init(false, Count);
+		for (const auto& Binding : Out.FollowBindings)
+		{
+			Out.Selected[Binding.Vertices.X] = true;
+			Out.Unpinned[Binding.Vertices.X] = Binding.Vertices.Y == INDEX_NONE;
+		}
+		return true;
+	}
 	for (UChiffonSetting* Earlier : OrderedSettings)
 	{
 		if (Earlier == Setting) break;

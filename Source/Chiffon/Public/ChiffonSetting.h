@@ -7,10 +7,10 @@
 class USkeletalMesh;
 
 UENUM(BlueprintType)
-enum class EChiffonReductionMode : uint8
+enum class EChiffonCardMode : uint8
 {
-	Distance UMETA(DisplayName="Distance (cm)"),
-	Percentage UMETA(DisplayName="Reduction (%)")
+	Simulate UMETA(DisplayName="Simulate"),
+	Follow UMETA(DisplayName="Follow")
 };
 
 UENUM(BlueprintType)
@@ -172,6 +172,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Name", ToolTip="Name of this swing in the list (Skirt, Ribbon, ...)."))
 	FString SwingName;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Mode", CookInput))
+	EChiffonCardMode Mode = EChiffonCardMode::Simulate;
+
+	bool IsFollower() const { return Mode == EChiffonCardMode::Follow; }
+
+	UPROPERTY(BlueprintReadWrite, Category="Swing", meta=(CookInput))
+	int32 FollowTarget = INDEX_NONE;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category="Swing", meta=(DisplayName="Maximum Follow Distance (cm)", ClampMin="0", CookInput,
+		EditCondition="Mode == EChiffonCardMode::Follow", EditConditionHides, ToolTip="Maximum reference-pose distance to the target surface. 0 searches the entire target. Unbound vertices follow their skin."))
+	float MaxFollowDistance = 0;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Enabled", ToolTip="Off = this swing is not simulated; its vertices follow the skin, or belong to a swing below that also claims them.", CookInput))
 	bool bEnabled = true;
 
@@ -201,7 +213,7 @@ public:
 		EditCondition="Selection == EChiffonSelection::MaskConnectedComponent", EditConditionHides))
 	int32 ConnectedComponent = INDEX_NONE;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Stitch Pieces Within (cm)", ClampMin="0",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Stitch Pieces Within (cm)", ClampMin="0", EditCondition="Mode == EChiffonCardMode::Simulate", EditConditionHides,
 		ToolTip="Separate pieces of this group (for example frills sewn onto a skirt) are tied together where their vertices are closer than this. 0 = pieces move independently."))
 	float StitchDistance = 0.5f;
 
@@ -261,23 +273,34 @@ public:
 		ToolTip="How far a fully free vertex (mask 1) may move away from its skinned position. Mask 0.5 allows half of it."))
 	float MaxDistance = 50;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Simulation Reduction Mode", CookInput,
-		ToolTip="Reduce the simulation mesh by spacing or by a target percentage. Both preserve pinned vertices, boundaries and narrow features."))
-	EChiffonReductionMode SimulationReductionMode = EChiffonReductionMode::Distance;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Simulation Vertex Spacing (cm)", ClampMin="0", ClampMax="50", CookInput,
-		EditCondition="SimulationReductionMode == EChiffonReductionMode::Distance", EditConditionHides,
-		ToolTip="0 keeps the original welded simulation mesh. Larger values reduce interior vertices; pinned vertices, boundaries and narrow features are protected. Render detail is retained using cached surface bindings."))
-	float SimulationVertexSpacing = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Reduction", CookInput,
+		ToolTip="Simulate a reduced mesh, set by the values below. Off simulates every welded vertex and keeps the values for later, so the two can be compared."))
+	bool bEnableReduction = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Simulation Reduction (%)", ClampMin="0", ClampMax="100", CookInput,
-		EditCondition="SimulationReductionMode == EChiffonReductionMode::Percentage", EditConditionHides,
-		ToolTip="Target percentage removed from this swing's original welded particles. 0 = no reduction, 50 = target half remaining, 100 = maximum safe reduction. Protected geometry may prevent reaching the target; see the actual particle count."))
-	float SimulationReductionPercent = 0;
+		ToolTip="Target percentage removed from this swing's original welded particles. 0 = no reduction, 50 = target half remaining, 100 = maximum safe reduction. Pinned vertices, narrow features and, unless the options below allow them, stitched vertices and open edges are protected, so the target may not be reached; see the actual particle count. Render detail is kept through cached surface bindings."))
+	float SimulationReductionPercent = 25;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Mask Difference Tolerance (%)", ClampMin="0", ClampMax="100", CookInput,
-		ToolTip="Higher values allow more reduction across differences in the pin mask. 0 = original protection (maximum mask difference 0.05); 100 = no mask difference limit. Pins, tether anchors, stitches and boundaries remain protected. Applies to both reduction modes."))
+		ToolTip="Higher values allow more reduction across differences in the pin mask. 0 = original protection (maximum mask difference 0.05); 100 = no mask difference limit. Pins and tether anchors remain protected."))
 	float SimulationMaskTolerancePercent = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Reduce Stitched Vertices", CookInput,
+		ToolTip="Let the reduction remove vertices that are stitched to another piece. The stitches move to the remaining vertices, so the pieces stay joined, with fewer stitches. Off keeps every stitched vertex."))
+	bool bReduceStitchedVertices = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Reduce Pinned Vertices", CookInput,
+		ToolTip="Let the reduction remove pinned vertices (mask 0) whose neighbors are all pinned. Pinned render vertices still follow the skin exactly. The pinned vertices next to free ones, which the free cloth hangs from, always stay."))
+	bool bReducePinnedVertices = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Reduce Open Edges", CookInput,
+		ToolTip="Let the reduction remove vertices along open edges (hems, cuts) where the edge is nearly straight. Off keeps every open-edge vertex."))
+	bool bReduceOpenEdges = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Open Edge Max Turn (deg)", ClampMin="0", ClampMax="90", CookInput,
+		EditCondition="bReduceOpenEdges",
+		ToolTip="An open-edge vertex is removed only where the edge turns by this angle or less. Larger values remove more and round off corners."))
+	float OpenEdgeMaxTurnAngle = 20;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Physics Asset", ToolTip="Push the cloth out of the spheres and capsules of the component's physics asset."))
 	bool bPhysicsAssetCollision = true;

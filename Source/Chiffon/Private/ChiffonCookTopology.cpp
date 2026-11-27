@@ -16,6 +16,7 @@ uint32 TopologySignature(const FChiffonCookedData& Cook, const FChiffonCookTopol
 	};
 	HashArray(Cook.RenderToParticle);
 	HashArray(Cook.RenderNormalGroups);
+	for (const auto& Binding : Cook.Followers) Hash = FCrc::TypeCrc32(Binding.Vertices.X, Hash);
 	HashArray(Cook.RenderTriangles);
 	HashArray(Cook.Triangles);
 	HashArray(Cook.BodyTriangles);
@@ -42,6 +43,28 @@ uint32 TopologySignature(const FChiffonCookedData& Cook, const FChiffonCookTopol
 }
 }
 
+bool FChiffonCookedData::ValidateFollowers() const
+{
+	int32 Previous = INDEX_NONE;
+	for (const auto& Binding : Followers)
+	{
+		const auto& V = Binding.Vertices;
+		if (V.X <= Previous || !RenderToParticle.IsValidIndex(V.X) || RenderToParticle[V.X] != INDEX_NONE) return false;
+		Previous = V.X;
+		if (V.Y == INDEX_NONE && V.Z == INDEX_NONE && V.W == INDEX_NONE) continue;
+		if (Binding.Coordinates.ContainsNaN() || !FMath::IsFinite(Binding.NormalOffset) || V.Y == V.Z || V.Y == V.W || V.Z == V.W) return false;
+		int32 Group = INDEX_NONE;
+		for (int32 Source : {V.Y, V.Z, V.W})
+		{
+			if (!RenderToParticle.IsValidIndex(Source) || !Particles.IsValidIndex(RenderToParticle[Source])) return false;
+			const int32 SourceGroup = Particles[RenderToParticle[Source]].Group;
+			if (Group != INDEX_NONE && SourceGroup != Group) return false;
+			Group = SourceGroup;
+		}
+	}
+	return true;
+}
+
 bool FChiffonCookedData::HasRuntimeTopology(int32 NumGroups) const
 {
 	const int64 ExpectedCorners = int64(RenderTriangles.Num()) * 3;
@@ -66,6 +89,8 @@ bool FChiffonCookedData::BuildTopology(int32 NumGroups, FChiffonCookTopology& Ou
 	if (!RenderTriangles.IsEmpty())
 	{
 		if (RenderUV.Num() != RenderToParticle.Num()) return false;
+		TSet<int32> FollowVertices;
+		for (const auto& Binding : Followers) FollowVertices.Add(Binding.Vertices.X);
 		Built.CornerRanges.Init(FIntPoint(0, 0), RenderUV.Num());
 		for (const FIntVector& Triangle : RenderTriangles)
 		{
@@ -75,7 +100,7 @@ bool FChiffonCookedData::BuildTopology(int32 NumGroups, FChiffonCookTopology& Ou
 				const int32 Vertex = Triangle[Corner];
 				if (!RenderToParticle.IsValidIndex(Vertex)) return false;
 				++Built.CornerRanges[Vertex].Y;
-				bUnsimulated &= RenderToParticle[Vertex] == INDEX_NONE;
+				bUnsimulated &= RenderToParticle[Vertex] == INDEX_NONE && !FollowVertices.Contains(Vertex);
 			}
 			if (bUnsimulated) Built.Faces.Emplace(Triangle.X, Triangle.Y, Triangle.Z, 0);
 		}

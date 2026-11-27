@@ -103,6 +103,20 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	for (const UChiffonSetting* Setting : Deformer.Settings)
 	{
 		const int32 Group = Frame.MotionGroups.Num();
+		if (Setting->IsFollower())
+		{
+			// Keep card indices stable without scheduling any work for this slot.
+			Frame.CollisionRules.AddZeroed(GroupCount + 2);
+			Frame.MotionGroups.Emplace(0, 0, 0, 0);
+			Frame.SolverGroups.Emplace(0, 0, 0, 0);
+			Frame.SolverGroups.Emplace(0, 0, 0, 1);
+			Frame.EdgeContacts.Add(0);
+			Frame.ContinuousContacts.Add(0);
+			Frame.ShapeStiffness.Add(1);
+			Frame.TetherSlack.Add(-1);
+			Frame.Thickness.Add(0);
+			continue;
+		}
 		auto& Binding = Groups[Group];
 		if (bBodiesChanged || Binding.Rules.Num() == 0 || Binding.BoneFilter != Setting->CollisionBones)
 		{
@@ -161,6 +175,8 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		}
 		Binding.Rules[0] = Deformer.bAllowUnsimulatedMeshCollision && Setting->bCollideWithBodySections;
 		Binding.Rules[Group + 1] = Setting->bSelfCollision;
+		for (int32 Target : Setting->CollisionGroups)
+			if (Target != Group && Deformer.Settings.IsValidIndex(Target)) Binding.Rules[Target + 1] = !Deformer.Settings[Target]->IsFollower();
 		Frame.CollisionRules.Append(Binding.Rules);
 		Frame.bTriangleCollision |= Binding.Rules.Contains(1u);
 		const auto* Tagged = !Setting->BodyComponentTag.IsNone() && Component.GetOwner() ?

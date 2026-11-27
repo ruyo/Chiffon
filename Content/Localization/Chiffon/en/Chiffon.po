@@ -5760,3 +5760,80 @@ msgctxt "ChiffonSettingEditor,PreviewFailed"
 msgid "Mask preview failed: {0}"
 msgstr "Mask preview failed: {0}"
 
+#. Key:	FollowTarget
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3181)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3181)
+msgctxt "ChiffonSettingEditor,FollowTarget"
+msgid "Follow target"
+msgstr "Follow target"
+
+#. Key:	ChangeFollowTarget
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2954)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2954)
+msgctxt "ChiffonSettingEditor,ChangeFollowTarget"
+msgid "Change follow target"
+msgstr "Change follow target"
+
+#. Key:	NoFollowTarget
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2961)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(2961)
+msgctxt "ChiffonSettingEditor,NoFollowTarget"
+msgid "None"
+msgstr "None"
+
+#. Key:	FollowLegend
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1778)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(1778)
+msgctxt "ChiffonSettingEditor,FollowLegend"
+msgid "Green lines connect the lining to its yellow target faces. Red points are unbound and follow the skin."
+msgstr "Green lines connect the lining to its yellow target faces. Red points are unbound and follow the skin."
+
+#. Key:	FollowSummary
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(790)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(790)
+msgctxt "ChiffonSettingEditor,FollowSummary"
+msgid "{0} of {1} selected vertices bound to the target."
+msgstr "{0} of {1} selected vertices bound to the target."
+
+#. Key:	FollowBindingsView
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3142)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3142)
+msgctxt "ChiffonSettingEditor,FollowBindingsView"
+msgid "Surface bindings"
+msgstr "Surface bindings"
+
+#. Key:	ChiffonSetting:Mode
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:Mode [EnumProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonSetting:Mode [EnumProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonSetting:Mode"
+msgid "Mode"
+msgstr "Mode"
+
+#. Key:	EChiffonCardMode.Simulate
+#. SourceLocation:	/Script/Chiffon.EChiffonCardMode:Simulate [EnumEntry DisplayName meta-data]
+#: /Script/Chiffon.EChiffonCardMode:Simulate [EnumEntry DisplayName meta-data]
+msgctxt "UObjectDisplayNames,EChiffonCardMode.Simulate"
+msgid "Simulate"
+msgstr "Simulate"
+
+#. Key:	EChiffonCardMode.Follow
+#. SourceLocation:	/Script/Chiffon.EChiffonCardMode:Follow [EnumEntry DisplayName meta-data]
+#: /Script/Chiffon.EChiffonCardMode:Follow [EnumEntry DisplayName meta-data]
+msgctxt "UObjectDisplayNames,EChiffonCardMode.Follow"
+msgid "Follow"
+msgstr "Follow"
+
+#. Key:	ChiffonSetting:MaxFollowDistance
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:MaxFollowDistance [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonSetting:MaxFollowDistance [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonSetting:MaxFollowDistance"
+msgid "Maximum Follow Distance (cm)"
+msgstr "Maximum Follow Distance (cm)"
+
+#. Key:	ChiffonSetting:MaxFollowDistance
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:MaxFollowDistance [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonSetting:MaxFollowDistance [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonSetting:MaxFollowDistance"
+msgid "Maximum reference-pose distance to the target surface. 0 searches the entire target. Unbound vertices follow their skin."
+msgstr "Maximum reference-pose distance to the target surface. 0 searches the entire target. Unbound vertices follow their skin."
+

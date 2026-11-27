@@ -33,6 +33,7 @@ struct FChiffonStaticBuffers
 	uint32 EdgeLeafCount = 0, EdgeLeafBase = 1;
 	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
 	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, FaceEdges, UV, Corners, CornerRanges;
+	TRefCountPtr<FRDGPooledBuffer> Followers;
 	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
 };
 
@@ -45,6 +46,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	TSharedPtr<const struct FChiffonCpuSkinData> CpuSkin;
 	uint32 OriginalParticleCount = 0;
 	TArray<FChiffonUInt4> Particles;
+	TArray<FChiffonFollowBinding> Followers;
 	TArray<int32> RenderToParticle;
 	TArray<int32> NormalMapping;
 	TArray<FChiffonUInt4> BindingParticles;

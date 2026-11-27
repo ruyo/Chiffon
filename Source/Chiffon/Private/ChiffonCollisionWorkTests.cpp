@@ -882,11 +882,11 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 	if (!TestEqual(TEXT("Serialized cache format"),Saved->FormatVersion,UChiffonCookCache::CurrentFormatVersion)) return false;
 	AddInfo(FString::Printf(TEXT("Loaded cache before rebuilding: particles=%d original=%d bindings=%d fingerprint=%s"),Saved->Data.Particles.Num(),Saved->Data.OriginalParticleCount,Saved->Data.RenderBindingParticles.Num(),*Saved->Fingerprint));
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	float Spacing=-1;
-	if (FParse::Value(FCommandLine::Get(),TEXT("ChiffonContactSpacing="),Spacing))
+	float Reduction=-1;
+	if (FParse::Value(FCommandLine::Get(),TEXT("ChiffonContactReduction="),Reduction))
 	{
 		Deformer=DuplicateObject<UChiffonDeformer>(Deformer,GetTransientPackage());
-		for (auto& Setting:Deformer->Settings) Setting->SimulationVertexSpacing=Spacing;
+		for (auto& Setting:Deformer->Settings) { Setting->bEnableReduction=Reduction>0; Setting->SimulationReductionPercent=Reduction; }
 		if (!TestTrue(TEXT("Cook callback bound"),UChiffonDeformer::OnCheckCaches.IsBound())) return false;
 		FString Error=UChiffonDeformer::OnCheckCaches.Execute(Deformer,true);
 		if (Error.IsEmpty()) Error=UChiffonDeformer::OnCheckCaches.Execute(Deformer,false);
@@ -922,8 +922,8 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 		AssetFrame.ContinuousContacts = { Setting.bContinuousCollisionDetection ? 1u : 0u };
 		AssetFrame.CollisionRules = { 0, Setting.bSelfCollision ? 1u : 0u, 0 };
 		AssetFrame.bTriangleCollision = Setting.bSelfCollision;
-		AddInfo(FString::Printf(TEXT("Contact profile GPU=%s spacing=%g steps=%d iterations=%d colored=%d shape=%g self=%d CCD=%d edges=%d thickness=%g; deterministic 21cm/1.2s sway; excludes skinning, normals and external/body collision"),
-			*GRHIAdapterName, Setting.SimulationVertexSpacing, Setting.Substeps, AssetFrame.Iterations, AssetFrame.bColored, Setting.ShapeStiffness,
+		AddInfo(FString::Printf(TEXT("Contact profile GPU=%s reduction=%g%% steps=%d iterations=%d colored=%d shape=%g self=%d CCD=%d edges=%d thickness=%g; deterministic 21cm/1.2s sway; excludes skinning, normals and external/body collision"),
+			*GRHIAdapterName, Setting.bEnableReduction ? Setting.SimulationReductionPercent : 0.f, Setting.Substeps, AssetFrame.Iterations, AssetFrame.bColored, Setting.ShapeStiffness,
 			Setting.bSelfCollision, Setting.bContinuousCollisionDetection, EdgeMode, Setting.CollisionThickness));
 	}
 	// Retain the exact welded solver topology, eliminating only the unrelated render vertices.
