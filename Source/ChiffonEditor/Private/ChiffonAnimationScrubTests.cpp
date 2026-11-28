@@ -55,6 +55,15 @@ bool FChiffonAnimationScrubTest::RunTest(const FString& Parameters)
 		Editor.ResetCloth();
 		TestEqual(TEXT("Cloth reset keeps animation time"), Editor.GetAnimationPosition(), 0.5f);
 		TestEqual(TEXT("Cloth reset keeps playback state"), Single->IsPlaying(), bPlaying);
+		for (bool bEnabled : {false, true})
+		{
+			Editor.SetPostProcessEnabled(bEnabled);
+			TestEqual(TEXT("Post process applied to preview"), Editor.PreviewComponent->GetDisablePostProcessBlueprint(), !bEnabled);
+			TestEqual(TEXT("Post process applied to comparison"), Editor.CompareComponent->GetDisablePostProcessBlueprint(), !bEnabled);
+			TestEqual(TEXT("Post process toggle keeps position"), Editor.GetAnimationPosition(), 0.5f);
+			TestEqual(TEXT("Post process toggle keeps playback state"), Single->IsPlaying(), bPlaying);
+			TestEqual(TEXT("Post process toggle keeps sway phase"), Editor.SwayTime, 2.5);
+		}
 		Editor.SetReferencePose(true);
 		TestTrue(TEXT("Reference pose applies to preview"), bool(Editor.PreviewComponent->bForceRefpose));
 		TestTrue(TEXT("Reference pose applies to comparison"), bool(Editor.CompareComponent->bForceRefpose));
@@ -143,6 +152,25 @@ bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Moving model cannot paint reference geometry"), Editor.IsPaintEnabled());
 	Editor.UpdateHover(FVector(0.1, 0.1, 10), -FVector::UpVector);
 	TestFalse(TEXT("Moving model skips reference mesh picking"), Editor.bHover);
+	for (bool bPlaying : {false, true})
+	{
+		Editor.bAnimationPlaying = bPlaying;
+		for (EChiffonClothPreview Mode : {EChiffonClothPreview::Off, EChiffonClothPreview::Simulated, EChiffonClothPreview::SideBySide})
+		{
+			Editor.SetMotionPreview(Mode, Animation, 3.f, 1.5f);
+			TestEqual(TEXT("Cloth mode keeps animation position"), Editor.GetAnimationPosition(), 0.5f);
+			TestEqual(TEXT("Cloth mode keeps playback state"), Single->IsPlaying(), bPlaying);
+			TestEqual(TEXT("Cloth mode keeps sway phase"), Editor.SwayTime, 2.5);
+		}
+		Editor.Comparison.Step = 0;
+		Editor.Comparison.Animation = Animation;
+		FPropertyChangedEvent SolverChanged(UChiffonDeformer::StaticClass()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(UChiffonDeformer, MaxStretchIterations)));
+		Editor.OnObjectPropertyChanged(Editor.Deformer, SolverChanged);
+		TestFalse(TEXT("Solver change stops the comparison"), Editor.Comparison.Active());
+		TestEqual(TEXT("Solver change keeps animation position"), Editor.GetAnimationPosition(), 0.5f);
+		TestEqual(TEXT("Solver change keeps playback state"), Single->IsPlaying(), bPlaying);
+		TestEqual(TEXT("Solver change keeps sway phase"), Editor.SwayTime, 2.5);
+	}
 	for (EChiffonMaskView View : {EChiffonMaskView::FinalMask, EChiffonMaskView::PresetMask, EChiffonMaskView::Layer, EChiffonMaskView::Selection, EChiffonMaskView::SkinWeight})
 	{
 		Editor.SetView(View);

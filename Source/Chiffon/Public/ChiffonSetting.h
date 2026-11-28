@@ -255,7 +255,7 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Allowed Stretch", ClampMin="0", ClampMax="1",
 		ToolTip="How much longer than at rest edges and anchor distances may get. 0.05 = 5%.", EditCondition="bUseTethers"))
-	float MaxStretch = 0.05f;
+	float MaxStretch = 0.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to folding. 0 = folds freely."))
 	float BendStiffness = 1.0f;

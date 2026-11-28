@@ -2,6 +2,7 @@
 #include "MeshAdapter.h"
 #include "Spatial/MeshAABBTree3.h"
 #include "ChiffonAutomationLibrary.h"
+#include "ChiffonPreviewMeshComponent.h"
 #include "ChiffonDeformerInstance.h"
 
 #include "AdvancedPreviewScene.h"
@@ -488,7 +489,7 @@ void FChiffonSettingEditor::Init(EToolkitMode::Type Mode, const TSharedPtr<ITool
 	GEditor->RegisterForUndo(this);
 
 	PreviewScene = MakeShared<FAdvancedPreviewScene>(FPreviewScene::ConstructionValues());
-	PreviewComponent = NewObject<USkeletalMeshComponent>(GetTransientPackage(), NAME_None, RF_Transient);
+	PreviewComponent = NewObject<UChiffonPreviewMeshComponent>(GetTransientPackage(), NAME_None, RF_Transient);
 	PreviewScene->AddComponent(PreviewComponent, FTransform::Identity);
 	PreviewComponent->SetUpdateAnimationInEditor(true);
 	CompareComponent = NewObject<USkeletalMeshComponent>(GetTransientPackage(), NAME_None, RF_Transient);
@@ -939,12 +940,14 @@ void FChiffonSettingEditor::SetMotionPreview(EChiffonClothPreview NewMode, UAnim
 	{
 		bClothInNormalView = NewMode == EChiffonClothPreview::Simulated;
 	}
+	const bool bAnimationChanged = PreviewAnimation != NewAnimation;
 	PreviewAnimation = NewAnimation;
 	bReferencePose = NewAnimation == nullptr;
 	SwayAmplitude = FMath::Max(0.0f, NewSwayAmplitude);
-	bAnimationPlaying = true;
+	if (bAnimationChanged) bAnimationPlaying = true;
 	SetView(EChiffonMaskView::Model);
-	RestartSimulation();
+	if (bAnimationChanged) RestartPreviewAnimation();
+	else ResetCloth();
 }
 
 FVector FChiffonSettingEditor::GetScreenRight() const
@@ -1043,7 +1046,7 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 	if (Viewport && Viewport->GetClient() && !Viewport->GetClient()->IsVisible())
 	{
 		PerformanceHistory.Reset();
-		if (Comparison.Active()) StopComparison(TEXT("Preview hidden. Run comparison again."));
+		if (Comparison.Active()) StopComparison(TEXT("Preview hidden. Run comparison again."), false);
 	}
 	AdvanceComparison();
 	UpdatePreviewGuard();
@@ -1329,7 +1332,7 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 	{
 		return;
 	}
-	if (Comparison.Active() && (Object == Deformer || Object->GetOuter() == Deformer)) StopComparison(TEXT("Settings changed. Run comparison again."));
+	if (Comparison.Active() && (Object == Deformer || Object->GetOuter() == Deformer)) StopComparison(TEXT("Settings changed. Run comparison again."), false);
 	if (Object == Deformer)
 	{
 		const FName Name = Event.GetMemberPropertyName();
@@ -1353,7 +1356,7 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 		else
 		{
 			// Iterations, teleport distance and the physics asset are read when the simulation starts.
-			RestartSimulation();
+			ResetCloth();
 		}
 	}
 	else if (Deformer->Settings.Contains(Object))
@@ -3010,7 +3013,7 @@ void FChiffonSettingEditor::RebuildCollisionGroups()
 					Setting->CollisionGroups.Remove(Index);
 				}
 				// Read when the simulation starts.
-				RestartSimulation();
+				ResetCloth();
 			})
 			[SNew(STextBlock).Text_Lambda([this, Index]() { return GetSwingName(Index); })]
 		];
@@ -3297,11 +3300,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPostProcessNotification()
 				.ToolTipText_Lambda([IsDisabled]() { return IsDisabled() ? LOCTEXT("EnablePostProcessTip", "Enable post process animation blueprint.") : LOCTEXT("DisablePostProcessTip", "Disable post process animation blueprint."); })
 				.OnClicked_Lambda([this, IsDisabled]()
 				{
-					const bool bDisable = !IsDisabled();
-					if (PreviewComponent) PreviewComponent->SetDisablePostProcessBlueprint(bDisable);
-					if (CompareComponent) CompareComponent->SetDisablePostProcessBlueprint(bDisable);
-					RestartSimulation();
-					RedrawPreview();
+					SetPostProcessEnabled(IsDisabled());
 					return FReply::Handled();
 				})
 				[
@@ -3394,10 +3393,12 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 				})
 				.OnObjectChanged_Lambda([this](const FAssetData& Asset)
 				{
-					PreviewAnimation = Cast<UAnimationAsset>(Asset.GetAsset());
+					UAnimationAsset* NewAnimation = Cast<UAnimationAsset>(Asset.GetAsset());
+					if (PreviewAnimation == NewAnimation) return;
+					PreviewAnimation = NewAnimation;
 					bAnimationPlaying = true;
 					UpdateMotionPreview();
-					RestartSimulation();
+					RestartPreviewAnimation();
 				})
 			]
 		]
@@ -3451,7 +3452,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 				bClothInNormalView = State == ECheckBoxState::Checked;
 				ClothPreview = bClothInNormalView ? EChiffonClothPreview::Simulated : EChiffonClothPreview::Off;
 				UpdateMotionPreview();
-				RestartSimulation();
+				ResetCloth();
 			})
 			[SNew(STextBlock).Text(LOCTEXT("ClothOn", "With Cloth"))]
 		]
@@ -3464,7 +3465,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 			{
 				ClothPreview = bSideBySide ? EChiffonClothPreview::SideBySide : (bClothInNormalView ? EChiffonClothPreview::Simulated : EChiffonClothPreview::Off);
 				UpdateMotionPreview();
-				RestartSimulation();
+				ResetCloth();
 			})
 			+ SSegmentedControl<bool>::Slot(false).Text(LOCTEXT("ViewNormal", "Normal"))
 				.ToolTip(LOCTEXT("ViewNormalTip", "One model. Turn on With Cloth to simulate it."))
@@ -3764,14 +3765,17 @@ FReply FChiffonSettingEditor::ToggleSolverComparison()
 	return FReply::Handled();
 }
 
-void FChiffonSettingEditor::StopComparison(const FString& Message)
+void FChiffonSettingEditor::StopComparison(const FString& Message, bool bRestoreStart)
 {
 	if (auto* Instance = Comparison.Instance.Get()) Instance->SetPreviewComparison(0, INDEX_NONE);
 	Comparison.Step = INDEX_NONE;
 	Comparison.Status = Message;
-	SwayTime = Comparison.SwayStart;
-	if (PreviewAnimation == Comparison.Animation.Get() && PreviewComponent)
-		if (auto* Single = PreviewComponent->GetSingleNodeInstance()) Single->SetPosition(Comparison.AnimationStart, false);
+	if (bRestoreStart)
+	{
+		SwayTime = Comparison.SwayStart;
+		if (PreviewAnimation == Comparison.Animation.Get() && PreviewComponent)
+			if (auto* Single = PreviewComponent->GetSingleNodeInstance()) Single->SetPosition(Comparison.AnimationStart, false);
+	}
 	UpdatePreviewPlayback();
 }
 
@@ -3788,7 +3792,7 @@ void FChiffonSettingEditor::AdvanceComparison()
 		Comparison.SwayAmount != SwayAmplitude || Comparison.SwaySpeed != SwayPeriod ||
 		Comparison.RequestedMode != Deformer->SolverMode || Comparison.RequestedQueue != Deformer->AsyncCompute)
 	{
-		StopComparison(TEXT("Preview changed. Run comparison again."));
+		StopComparison(TEXT("Preview changed. Run comparison again."), false);
 		return;
 	}
 	if (Comparison.LastTick != MAX_uint64 && Comparison.Step < Comparison.End) ++Comparison.Step;

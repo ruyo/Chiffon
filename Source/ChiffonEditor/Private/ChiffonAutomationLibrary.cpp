@@ -312,8 +312,7 @@ FChiffonPreviewOptions UChiffonAutomationLibrary::ConfigurePreview(UChiffonDefor
 	Editor->bShowPerformance = Options.bCollectPerformance;
 	Editor->bAutoDisableHeavyCloth = Options.bAutoDisableHeavyCloth;
 	if (!Options.bCollectPerformance) Editor->PerformanceHistory.Reset();
-	Editor->PreviewComponent->SetDisablePostProcessBlueprint(!Options.bPostProcessEnabled);
-	Editor->CompareComponent->SetDisablePostProcessBlueprint(!Options.bPostProcessEnabled);
+	Editor->SetPostProcessEnabled(Options.bPostProcessEnabled);
 	Editor->SetView(EChiffonMaskView::Model);
 	if (UAnimSingleNodeInstance* Single = bSeek ? Editor->PreviewComponent->GetSingleNodeInstance() : nullptr)
 	{

@@ -62,7 +62,7 @@ public:
 
 	/** Use the first available stretch sweep for unilateral constraints spanning several surface edges. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Coarse-to-Fine Stretch", ToolTip="Budgets of 2, 4 and 8 unlock one, two and three coarse mesh levels. Solve each once, coarsest first, distributing displacements over the surface. Remaining sweeps solve adjacent edges using the same stretch allowance."))
-	bool bCoarseToFineStretch = false;
+	bool bCoarseToFineStretch = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="-1", ClampMax="32", DisplayName="Physics Asset Push-Out Iterations", ToolTip="-1 checks spheres and capsules during pin, stretch and contact correction as before. 0 disables their push-out. A positive value runs up to this many sweeps after stretch per solver iteration; the final render surface still gets one contact check."))
 	int32 CapsulePushOutIterations = -1;

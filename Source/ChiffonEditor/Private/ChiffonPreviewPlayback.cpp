@@ -66,7 +66,21 @@ void FChiffonSettingEditor::SeekAnimation(float Fraction)
 	}
 }
 
-void FChiffonSettingEditor::RestartSimulation()
+void FChiffonSettingEditor::SetPostProcessEnabled(bool bEnabled)
+{
+	bool bChanged = false;
+	for (USkeletalMeshComponent* Component : {PreviewComponent.Get(), CompareComponent.Get()})
+	{
+		if (Component && Component->GetDisablePostProcessBlueprint() == bEnabled)
+		{
+			Component->SetDisablePostProcessBlueprint(!bEnabled);
+			bChanged = true;
+		}
+	}
+	if (bChanged) ResetCloth();
+}
+
+void FChiffonSettingEditor::RestartPreviewAnimation()
 {
 	SwayTime = 0.0;
 	if (UAnimSingleNodeInstance* Single = PreviewComponent ? PreviewComponent->GetSingleNodeInstance() : nullptr)

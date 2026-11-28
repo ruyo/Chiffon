@@ -161,7 +161,8 @@ private:
 	void UpdateMotionPreview();
 	void RedrawPreview();
 	FVector GetScreenRight() const;
-	void RestartSimulation();
+	void RestartPreviewAnimation();
+	void SetPostProcessEnabled(bool bEnabled);
 	void ResetCloth();
 	float GetPreviewFOV() const;
 	void SetPreviewFOV(float Degrees);
@@ -251,7 +252,7 @@ private:
 	FChiffonComparison Comparison;
 	bool bShowWaits = false;
 	void AdvanceComparison();
-	void StopComparison(const FString& Message);
+	void StopComparison(const FString& Message, bool bRestoreStart = true);
 	double DrawComparison(FCanvas& Canvas, double Y, const UFont* Font) const;
 	int32 GraphRangeMs = 20;
 	static constexpr double PerformanceHistorySeconds = 5.0;
