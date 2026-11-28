@@ -114,6 +114,9 @@ class FChiffonPublishCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int>, CpuMapping)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, CpuBinding)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, CpuWeights)
+		SHADER_PARAMETER(uint32, HasCpuBindingOffsets)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, CpuBindingOffsets)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, CpuTargets)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float>, OutputPositions)
 	END_SHADER_PARAMETER_STRUCT()
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return SupportsChiffonShaders(P.Platform); }
@@ -285,7 +288,14 @@ TSharedPtr<FChiffonEarlySkin> CacheEarlySkin(FRDGBuilder& Graph, const FSkeletal
 		if (Particle.X >= Count || Representatives[Particle.X]) return nullptr;
 		Representatives[Particle.X] = true;
 	}
-	Source->ParticleCount = Data.Particles.Num();
+	// Remeshed particles take their skin target from three render vertices: those are skinned early too.
+	uint32 EarlyCount = Data.Particles.Num();
+	for (const auto& Vertices : Data.ParticleSkinVertices) for (int32 K = 0; K < 3; ++K)
+	{
+		if (Vertices[K] >= Count) return nullptr;
+		if (!Representatives[Vertices[K]]) { Representatives[Vertices[K]] = true; ++EarlyCount; }
+	}
+	Source->ParticleCount = EarlyCount;
 	TArray<FUintVector2> Indices;
 	Indices.SetNumUninitialized(Count);
 	uint32 ParticleIndex = 0, OtherIndex = Source->ParticleCount;
@@ -342,7 +352,8 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 		&& A.Capsules == B.Capsules && A.CollisionRules == B.CollisionRules && A.ShapeStiffness == B.ShapeStiffness
 		&& A.Thickness == B.Thickness && A.TetherSlack == B.TetherSlack && A.EdgeContacts == B.EdgeContacts
 		&& A.ContinuousContacts == B.ContinuousContacts && A.bColored == B.bColored && A.Iterations == B.Iterations
-		&& A.MaxUpdatesPerFrame == B.MaxUpdatesPerFrame && A.TeleportDistance == B.TeleportDistance && A.bLargeEdgeCandidateLists == B.bLargeEdgeCandidateLists;
+		&& A.bCoarseToFineStretch == B.bCoarseToFineStretch && A.MaxStretchIterations == B.MaxStretchIterations && A.CapsulePushOutIterations == B.CapsulePushOutIterations
+		&& A.MeshPushOutIterations == B.MeshPushOutIterations && A.MaxUpdatesPerFrame == B.MaxUpdatesPerFrame && A.TeleportDistance == B.TeleportDistance && A.bLargeEdgeCandidateLists == B.bLargeEdgeCandidateLists;
 }
 
 namespace
@@ -687,6 +698,14 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 			P->CpuMapping = Read(Buffers.Mapping);
 			P->CpuBinding = Read(Buffers.BindingParticles);
 			P->CpuWeights = Read(Buffers.BindingWeights);
+			P->HasCpuBindingOffsets = !Job->Data->BindingOffsets.IsEmpty();
+			P->CpuBindingOffsets = Read(Buffers.BindingOffsets);
+			TArray<FVector4f> Targets;
+			Targets.Reserve(FMath::Max(1, CPU->Targets.Num()));
+			for (const FVector3f& Target : CPU->Targets) Targets.Emplace(Target, 1);
+			if (Targets.IsEmpty()) Targets.Emplace(0, 0, 0, 0);
+			P->CpuTargets = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.CpuTargets"), sizeof(FVector4f),
+				Targets.Num(), Targets.GetData(), Targets.Num()*sizeof(FVector4f)));
 		}
 		else
 		{

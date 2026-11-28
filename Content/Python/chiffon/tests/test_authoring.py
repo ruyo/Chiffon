@@ -36,7 +36,10 @@ class ChiffonAuthoringTests(ToolCallTestCase):
 
     def test_discovery_and_skills(self):
         schema = json.loads(unreal.ToolsetRegistry.get_toolset_json_schema(ChiffonTools))
-        self.assertEqual(len(schema['tools']), 11)
+        self.assertEqual({tool['name'].removeprefix('chiffon.tools.ChiffonTools.') for tool in schema['tools']}, {
+            'add_swing', 'duplicate_swing', 'move_swing', 'remove_swing', 'get_state', 'rebuild',
+            'get_diagnostics', 'get_preview', 'configure_preview', 'reset_cloth', 'get_performance',
+        })
         result = unreal.ToolsetRegistry.execute_tool('ToolsetRegistry.AgentSkillToolset', 'ListSkills', '{}')
         self.assertFalse(result.get_editor_property('error'))
         paths = [path for path in json.loads(result.get_editor_property('value'))['returnValue'] if path.startswith('/Chiffon/')]
@@ -45,7 +48,9 @@ class ChiffonAuthoringTests(ToolCallTestCase):
         self.assertFalse(result.get_editor_property('error'))
         skills = json.loads(result.get_editor_property('value'))['returnValue']
         tuning = next(value['instructions'] for key, value in skills.items() if 'Tuning' in key)
-        for content in ['実効範囲', '連続衝突', 'リボン', 'フリル', '完全固定']:
+        optimization = next(value['instructions'] for key, value in skills.items() if 'Optimization' in key)
+        self.assertIn('CPUソルバ時間', optimization)
+        for content in ['追従先', '実効範囲', '連続衝突', 'リボン', 'フリル', '完全固定']:
             self.assertIn(content, tuning)
 
     def test_management_through_registry(self):
@@ -70,6 +75,28 @@ class ChiffonAuthoringTests(ToolCallTestCase):
         self.dispatch('remove_swing', dict(args, swing=self.ref(a)))
         self.dispatch('remove_swing', dict(args, swing=copy_ref))
         self.assertEqual(list(self.deformer.get_editor_property('settings')), [])
+
+    def test_follow_diagnostics_and_target_identity(self):
+        self.deformer.set_editor_property('mesh', self.mesh)
+        lining, disabled, driver = self.add(), self.add(), self.add()
+        lining.set_editor_property('mode', unreal.ChiffonCardMode.FOLLOW)
+        lining.set_editor_property('selection', unreal.ChiffonSelection.MANUAL_VERTICES)
+        lining.set_editor_property('selected_vertices', [0, 1, 2])
+        lining.set_editor_property('follow_target', 2)
+        disabled.set_editor_property('enabled', False)
+        args = {'deformer': self.ref(self.deformer)}
+        before = self.dispatch('get_state', args)
+        stats = self.dispatch('get_diagnostics', dict(args, lod=0))['swings'][0]
+        self.assertEqual(stats['boundFollowVertices'], 3)
+        self.assertEqual(stats['unboundFollowVertices'], 0)
+        self.assertEqual(self.dispatch('get_state', args), before)
+        self.dispatch('move_swing', dict(args, swing=self.ref(driver), new_index=1))
+        self.assertEqual(lining.get_editor_property('follow_target'), 1)
+        self.dispatch('remove_swing', dict(args, swing=self.ref(driver)))
+        self.assertEqual(lining.get_editor_property('follow_target'), -1)
+        stats = self.dispatch('get_diagnostics', dict(args, lod=0))['swings'][0]
+        self.assertEqual(stats['unboundFollowVertices'], stats['effectiveVertices'])
+        self.assertEqual(stats['unboundFollowVertices'], 3)
 
     def test_management_errors_do_not_change_list(self):
         a = self.add()

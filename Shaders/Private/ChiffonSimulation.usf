@@ -30,10 +30,20 @@ uint GroupCount;
 uint HashMask;
 uint CountContacts;
 uint ContactIteration;
+uint AdaptiveStretch;
+uint StretchSweep;
+uint CapsuleSweeps;
+RWStructuredBuffer<uint> StretchActivity;
 uint HasRenderBindings;
 StructuredBuffer<int> NormalMapping;
 StructuredBuffer<uint4> BindingParticles;
 StructuredBuffer<float4> BindingWeights;
+// Remesh: render detail turns with its bound triangle, and particles take their skin target from three render vertices.
+uint HasBindingOffsets;
+StructuredBuffer<float4> BindingOffsets;
+uint HasParticleSkin;
+StructuredBuffer<uint4> ParticleSkinVertices;
+StructuredBuffer<float4> ParticleSkinWeights;
 uint StableContacts;
 StructuredBuffer<uint> ContactCacheMotionRead;
 uint ContactCacheCapacity;
@@ -147,6 +157,24 @@ RWStructuredBuffer<float4> Corrections;
 RWBuffer<float> OutputPositions;
 
 float4 GroupParams(uint P) { return Groups[Meta[P].y * 2 + 1]; }
+// A particle's skin target. A remeshed particle lies on a source triangle and blends its three render vertices.
+float4 ParticleSkin(uint P)
+{
+	if (HasParticleSkin == 0) return SkinPositions[Meta[P].x];
+	uint3 V = ParticleSkinVertices[P].xyz;
+	float3 W = ParticleSkinWeights[P].xyz;
+	return float4(W.x * SkinPositions[V.x].xyz + W.y * SkinPositions[V.y].xyz + W.z * SkinPositions[V.z].xyz, 1);
+}
+// Reference frame of a triangle: along its first edge, across it, along its normal. False when degenerate.
+bool TriangleFrame(float3 A, float3 B, float3 C, out float3x3 Frame)
+{
+	float3 E = B - A, N = cross(E, C - A);
+	Frame = (float3x3)0;
+	if (dot(E, E) < 1.e-12 || dot(N, N) < 1.e-16) return false;
+	E = normalize(E); N = normalize(N);
+	Frame = float3x3(E, cross(N, E), N);
+	return true;
+}
 float Mask(uint P) { return asfloat(Meta[P].z); }
 // Shape = 1 is kinematic. Below 1, compliant springs stiffen toward the skin pose.
 bool FollowsSkin(uint P) { return ShapeStiffness[Meta[P].y] >= 1; }
@@ -230,7 +258,7 @@ float3 ApplyTether(uint P, float3 X)
 
 // Time = 0 previous frame, 1 this frame: capsules are interpolated to the substep being solved.
 float ContactMargin(uint P) { return min(CapsuleMargins[Meta[P].y],0.25*PinDistances[P]); }
-float3 PushCapsules(uint P, float3 X, float3 AnchorPosition, float Time)
+float3 ProjectCapsules(uint P, float3 X, float3 AnchorPosition, float Time)
 {
 	float4 Motion = MotionGroups[Meta[P].y];
 	for (uint J = 0; J < uint(Motion.w); ++J)
@@ -261,6 +289,16 @@ float3 PushCapsules(uint P, float3 X, float3 AnchorPosition, float Time)
 		}
 	}
 	return X;
+}
+
+// Legacy projections remain interleaved. An explicit budget is spent in pass 48.
+float3 PushCapsules(uint P, float3 X, float3 Center, float Time)
+{
+#if CJ_PASS == 6
+	return CapsuleSweeps == 0 ? X : ProjectCapsules(P, X, Center, Time);
+#else
+	return CapsuleSweeps == 0xffffffffu ? ProjectCapsules(P, X, Center, Time) : X;
+#endif
 }
 
 float3 RenderPosition(uint V)
@@ -307,7 +345,13 @@ float3 ClosestTriangle(float3 X, float3 A, float3 B, float3 C)
 
 // These two paths either store edge corrections in a buffer or consume them immediately.
 // Use identical arithmetic at the storage boundary, including when DXC inlines the fused path.
-#if CJ_PASS == 18 || CJ_PASS == 29 || CJ_PASS == 37
+#if CJ_PASS == 18 || CJ_PASS == 29 || CJ_PASS == 30 || CJ_PASS == 37 || CJ_PASS == 49
+bool StretchSweepActive()
+{
+	if (AdaptiveStretch == 0 || StretchSweep == 0) return true;
+	return StretchActivity[StretchSweep] != 0;
+}
+
 bool ComputeStrainDelta(float3 Edge, float RestLength, float Slack, float WeightSum, out float3 Delta)
 {
 	precise float Length = length(Edge);
@@ -323,6 +367,7 @@ bool ComputeStrainDelta(float3 Edge, float RestLength, float Slack, float Weight
 #if CJ_PASS == 30 || CJ_PASS == 37
 float3 GatherStrainPosition(uint Particle, float3 Source, float3 Sum, float Count)
 {
+	if (AdaptiveStretch && Count == 0) return Source;
 	float3 Center = Anchor(Particle);
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(Particle).w);
 	precise float3 Gathered = Source + Sum / max(1.0, Count);
@@ -498,7 +543,7 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 		float3 Delta=X-Q;
 		float D=length(Delta);
 		if(D>=Radius || Radius-D<=Best) continue;
-		float3 Ref=SkinPositions[Meta[I].x].xyz;
+		float3 Ref=ParticleSkin(I).xyz;
 		float3 RestOffset=F.x>=NumVertices ? Ref-ClosestTriangle(Ref,A,B,C) : Ref-ClosestTriangle(Ref,SkinPositions[F.x].xyz,SkinPositions[F.y].xyz,SkinPositions[F.z].xyz);
 		if (F.w==G+1)
 		{
@@ -533,7 +578,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #endif
 #if CJ_PASS == 0 // Gather representative skin targets. Initialize Verlet history once.
 	if (I >= NumParticles) return;
-	float4 Target = SkinPositions[Meta[I].x];
+	float4 Target = ParticleSkin(I);
 	Targets[I] = Target;
 	// Also runs on frames with no fixed tick: switching to 1 clears old motion immediately.
 	if (FollowsSkin(I)) { Positions[I] = Target; PreviousPositions[I] = Target; PreviousOffsets[I] = 0; LastTargets[I] = Target; }
@@ -675,10 +720,48 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float3 DLambda = (-Value - Alpha * ShapeLambdas[LI].xyz) / (1 + Alpha);
 	ShapeLambdas[LI] += float4(DLambda, 0);
 	Positions[I] = float4(ProjectPin(I, Positions[I].xyz + DLambda, Center), 1);
-#elif CJ_PASS == 37 // Same two Jacobi strain sweeps without the per-constraint correction buffer.
+#elif CJ_PASS == 49 // Solve upper distance bounds on coarse vertices using a common position snapshot.
+	if (I >= NumParticles) return;
+	uint4 R = Ranges[RangeStart + I];
+	float3 Sum = 0;
+	float TotalWeight = 0;
+	float W = InvMass(I), Slack = TetherSlack[Meta[I].y];
+	if (Active(I) && W > 0 && Slack >= 0)
+	for (uint K = 0; K < R.w; ++K)
+	{
+		uint Entry = R.z + 2 * K;
+		uint Other = Adjacency[Entry];
+		float3 Delta;
+		if (ComputeStrainDelta(StrainPositions[Other].xyz - StrainPositions[I].xyz,
+			asfloat(Adjacency[Entry + 1]), Slack, W + InvMass(Other), Delta))
+		{
+			// Prioritize larger relative violations when several coarse directions pull on this vertex.
+			float Strain = length(Delta) * (W + InvMass(Other)) / max(asfloat(Adjacency[Entry + 1]), 1.e-6);
+			Sum += Strain * W * Delta;
+			TotalWeight += Strain;
+		}
+	}
+	Positions[I] = float4(Sum / max(1.e-12, TotalWeight), 0);
+#elif CJ_PASS == 50 // Interpolate displacements, preserving each fine vertex's folded position.
+	if (I >= NumParticles || !Active(I) || InvMass(I) <= 0) return;
+	uint4 R = Ranges[RangeStart + I];
+	float3 Delta = 0;
+	for (uint K = 0; K < R.y; ++K)
+	{
+		uint Entry = R.x + 2 * K;
+		Delta += asfloat(Adjacency[Entry + 1]) * StrainPositions[Adjacency[Entry]].xyz;
+	}
+	if (any(Delta != 0))
+	{
+		float3 Center = Anchor(I);
+		float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
+		float3 Corrected = PushCapsules(I, Positions[I].xyz + Delta, Center, Time);
+		Positions[I] = float4(ProjectPin(I, Corrected, Center), 1);
+	}
+#elif CJ_PASS == 37 // Jacobi strain sweep without the per-constraint correction buffer.
 	if (I >= NumParticles) return;
 	float4 Source = StrainPositions[I];
-	if (!Active(I)) { Positions[I] = Source; return; }
+	if (!Active(I) || !StretchSweepActive()) { Positions[I] = Source; return; }
 	uint4 R = Ranges[I];
 	precise float3 Sum = 0;
 	float Count = 0;
@@ -701,6 +784,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		Sum += Correction;
 		Count += 1;
 	}
+	if (AdaptiveStretch && Count > 0) InterlockedOr(StretchActivity[StretchSweep + 1], 1u);
 	Positions[I] = float4(GatherStrainPosition(I, Source.xyz, Sum, Count), 1);
 #elif CJ_PASS == 39 // Distance-only shape gather, preserving the reference correction order.
 	if (I >= NumParticles || !Active(I)) return;
@@ -711,6 +795,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	if (I >= NumParticles || !Active(I)) return;
 	uint4 R = Ranges[I];
 #if CJ_PASS == 30
+	if (!StretchSweepActive()) return;
 	precise float3 Sum = 0;
 #else
 	float3 Sum = 0;
@@ -728,6 +813,17 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
 	float3 X = InvMass(I) > 0 ? PushCapsules(I, ApplyTether(I, Positions[I].xyz), Center, Time) : Center;
 	Positions[I] = float4(ProjectPin(I, X, Center), 1);
+#elif CJ_PASS == 48 // Dedicated sphere/capsule budget after the other constraints.
+	if (I >= NumParticles || !Active(I) || InvMass(I) == 0) return;
+	float3 Center = Anchor(I), X = Positions[I].xyz;
+	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
+	for (uint Sweep = 0; Sweep < CapsuleSweeps; ++Sweep)
+	{
+		float3 Next = ProjectPin(I, ProjectCapsules(I, X, Center, Time), Center);
+		if (all(Next == X)) break;
+		X = Next;
+	}
+	Positions[I] = float4(X, 1);
 #elif CJ_PASS == 47 // Passes 3, 5, 23 and 11 in one dispatch. Reads StrainPositions, writes Positions (a separate buffer).
 	if (I >= NumParticles) return;
 	if (!Active(I)) { Positions[I] = StrainPositions[I]; return; }
@@ -765,9 +861,21 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	if (HasRenderBindings != 0)
 	{
 		uint3 B=BindingParticles[I].xyz; float4 W=BindingWeights[I];
-		float3 Offset=0;
+		float3 Offset=0, Moves[3];
 		[unroll] for (uint K=0; K<3; ++K)
-			Offset += W[K]*lerp(PreviousOffsets[B[K]].xyz,Positions[B[K]].xyz-LastTargets[B[K]].xyz,InterpolationAlpha);
+		{
+			Moves[K] = lerp(PreviousOffsets[B[K]].xyz,Positions[B[K]].xyz-LastTargets[B[K]].xyz,InterpolationAlpha);
+			Offset += W[K]*Moves[K];
+		}
+		// Remesh: the vertex's detail (its offset from the bound point) turns as its triangle turns away from the skin.
+		float3 Detail = HasBindingOffsets != 0 ? BindingOffsets[I].xyz : 0;
+		if (any(Detail != 0))
+		{
+			float3 SA=LastTargets[B.x].xyz, SB=LastTargets[B.y].xyz, SC=LastTargets[B.z].xyz;
+			float3x3 SkinFrame, SimFrame;
+			if (TriangleFrame(SA,SB,SC,SkinFrame) && TriangleFrame(SA+Moves[0],SB+Moves[1],SC+Moves[2],SimFrame))
+				Offset += mul(Detail, SimFrame) - mul(Detail, SkinFrame);
+		}
 		float3 Center=SkinPositions[I].xyz;
 		float Limit=W.w*GroupParams(P).z;
 		Offset*=min(1.,Limit/max(length(Offset),1.e-8));
@@ -934,6 +1042,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #elif CJ_PASS == 18 || CJ_PASS == 29 // Strain limit, one color of distance constraints: shorten edges longer than rest x (1 + Allowed Stretch).
 	// Runs after the pins and capsules of each iteration, so a few iterations still end with no edge far beyond the limit.
 	if (I >= RangeCount) return;
+	if (!StretchSweepActive()) return;
 #if CJ_PASS == 29
 	uint CI=I;
 	[unroll] for (uint K=0; K<4; ++K) Corrections[CI*4+K]=0;
@@ -950,6 +1059,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float3 XA = Positions[A].xyz, XB = Positions[B].xyz;
 	float3 Delta;
 	if (!ComputeStrainDelta(XA - XB, C.Rest.x, Slack, WA + WB, Delta)) return;
+	if (AdaptiveStretch) InterlockedOr(StretchActivity[StretchSweep + 1], 1u);
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(A).w);
 #if CJ_PASS == 29
 	Corrections[CI*4]=float4(-WA*Delta,1);

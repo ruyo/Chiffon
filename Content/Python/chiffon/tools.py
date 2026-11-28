@@ -33,7 +33,7 @@ class ChiffonTools(unreal.ToolsetDefinition):
     @toolset_registry.tool_call
     @staticmethod
     def remove_swing(deformer: unreal.ChiffonDeformer, swing: unreal.ChiffonSetting) -> None:
-        """Remove an owned swing and collision references to it, keeping other targets.
+        """Remove an owned swing, clearing its collision and Follow references.
 
         Later swings may acquire the removed range. Undoable; does not save.
         """
@@ -43,7 +43,7 @@ class ChiffonTools(unreal.ToolsetDefinition):
     @toolset_registry.tool_call
     @staticmethod
     def move_swing(deformer: unreal.ChiffonDeformer, swing: unreal.ChiffonSetting, new_index: int) -> None:
-        """Move an owned swing, preserving collision targets and changing range priority.
+        """Move an owned swing, preserving collision and Follow targets and changing range priority.
 
         new_index is the final zero-based list position, not an insertion boundary.
         Moving to its current position does nothing. Undoable; does not save.
@@ -54,12 +54,13 @@ class ChiffonTools(unreal.ToolsetDefinition):
     @toolset_registry.tool_call
     @staticmethod
     def get_diagnostics(deformer: unreal.ChiffonDeformer, lod: int = 0) -> unreal.ChiffonDiagnostics:
-        """Analyze current ranges, overlap, final masks and pieces without fixed pins.
+        """Analyze current ranges, overlap, simulation pins and Follow surface bindings.
 
         Counts are render vertices before simulation reduction, not cached particles.
         Selected ranges include disabled swings; effective ranges exclude disabled
-        swings and vertices claimed by earlier enabled swings. Mask/piece statistics
-        describe effective ranges. Does not change assets or caches and needs no open
+        swings and vertices claimed by earlier enabled swings. For Follow, bound and
+        unbound counts partition the effective range; unbound vertices stay skinned.
+        Mask and piece statistics apply only to simulated swings. Does not change assets or caches and needs no open
         editor. Preview topology checks do not replace a successful full rebuild.
         """
         ChiffonTools._require_deformer(deformer)
@@ -118,10 +119,10 @@ class ChiffonTools(unreal.ToolsetDefinition):
     def get_performance(deformer: unreal.ChiffonDeformer) -> unreal.ChiffonPerformanceSample:
         """Read the latest nonblocking Chiffon GPU timing window from an open preview.
 
-        Enable cloth and performance collection first. Wait for warmup, require
-        available=true and deduplicate timestamps. Windows arrive at most twice a
-        second. Weight averages by frame counts; never treat unavailable zeros as
-        measurements. Timing covers this character's Chiffon work, not the whole scene.
+        Requires cloth and timing enabled. Available windows carry a timestamp, frame
+        count, actual solver, GPU mean/peak and mean CPU solve time (milliseconds).
+        CPU solve time is zero for GPU solvers. An unavailable window has no
+        measurements. Repeated reads can return the same half-second window.
         """
         ChiffonTools._require_deformer(deformer)
         return unreal.ChiffonAutomationLibrary.get_performance(deformer)

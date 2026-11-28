@@ -137,6 +137,9 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 		Buffers->NormalMapping = Upload(Data->NormalMapping.IsEmpty() ? Data->RenderToParticle : Data->NormalMapping, TEXT("Chiffon.NormalMapping"));
 		Buffers->BindingParticles = Upload(Data->BindingParticles, TEXT("Chiffon.BindingParticles"));
 		Buffers->BindingWeights = Upload(Data->BindingWeights, TEXT("Chiffon.BindingWeights"));
+		Buffers->BindingOffsets = Upload(Data->BindingOffsets, TEXT("Chiffon.BindingOffsets"));
+		Buffers->ParticleSkinVertices = Upload(Data->ParticleSkinVertices, TEXT("Chiffon.ParticleSkinVertices"));
+		Buffers->ParticleSkinWeights = Upload(Data->ParticleSkinWeights, TEXT("Chiffon.ParticleSkinWeights"));
 		Buffers->Tethers = Upload(Data->Tethers, TEXT("Chiffon.Tethers"));
 		TArray<float> PinDistances=Data->PinDistances; if (PinDistances.IsEmpty()) PinDistances.Init(1.e20f,Data->Particles.Num());
 		Buffers->PinDistances = Upload(PinDistances, TEXT("Chiffon.PinDistances"));
@@ -158,6 +161,11 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 				return true;
 			});
 			Topology = &Generated;
+		}
+		if (!Data->CoarseAdjacency.IsEmpty())
+		{
+			Buffers->CoarseRanges = Upload(Data->CoarseRanges, TEXT("Chiffon.CoarseRanges"));
+			Buffers->CoarseAdjacency = Upload(Data->CoarseAdjacency, TEXT("Chiffon.CoarseAdjacency"));
 		}
 		Buffers->ShapeRanges = Upload(Topology->ShapeRanges, TEXT("Chiffon.ShapeRanges"));
 		Buffers->Ranges = Upload(Topology->AdjacencyRanges, TEXT("Chiffon.AdjRanges"));

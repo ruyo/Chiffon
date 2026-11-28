@@ -22,7 +22,7 @@ struct FChiffonGPUConstraint
 
 struct FChiffonStaticBuffers
 {
-	TRefCountPtr<FRDGPooledBuffer> ShapeRanges;
+	TRefCountPtr<FRDGPooledBuffer> ShapeRanges, CoarseRanges, CoarseAdjacency;
 	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves, BorderEdgeIndices;
 	uint32 BorderEdgeCount = 0;
 	bool bTriedContactRegions = false;
@@ -35,6 +35,7 @@ struct FChiffonStaticBuffers
 	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, FaceEdges, UV, Corners, CornerRanges;
 	TRefCountPtr<FRDGPooledBuffer> Followers;
 	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
+	TRefCountPtr<FRDGPooledBuffer> BindingOffsets, ParticleSkinVertices, ParticleSkinWeights;
 };
 
 struct FChiffonSimulationData;
@@ -51,6 +52,11 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	TArray<int32> NormalMapping;
 	TArray<FChiffonUInt4> BindingParticles;
 	TArray<FVector4f> BindingWeights;
+	/** Remesh: per render vertex, its offset in the bound triangle's reference frame (empty = no turning). */
+	TArray<FVector4f> BindingOffsets;
+	/** Remesh: per particle, the render vertices (w unused) and weights its skin target blends (empty = Particles[].X). */
+	TArray<FChiffonUInt4> ParticleSkinVertices;
+	TArray<FVector4f> ParticleSkinWeights;
 	TArray<FVector3f> RestPositions;
 	TMap<FString, TArray<int32>> TransferFrom;
 	TArray<FChiffonGPUConstraint> Constraints;
@@ -71,7 +77,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 };
 
 /** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
-constexpr int32 ChiffonPassCount = 48;
+constexpr int32 ChiffonPassCount = 51;
 
 #if WITH_DEV_AUTOMATION_TESTS
 /** Optional per-dispatch timestamps; the diagnostic owns these until the GPU completes. */
@@ -123,6 +129,10 @@ struct FChiffonFrame
 		return UpdateBudget ? UpdateBudget->Advance(Clock, Delta, MaxUpdatesPerFrame) : Clock.Advance(Delta, MaxUpdatesPerFrame);
 	}
 	int32 Iterations = 1;
+	int32 MaxStretchIterations = -1;
+	bool bCoarseToFineStretch = false;
+	int32 CapsulePushOutIterations = -1;
+	int32 MeshPushOutIterations = 1;
 	bool bColored = false;
 	/** Edge contact candidate lists of 256 instead of 64 per edge (fewer edges fall back to the serial search). */
 	bool bLargeEdgeCandidateLists = true;

@@ -111,6 +111,20 @@ StructuredBuffer<int> CpuMapping;
 StructuredBuffer<uint4> CpuBinding;
 StructuredBuffer<float4> CpuWeights;
 uint HasCpuBinding;
+// Remesh: per render vertex, its offset in the bound triangle's frame, and the particles' skin targets.
+uint HasCpuBindingOffsets;
+StructuredBuffer<float4> CpuBindingOffsets;
+StructuredBuffer<float4> CpuTargets;
+
+bool CpuTriangleFrame(float3 A, float3 B, float3 C, out float3x3 Frame)
+{
+	float3 E = B - A, N = cross(E, C - A);
+	Frame = (float3x3)0;
+	if (dot(E, E) < 1.e-12 || dot(N, N) < 1.e-16) return false;
+	E = normalize(E); N = normalize(N);
+	Frame = float3x3(E, cross(N, E), N);
+	return true;
+}
 
 [numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
 void PublishCS(uint3 Id : SV_DispatchThreadID)
@@ -126,6 +140,14 @@ void PublishCS(uint3 Id : SV_DispatchThreadID)
 		uint3 B = CpuBinding[V].xyz;
 		float4 W = CpuWeights[V];
 		Offset = W.x * CpuOffsets[B.x].xyz + W.y * CpuOffsets[B.y].xyz + W.z * CpuOffsets[B.z].xyz;
+		float3 Detail = HasCpuBindingOffsets != 0 ? CpuBindingOffsets[V].xyz : 0;
+		if (any(Detail != 0))
+		{
+			float3 SA = CpuTargets[B.x].xyz, SB = CpuTargets[B.y].xyz, SC = CpuTargets[B.z].xyz;
+			float3x3 SkinFrame, SimFrame;
+			if (CpuTriangleFrame(SA, SB, SC, SkinFrame) && CpuTriangleFrame(SA + CpuOffsets[B.x].xyz, SB + CpuOffsets[B.y].xyz, SC + CpuOffsets[B.z].xyz, SimFrame))
+				Offset += mul(Detail, SimFrame) - mul(Detail, SkinFrame);
+		}
 		Offset *= min(1., W.w * CpuOffsets[Particle].w / max(length(Offset), 1.e-8));
 	}
 #else

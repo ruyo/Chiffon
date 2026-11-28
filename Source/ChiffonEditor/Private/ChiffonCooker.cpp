@@ -1,5 +1,6 @@
 #include "ChiffonCooker.h"
 #include "ChiffonProxy.h"
+#include "ChiffonRemesh.h"
 #include "ChiffonSettingEditor.h"
 #include "Editor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -266,7 +267,7 @@ bool FChiffonCooker::ReadMesh(USkeletalMesh* Mesh, int32 LODIndex, FChiffonCookM
 }
 
 bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body,
-	const TArray<UChiffonSetting*>& Settings, float WeldTolerance, FChiffonCookedData& Out, FString& Error, bool bPreview, FChiffonMaskPreview* Preview)
+	const TArray<UChiffonSetting*>& Settings, float WeldTolerance, FChiffonCookedData& Out, FString& Error, bool bPreview, FChiffonMaskPreview* Preview, bool bIncludeDisabledInPreview)
 {
 	Error.Reset(); Out = {};
 	Out.RenderTriangles = Mesh.Triangles;
@@ -285,7 +286,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		const UChiffonSetting* S = Settings[G];
 		if (!S) { Error = FString::Printf(TEXT("Null setting at group %d"), G); return false; }
 		// A swing that is turned off keeps its group index but claims no vertices. Its own preview still shows its range.
-		if (!S->bEnabled && (!bPreview || (Preview && Preview->FollowCard && Preview->FollowCard != S))) continue;
+		if (!S->bEnabled && (!bPreview || !bIncludeDisabledInPreview || (Preview && Preview->FollowCard && Preview->FollowCard != S))) continue;
 		if (S->IsFollower() && (!FMath::IsFinite(S->MaxFollowDistance) || S->MaxFollowDistance < 0))
 		{ Error = TEXT("Invalid maximum follow distance"); return false; }
 		if (!FMath::IsFinite(S->InitialMask) || S->InitialMask < 0 || S->InitialMask > 1 || S->ConnectedComponent < -1 ||
@@ -919,7 +920,11 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		{ Error = TEXT("Weld mapping invariant failed"); return false; }
 	if (!bPreview)
 	{
+		// Remesh starts from the collapsed mesh and replaces the pieces it can rebuild, so it needs the mesh before the collapse.
+		const bool bRemesh = Settings.ContainsByPredicate([](const UChiffonSetting* S) { return S && S->RemeshesMesh(); });
+		const FChiffonCookedData Unreduced = bRemesh ? Out : FChiffonCookedData();
 		if (!BuildChiffonProxy(Out, Settings, Error)) return false;
+		if (bRemesh && !BuildChiffonRemesh(Out, Unreduced, Settings, Error)) return false;
 		ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B}; });
 		ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B, C.C, C.D}; });
 	}

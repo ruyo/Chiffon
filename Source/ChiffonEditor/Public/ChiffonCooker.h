@@ -65,7 +65,8 @@ public:
 	static bool ReadMesh(USkeletalMesh* Mesh, int32 LOD, FChiffonCookMesh& Out, FString& Error);
 	/** bPreview tolerates non-manifold/inconsistent topology and skips coloring and validation. */
 	static bool Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body,
-		const TArray<UChiffonSetting*>& Settings, float WeldTolerance, FChiffonCookedData& Out, FString& Error, bool bPreview = false, FChiffonMaskPreview* Preview = nullptr);
+		const TArray<UChiffonSetting*>& Settings, float WeldTolerance, FChiffonCookedData& Out, FString& Error, bool bPreview = false, FChiffonMaskPreview* Preview = nullptr,
+		bool bIncludeDisabledInPreview = true);
 	/** SoloLayer: index of a mask layer whose own value (before combining) is returned in Out.Solo, or INDEX_NONE. */
 	static bool ComputePreview(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body, UChiffonSetting* Setting,
 		float WeldTolerance, FChiffonMaskPreview& Out, FString& Error, int32 SoloLayer = INDEX_NONE,

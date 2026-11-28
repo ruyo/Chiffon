@@ -43,6 +43,14 @@ enum class EChiffonPieceRoot : uint8
 	MostPinned UMETA(DisplayName="Most Pinned", ToolTip="Where the other layers already give the piece its smallest value.")
 };
 
+/** How Reduction builds the simulated mesh. */
+UENUM(BlueprintType)
+enum class EChiffonReductionMethod : uint8
+{
+	Collapse UMETA(DisplayName="Collapse Edges", ToolTip="Remove vertices of the mesh by collapsing edges. The remaining particles sit on render vertices."),
+	Remesh UMETA(DisplayName="Remesh", ToolTip="Collapse edges, then rebuild each piece that gains from it as an even, coarser triangle mesh on the same surface. Reaches lower particle counts; detail smaller than the new triangles follows them, turning with them.")
+};
+
 UENUM(BlueprintType)
 enum class EChiffonMaskBlend : uint8
 {
@@ -176,6 +184,9 @@ public:
 	EChiffonCardMode Mode = EChiffonCardMode::Simulate;
 
 	bool IsFollower() const { return Mode == EChiffonCardMode::Follow; }
+	/** Reduction on, by collapsing edges or by remeshing. */
+	bool CollapsesMesh() const { return bEnableReduction && ReductionMethod == EChiffonReductionMethod::Collapse; }
+	bool RemeshesMesh() const { return bEnableReduction && ReductionMethod == EChiffonReductionMethod::Remesh; }
 
 	UPROPERTY(BlueprintReadWrite, Category="Swing", meta=(CookInput))
 	int32 FollowTarget = INDEX_NONE;
@@ -277,8 +288,12 @@ public:
 		ToolTip="Simulate a reduced mesh, set by the values below. Off simulates every welded vertex and keeps the values for later, so the two can be compared."))
 	bool bEnableReduction = true;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Method", CookInput,
+		ToolTip="Collapse Edges removes vertices of the mesh. Remesh then rebuilds each piece it can as an even, coarser mesh on the same surface and keeps the collapsed mesh for the others (pieces too small or too narrow for the new triangles); the render mesh follows the new triangles, turning with them."))
+	EChiffonReductionMethod ReductionMethod = EChiffonReductionMethod::Collapse;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Simulation Reduction (%)", ClampMin="0", ClampMax="100", CookInput,
-		ToolTip="Target percentage removed from this swing's original welded particles. 0 = no reduction, 50 = target half remaining, 100 = maximum safe reduction. Pinned vertices, narrow features and, unless the options below allow them, stitched vertices and open edges are protected, so the target may not be reached; see the actual particle count. Render detail is kept through cached surface bindings."))
+		ToolTip="Target percentage removed from this swing's original welded particles. 0 = no reduction, 50 = target half remaining, 100 = maximum safe reduction. Pinned vertices, narrow features and, unless the options below allow them, stitched vertices and open edges are protected, so the target may not be reached; see the actual particle count. Render detail is kept through cached surface bindings. With Remesh, the new mesh aims at exactly the remaining share (at most 95% removed)."))
 	float SimulationReductionPercent = 25;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Mask Difference Tolerance (%)", ClampMin="0", ClampMax="100", CookInput,

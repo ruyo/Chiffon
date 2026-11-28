@@ -326,6 +326,107 @@ bool FChiffonCollisionWorkTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCoarseStretchTest, "Chiffon.Solver.CoarseStretchTopology", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonCoarseStretchTest::RunTest(const FString& Parameters)
+{
+	FChiffonCookedData Cook;
+	// Two nearly coincident but disconnected panels. The first four edges bend slightly in the rest pose.
+	for (int32 Panel = 0; Panel < 2; ++Panel)
+	{
+		const int32 Base = Cook.Particles.Num();
+		for (int32 Row = 0; Row < 7; ++Row)
+		{
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				FChiffonParticle& P = Cook.Particles.AddDefaulted_GetRef();
+				P.Group = 0; P.RenderVertex = Cook.RenderToParticle.Num();
+				P.Position = FVector3f(Row, Side, 0.1f*Panel + (Row % 2) * 0.1f);
+				Cook.RenderToParticle.Add(P.RenderVertex);
+			}
+			if (Row > 0)
+			{
+				const int32 A = Base + 2*(Row-1);
+				Cook.Triangles.Emplace(A, A+2, A+1);
+				Cook.Triangles.Emplace(A+2, A+3, A+1);
+			}
+		}
+	}
+	FChiffonCookTopology Topology;
+	if (!TestTrue(TEXT("Build two surface panels"), Cook.BuildTopology(1, Topology))) return false;
+	const int32 N = Cook.Particles.Num();
+	const int32 Levels = Topology.CoarseRanges.Num() / N;
+	TestTrue(TEXT("At least two levels on the strip"), Levels >= 2);
+	TestEqual(TEXT("One sweep is local"), Topology.StretchLevelsForBudget(1,N), 0);
+	TestEqual(TEXT("Four sweeps start with two coarse levels"), Topology.StretchLevelsForBudget(4,N), 2);
+	TestEqual(TEXT("Eight sweeps use available levels"), Topology.StretchLevelsForBudget(8,N), Levels);
+	bool bBlendedChild = false, bSurfaceLength = false;
+	for (int32 Row = 0; Row < Topology.CoarseRanges.Num(); ++Row)
+	{
+		const int32 P = Row % N;
+		const auto& Range = Topology.CoarseRanges[Row];
+		float Sum = 0;
+		for (uint32 K = 0; K < Range.Y; ++K)
+		{
+			const uint32 Entry = Range.X + 2*K;
+			const int32 Parent = Topology.CoarseAdjacency[Entry];
+			TestEqual(TEXT("Parents stay on their own panel"), P/14, Parent/14);
+			float Weight;
+			FMemory::Memcpy(&Weight, &Topology.CoarseAdjacency[Entry+1], sizeof(Weight));
+			TestTrue(TEXT("Positive interpolation weight"), Weight > 0);
+			Sum += Weight;
+		}
+		if (Range.Y) TestTrue(TEXT("Normalized prolongation"), FMath::IsNearlyEqual(Sum, 1.f, 1.e-5f));
+		bBlendedChild |= Range.Y > 1;
+		for (uint32 K = 0; K < Range.W; ++K)
+		{
+			const uint32 Entry = Range.Z + 2*K;
+			const int32 Other = Topology.CoarseAdjacency[Entry];
+			float Length;
+			FMemory::Memcpy(&Length, &Topology.CoarseAdjacency[Entry+1], sizeof(Length));
+			TestEqual(TEXT("No shortcut between panels"), P/14, Other/14);
+			const float Chord = FVector3f::Distance(Cook.Particles[P].Position, Cook.Particles[Other].Position);
+			TestTrue(TEXT("Rest pose satisfies coarse limit"), Length + 1.e-5f >= Chord);
+			bSurfaceLength |= Length > Chord + 1.e-4f;
+		}
+	}
+	TestTrue(TEXT("Coarse surface paths preserve slack in folds"), bSurfaceLength);
+	TestTrue(TEXT("Children interpolate more than one parent"), bBlendedChild);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonMeshPushOutBudgetTest, "Chiffon.Solver.MeshPushOutBudget", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonMeshPushOutBudgetTest::RunTest(const FString& Parameters)
+{
+	const auto Data = MakeCollisionSheets(8);
+	auto Frame = MakeCollisionFrame(*Data, 1);
+	Frame.Iterations = 1;
+	auto Simulate = [&](int32 Sweeps)
+	{
+		Frame.MeshPushOutIterations = Sweeps;
+		return RunCollisionSheets(Data, 8, 1, false, false, 8, false, 64, true, false, 1.f, 1, true,
+			false, 0.5f, 0.f, false, -1.f, false, 0, true, 2, 64, &Frame);
+	};
+	const auto Off = Simulate(0);
+	if (!TestTrue(TEXT("Disabled contacts read back"), Off.bOK && Off.Positions.Num() == 8)) return false;
+	TestEqual(TEXT("Zero budget generates no contacts"), Off.Counters[8], uint64(0));
+	for (int32 Sweeps : {1, 3})
+	{
+		const auto On = Simulate(Sweeps);
+		if (!TestTrue(TEXT("Enabled contacts read back"), On.bOK && On.Positions.Num() == 8)) return false;
+		TestTrue(TEXT("Enabled contacts found"), On.Counters[8] > 0);
+		float MaxChange = 0;
+		for (int32 T = 0; T < On.Positions.Num(); ++T)
+			for (int32 P = 0; P < Data->Particles.Num(); ++P)
+			{
+				const FVector3f Change(On.Positions[T][P] - Off.Positions[T][P]);
+				if (!TestFalse(TEXT("Finite contact position"), Change.ContainsNaN())) return false;
+				MaxChange = FMath::Max(MaxChange, Change.Size());
+			}
+		TestTrue(TEXT("Contact sweeps separate the sheets"), MaxChange > 0.01f);
+	}
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCollisionBenchmark, "Chiffon.Solver.CollisionBenchmark", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonCollisionBenchmark::RunTest(const FString& Parameters)
 {
@@ -886,7 +987,13 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 	if (FParse::Value(FCommandLine::Get(),TEXT("ChiffonContactReduction="),Reduction))
 	{
 		Deformer=DuplicateObject<UChiffonDeformer>(Deformer,GetTransientPackage());
-		for (auto& Setting:Deformer->Settings) { Setting->bEnableReduction=Reduction>0; Setting->SimulationReductionPercent=Reduction; }
+		// -ChiffonContactRemesh reduces with the Remesh method instead of collapsing edges.
+		const bool bRemesh=FParse::Param(FCommandLine::Get(),TEXT("ChiffonContactRemesh"));
+		for (auto& Setting:Deformer->Settings)
+		{
+			Setting->bEnableReduction=Reduction>0; Setting->SimulationReductionPercent=Reduction;
+			Setting->ReductionMethod=bRemesh ? EChiffonReductionMethod::Remesh : EChiffonReductionMethod::Collapse;
+		}
 		if (!TestTrue(TEXT("Cook callback bound"),UChiffonDeformer::OnCheckCaches.IsBound())) return false;
 		FString Error=UChiffonDeformer::OnCheckCaches.Execute(Deformer,true);
 		if (Error.IsEmpty()) Error=UChiffonDeformer::OnCheckCaches.Execute(Deformer,false);

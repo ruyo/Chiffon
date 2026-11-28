@@ -46,6 +46,25 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 		}
 	}
 	else if (!Cook.RenderBindingWeights.IsEmpty() || !Cook.RenderNormalGroups.IsEmpty()) return nullptr;
+	// Remesh: offsets that turn render detail with its triangle, and particles whose skin target blends render vertices.
+	if (!Cook.RenderBindingOffsets.IsEmpty())
+	{
+		if (Cook.RenderBindingParticles.IsEmpty() || Cook.RenderBindingOffsets.Num()!=Cook.RenderToParticle.Num()) return nullptr;
+		for (const FVector4f& Offset : Cook.RenderBindingOffsets) if (Offset.ContainsNaN()) return nullptr;
+		Out->BindingOffsets = Cook.RenderBindingOffsets;
+	}
+	if (!Cook.ParticleSkinVertices.IsEmpty() || !Cook.ParticleSkinWeights.IsEmpty())
+	{
+		if (Cook.ParticleSkinVertices.Num()!=Cook.Particles.Num() || Cook.ParticleSkinWeights.Num()!=Cook.Particles.Num()) return nullptr;
+		for (int32 I=0; I<Cook.Particles.Num(); ++I)
+		{
+			const FIntVector& V=Cook.ParticleSkinVertices[I]; const FVector3f& W=Cook.ParticleSkinWeights[I];
+			if (W.ContainsNaN() || !FMath::IsNearlyEqual(W.X+W.Y+W.Z,1.f,1.e-4f)) return nullptr;
+			for (int32 K=0; K<3; ++K) if (!Cook.RenderToParticle.IsValidIndex(V[K]) || W[K]<0) return nullptr;
+			Out->ParticleSkinVertices.Add({uint32(V.X),uint32(V.Y),uint32(V.Z),0});
+			Out->ParticleSkinWeights.Emplace(W,0);
+		}
+	}
 	for (const auto& T:Cook.Triangles) for (int32 K=0; K<3; ++K) if (!Cook.Particles.IsValidIndex(T[K])) return nullptr;
 
 	for (int32 I = 0; I < Cook.Particles.Num(); ++I)

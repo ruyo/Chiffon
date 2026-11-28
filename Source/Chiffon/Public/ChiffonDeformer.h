@@ -57,6 +57,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Iterations", ClampMin="1", ClampMax="32", ToolTip="Constraint iterations per substep, for all swings. More = stiffer, slower. Substeps are set per swing (Motion)."))
 	int32 SolverIterations = 2;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="-1", ClampMax="32", ToolTip="Maximum edge-shortening sweeps per solver iteration, using each swing's Allowed Stretch. -1 preserves the solver default, 0 skips edge-shortening. Positive limits stop correcting once no movable edge exceeds its allowance."))
+	int32 MaxStretchIterations = -1;
+
+	/** Use the first available stretch sweep for unilateral constraints spanning several surface edges. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Coarse-to-Fine Stretch", ToolTip="Budgets of 2, 4 and 8 unlock one, two and three coarse mesh levels. Solve each once, coarsest first, distributing displacements over the surface. Remaining sweeps solve adjacent edges using the same stretch allowance."))
+	bool bCoarseToFineStretch = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="-1", ClampMax="32", DisplayName="Physics Asset Push-Out Iterations", ToolTip="-1 checks spheres and capsules during pin, stretch and contact correction as before. 0 disables their push-out. A positive value runs up to this many sweeps after stretch per solver iteration; the final render surface still gets one contact check."))
+	int32 CapsulePushOutIterations = -1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="0", ClampMax="32", DisplayName="Mesh Contact Push-Out Iterations", ToolTip="Correction passes for enabled body triangles and cloth contacts per solver iteration (per substep on CPU). 0 disables mesh contacts. Does not multiply the CCD time search."))
+	int32 MeshPushOutIterations = 1;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Max Updates Per Frame", ClampMin="1", ClampMax="4", ToolTip="Maximum physics ticks per frame. Each tick targets 60 Hz and can stretch to 20 ms. Excess elapsed time is discarded; substeps and iterations apply within each tick."))
 	int32 MaxUpdatesPerFrame = 1;
 

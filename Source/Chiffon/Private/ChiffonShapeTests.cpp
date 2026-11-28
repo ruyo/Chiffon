@@ -22,6 +22,10 @@ struct FShapeResult
 	TArray<TArray<FVector4f>> Frames;
 	TArray<TArray<FVector3f>> RenderFrames, ExpectedSkin;
 	TArray<float> Shapes;
+	/** bRemesh: the detail vertex, its triangle, weights and offset, and the two skin source vertices of particle 0. */
+	int32 DetailVertex = INDEX_NONE, SourceA = INDEX_NONE, SourceB = INDEX_NONE;
+	FIntVector DetailTriangle = FIntVector::ZeroValue;
+	FVector3f DetailWeights = FVector3f::ZeroVector, DetailOffset = FVector3f::ZeroVector;
 	bool bReadbackOK = true;
 };
 
@@ -35,8 +39,15 @@ struct FShapeStripOptions
 	bool bStressSkinning = false;
 	bool bEndpointTransition = false;
 	bool bProxy = false;
+	/** Remesh data: particle 0 takes its skin from two extra render vertices, and one render vertex carries detail. */
+	bool bRemesh = false;
 	float TetherSlack = -1.f;
 	bool bStrainCapsule = false;
+	bool bSlackCoarseFixture = false;
+bool bTautCoarseFixture = false;
+bool bTransferCoarseFixture = false;
+	int32 MaxStretchIterations = -1;
+	int32 CapsulePushOutIterations = -1;
 };
 
 // A narrow strip with two pinned root vertices. Test the production GPU pipeline,
@@ -87,6 +98,40 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 				Data->BindingWeights.Emplace(0.5f,0.5f,0,V==2?0.f:1.f);
 			}
 		}
+		if (Options.bRemesh)
+		{
+			for (int32 P=0; P<ShapeVertices; ++P)
+			{
+				Data->BindingParticles.Add({uint32(P),uint32(P),uint32(P),0});
+				Data->BindingWeights.Emplace(1,0,0,P<2?0.f:1.f);
+				Data->BindingOffsets.Emplace(0,0,0,0);
+				Data->ParticleSkinVertices.Add({uint32(P),uint32(P),uint32(P),0});
+				Data->ParticleSkinWeights.Emplace(1,0,0,0);
+			}
+			// Particle 0 (pinned) blends two render vertices on either side of it.
+			Result.SourceA = Skin.Num(); Skin.Add(Skin[0] + FVector4f(-1, 0, 0, 0));
+			Result.SourceB = Skin.Num(); Skin.Add(Skin[0] + FVector4f(1, 0, 0, 0));
+			for (int32 K=0; K<2; ++K)
+			{
+				Data->RenderToParticle.Add(INDEX_NONE);
+				Data->BindingParticles.Add({0,0,0,0}); Data->BindingWeights.Emplace(0,0,0,0); Data->BindingOffsets.Emplace(0,0,0,0);
+			}
+			Data->ParticleSkinVertices[0] = {uint32(Result.SourceA), uint32(Result.SourceB), uint32(Result.SourceA), 0};
+			Data->ParticleSkinWeights[0] = FVector4f(0.5f, 0.5f, 0, 0);
+			// A render vertex 1 cm off the triangle of the last rows, bound with its offset in the triangle's frame.
+			const FIntVector T(ShapeVertices-4, ShapeVertices-3, ShapeVertices-2);
+			const FVector3f A(Skin[T.X]), B(Skin[T.Y]), C(Skin[T.Z]);
+			const FVector3f W(1.f/3, 1.f/3, 1.f/3);
+			const FVector3f E=(B-A).GetSafeNormal(), N=FVector3f::CrossProduct(B-A,C-A).GetSafeNormal(), Across=FVector3f::CrossProduct(N,E);
+			const FVector3f Detail(1, 0, 0);
+			Result.DetailVertex = Skin.Num(); Result.DetailTriangle = T; Result.DetailWeights = W;
+			Result.DetailOffset = FVector3f(FVector3f::DotProduct(Detail,E), FVector3f::DotProduct(Detail,Across), FVector3f::DotProduct(Detail,N));
+			Skin.Add(FVector4f(A*W.X+B*W.Y+C*W.Z+Detail, 1));
+			Data->RenderToParticle.Add(T.X);
+			Data->BindingParticles.Add({uint32(T.X),uint32(T.Y),uint32(T.Z),0});
+			Data->BindingWeights.Emplace(W, 1);
+			Data->BindingOffsets.Emplace(Result.DetailOffset, 0);
+		}
 		const int32 RenderVertices = Skin.Num();
 		TArray<FIntPoint> Edges;
 		for (int32 Row = 0; Row < ShapeRows; ++Row)
@@ -123,6 +168,27 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 		}
 		FChiffonFrame Frame;
 		Frame.Iterations = 4; Frame.bColored = bColored;
+		Frame.MaxStretchIterations = Options.MaxStretchIterations;
+		Frame.bCoarseToFineStretch = Options.bSlackCoarseFixture;
+		if (Options.bSlackCoarseFixture)
+		{
+			// An intentionally slack coarse pair: the following fine sweep must still shorten stretched neighbors.
+			Data->CoarseRanges.Init(FUintVector4(0,0,0,0), ShapeVertices);
+			Data->CoarseRanges[0] = FUintVector4(0,0,0,1);
+			Data->CoarseRanges.Last() = FUintVector4(0,0,2,1);
+			const float LongLimit = Options.bTautCoarseFixture ? 0.5f : 10000.f;
+			uint32 Bits;
+			FMemory::Memcpy(&Bits, &LongLimit, sizeof(Bits));
+			Data->CoarseAdjacency = {ShapeVertices-1, Bits, 0u, Bits, ShapeVertices-1, 0x3f800000u};
+			Data->CoarseRanges.Last().X = 4;
+			Data->CoarseRanges.Last().Y = 1;
+			if (Options.bTransferCoarseFixture)
+			{
+				Data->CoarseRanges[ShapeVertices-2].X = 4;
+				Data->CoarseRanges[ShapeVertices-2].Y = 1;
+			}
+		}
+		Frame.CapsulePushOutIterations = Options.CapsulePushOutIterations;
 		Frame.SolverGroups = { FVector4f(Options.Gravity, Damping), FVector4f(1, 0, Options.MaxDistance, float(Substeps)) };
 		Frame.MotionGroups = { FVector4f(1, 0, 0, 0) };
 		Frame.ShapeStiffness = { Shape }; Frame.TetherSlack = { Options.TetherSlack };
@@ -151,6 +217,13 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 				Translation = 5 * Ease((Time - 0.5f) / 0.1f) - 10 * Ease((Time - 2.f) / 0.2f) + 5 * Ease((Time - 3.6f) / 0.1f);
 			}
 			for (FVector4f& V : Skin) V.X = Translation;
+			if (Options.bRemesh)
+			{
+				// The two skin sources of particle 0 move apart unevenly: its target is their average.
+				Skin[Result.SourceA].X = Translation - 1;
+				Skin[Result.SourceB].X = Translation + 1 + 2 * FMath::Sin(Tick * 0.3f);
+				Skin[Result.DetailVertex].X = Translation + 1;
+			}
 			if (Options.bStressSkinning)
 			{
 				for (int32 V = 0; V < ShapeVertices; ++V)
@@ -359,6 +432,105 @@ bool FChiffonProxyOutputTest::RunTest(const FString& Parameters)
 		}
 	}
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonRemeshOutputTest, "Chiffon.Solver.RemeshOutput", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonRemeshOutputTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6))
+	{
+		AddError(TEXT("Remesh output requires an SM6 GPU; run with D3D12, not NullRHI."));
+		return false;
+	}
+	auto Frame = [](const FVector3f& A, const FVector3f& B, const FVector3f& C, const FVector3f& D)
+	{
+		const FVector3f E=(B-A).GetSafeNormal(), N=FVector3f::CrossProduct(B-A,C-A).GetSafeNormal(), Across=FVector3f::CrossProduct(N,E);
+		return E*D.X + Across*D.Y + N*D.Z;
+	};
+	FShapeStripOptions Options; Options.bRemesh=true; Options.FrameCount=40;
+	for (float Shape : {0.f, 0.5f, 1.f})
+	{
+		const auto R=RunShapeStrip(Shape,4,true,true,0.02f,Options);
+		if (!TestTrue(TEXT("Remesh output GPU readback"),R.bReadbackOK && R.RenderFrames.Num()==Options.FrameCount+1)) return false;
+		float WorstSource=0, WorstDetail=0, MaxTurn=0;
+		for (int32 T=0; T<R.RenderFrames.Num(); ++T)
+		{
+			const auto& X=R.RenderFrames[T]; const auto& S=R.ExpectedSkin[T]; const auto& P=R.Frames[T];
+			// Pinned particle 0 sits exactly on the blend of its two skin source vertices.
+			WorstSource=FMath::Max(WorstSource, (FVector3f(P[0]) - (S[R.SourceA]+S[R.SourceB])*0.5f).Size());
+			const FIntVector Tri=R.DetailTriangle; const FVector3f W=R.DetailWeights;
+			// The rendered corners (the output interpolates between solver ticks, so not the latest particle positions).
+			const FVector3f A=X[Tri.X], B=X[Tri.Y], C=X[Tri.Z];
+			// The detail vertex: the bound point of the rendered triangle plus its offset turned with that triangle.
+			const FVector3f Expected=A*W.X+B*W.Y+C*W.Z + Frame(A,B,C,R.DetailOffset);
+			WorstDetail=FMath::Max(WorstDetail, (X[R.DetailVertex]-Expected).Size());
+			// How far the turn moved it from where an unturned offset would be.
+			const FVector3f SA=S[Tri.X], SB=S[Tri.Y], SC=S[Tri.Z];
+			MaxTurn=FMath::Max(MaxTurn, (Frame(A,B,C,R.DetailOffset)-Frame(SA,SB,SC,R.DetailOffset)).Size());
+			if (T==0 || Shape==1.f) for (int32 V=0; V<ShapeVertices; ++V)
+				if (!TestTrue(TEXT("Rest and shape-one endpoints retain original skin"),X[V].Equals(S[V],0.001f))) return false;
+			if (T==0 || Shape==1.f) TestTrue(TEXT("Detail vertex renders its skin at rest and at shape one"), X[R.DetailVertex].Equals(S[R.DetailVertex],0.001f));
+		}
+		AddInfo(FString::Printf(TEXT("Remesh shape=%.1f source error=%.6f detail error=%.6f turn=%.4f cm"), Shape, WorstSource, WorstDetail, MaxTurn));
+		TestTrue(TEXT("Particle skin target blends its source vertices"), WorstSource < 0.001f);
+		TestTrue(TEXT("Render detail turns with its simulated triangle"), WorstDetail < 0.002f);
+		if (Shape==0.f) TestTrue(TEXT("The swing turns the triangle enough to test the turn"), MaxTurn > 0.05f);
+	}
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCorrectionBudgetsTest, "Chiffon.Solver.CorrectionBudgets", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonCorrectionBudgetsTest::RunTest(const FString& Parameters)
+{
+	TGuardConsoleVariable<int32> Solver(TEXT("chiffon.SolverMode"), 0, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> Tethers(TEXT("chiffon.Tethers"), -1, ECVF_SetByConsole);
+	TGuardConsoleVariable<int32> Strain(TEXT("chiffon.StrainLimit"), 1, ECVF_SetByConsole);
+	FShapeStripOptions Options;
+	Options.FrameCount = 12;
+	Options.Gravity.Z = -980;
+	Options.TetherSlack = 0;
+	Options.bStrainCapsule = true;
+	auto Simulate = [&](int32 Mode, int32 Sweeps, int32 CapsuleSweeps)
+	{
+		TGuardConsoleVariable<int32> Method(TEXT("chiffon.ParallelStrain"), Mode, ECVF_SetByConsole);
+		Options.MaxStretchIterations = Sweeps;
+		Options.CapsulePushOutIterations = CapsuleSweeps;
+		return RunShapeStrip(0.f, 1, false, true, 0.02f, Options);
+	};
+	auto Difference = [&](const FShapeResult& A, const FShapeResult& B)
+	{
+		if (!TestTrue(TEXT("Both simulations complete"), A.bReadbackOK && B.bReadbackOK &&
+			A.Frames.Num() == Options.FrameCount + 1 && A.Frames.Num() == B.Frames.Num())) return -1.f;
+		float Error = 0;
+		for (int32 T = 0; T < A.Frames.Num(); ++T)
+			for (int32 V = 0; V < ShapeVertices; ++V)
+			{
+				const FVector3f Delta(A.Frames[T][V] - B.Frames[T][V]);
+				if (!TestFalse(TEXT("Positions stay finite"), Delta.ContainsNaN())) return -1.f;
+				Error = FMath::Max(Error, Delta.Size());
+			}
+		return Error;
+	};
+	const FShapeResult Off = Simulate(2, 0, 0);
+	for (int32 Sweeps : {1, 3, 4})
+	{
+		const FShapeResult Fused = Simulate(2, Sweeps, 0);
+		const float Error = Difference(Fused, Simulate(1, Sweeps, 0));
+		TestTrue(TEXT("Fused and separate adaptive sweeps agree"), Error >= 0 && Error < 0.01f);
+		TestTrue(TEXT("Edge correction changes the moving strip"), Difference(Off, Fused) > 1.e-4f);
+	}
+	const auto OneFine = Simulate(2, 1, 0);
+	Options.bSlackCoarseFixture = true;
+	TestEqual(TEXT("One sweep always uses the fine edges"), Difference(OneFine, Simulate(2, 1, 0)), 0.f);
+	const float SlackError = Difference(OneFine, Simulate(2, 2, 0));
+	TestTrue(TEXT("Fine sweep runs after a slack coarse pass"), SlackError >= 0 && SlackError < 1.e-4f);
+	Options.bTautCoarseFixture = true;
+	const auto Endpoints = Simulate(2, 2, 0);
+	Options.bTransferCoarseFixture = true;
+	TestTrue(TEXT("A fine child receives a coarse displacement"), Difference(Endpoints, Simulate(2, 2, 0)) > 1.e-4f);
+	Options.bSlackCoarseFixture = false;
+	TestTrue(TEXT("Capsule budget works independently with stretch disabled"), Difference(Off, Simulate(2, 0, 2)) > 1.e-4f);
+	return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonFusedStrainTest, "Chiffon.Solver.FusedStrain", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

@@ -358,6 +358,8 @@ FChiffonPerformanceSample UChiffonAutomationLibrary::GetPerformance(UChiffonDefo
 		Result.AverageMs = Sample.AverageMs;
 		Result.PeakMs = Sample.PeakMs;
 		Result.Frames = Sample.Samples;
+		Result.Solver = Sample.Solver.ToString();
+		Result.CpuSolveMs = Sample.CpuSolveMs;
 		Result.Particles = Sample.Particles;
 		Result.OriginalParticles = Sample.OriginalParticles;
 	}

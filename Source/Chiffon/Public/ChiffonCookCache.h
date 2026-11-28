@@ -81,6 +81,17 @@ struct FChiffonCookTopology
 	UPROPERTY() TArray<FUintVector4> AdjacencyRanges;
 	UPROPERTY() TArray<uint32> Adjacency;
 	UPROPERTY() TArray<FIntPoint> ShapeRanges;
+	/** One row per original particle per coarse level. XY index parent/weight pairs, ZW index neighbor/rest pairs. */
+	UPROPERTY() TArray<FUintVector4> CoarseRanges;
+	UPROPERTY() TArray<uint32> CoarseAdjacency;
+
+	static constexpr int32 MaxStretchLevels = 3;
+	int32 StretchLevelsForBudget(int32 Budget, int32 Particles) const
+	{
+		if (Budget < 2 || Particles <= 0) return 0;
+		const int32 Available = CoarseRanges.Num() / Particles;
+		return FMath::Min(Available, Budget >= 8 ? 3 : Budget >= 4 ? 2 : 1);
+	}
 
 	// Append distance-only strain and shape neighbors to the general adjacency stream.
 	void PackDistanceNeighbors(TFunctionRef<bool(uint32, uint32&, float&)> GetDistance);
@@ -115,6 +126,13 @@ struct CHIFFON_API FChiffonCookedData
 	/** Optional reduced simulation bindings; empty means original vertex simulation. */
 	UPROPERTY() TArray<FIntVector> RenderBindingParticles;
 	UPROPERTY() TArray<FVector4f> RenderBindingWeights;
+	/** Remesh only: each render vertex's offset from its bound point, in the bound triangle's reference frame
+	 * (along the first edge, across it, along the normal), so detail turns with the triangle. Empty = no turning. */
+	UPROPERTY() TArray<FVector4f> RenderBindingOffsets;
+	/** Remesh only: where each particle's skin target comes from (three render vertices and weights). Empty = the
+	 * particle's own render vertex, as for every particle that sits on a render vertex. */
+	UPROPERTY() TArray<FIntVector> ParticleSkinVertices;
+	UPROPERTY() TArray<FVector3f> ParticleSkinWeights;
 	/** Original weld IDs for normal gathering; never merge normals just because the proxy is coarse. */
 	UPROPERTY() TArray<int32> RenderNormalGroups;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 OriginalParticleCount = 0;

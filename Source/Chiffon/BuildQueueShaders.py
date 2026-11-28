@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory(dir=output) as temp:
             raise ValueError(f"No reflected resource bindings for pass {p}")
         return key, binary.read_bytes(), "".join(bindings)
 
-    variants = [(p, bits) for p in range(48) for bits in range(128)
+    variants = [(p, bits) for p in range(51) for bits in range(128)
                 if valid(p, [(bits >> i) & 1 for i in range(7)])] + [(60, 0)]
     with ThreadPoolExecutor(6) as pool:
         shaders = list(pool.map(compile_shader, variants))

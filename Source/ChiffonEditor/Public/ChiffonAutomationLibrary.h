@@ -22,6 +22,10 @@ struct FChiffonSwingDiagnostics
 	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 OverriddenVertices = 0;
 	/** Zero for disabled swings. All mask and piece statistics below describe this effective range. */
 	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 EffectiveVertices = 0;
+	/** Effective Follow vertices attached to a target triangle. Zero for simulation swings. */
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 BoundFollowVertices = 0;
+	/** Effective Follow vertices left on skinning because no target surface matched. */
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 UnboundFollowVertices = 0;
 	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 PinnedVertices = 0;
 	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 PartialVertices = 0;
 	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 FreeVertices = 0;
@@ -124,6 +128,10 @@ struct FChiffonPerformanceSample
 	UPROPERTY(BlueprintReadOnly, Category="Chiffon") double PeakMs = 0;
 	/** Frame count behind AverageMs; use this to weight averages across windows. */
 	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 Frames = 0;
+	/** Execution path actually measured in this window. Empty when unavailable. */
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") FString Solver;
+	/** Mean CPU solver milliseconds per sampled frame. Zero for GPU solvers. */
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") double CpuSolveMs = 0;
 	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 Particles = 0;
 	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 OriginalParticles = 0;
 };

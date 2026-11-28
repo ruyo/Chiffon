@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "ChiffonAutomationLibrary.h"
 #include "ChiffonDeformer.h"
+#include "ChiffonDiagnostics.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonFollowCookTest, "Chiffon.Follow.Cook", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -39,6 +40,25 @@ bool FChiffonFollowCookTest::RunTest(const FString& Parameters)
 	if (!TestEqual(TEXT("All selected lining vertices accounted for"), Data.Followers.Num(), 3)) return false;
 	TestTrue(TEXT("Signed gap and barycentric location"), Data.Followers[0].Coordinates.Equals(FVector4f(.25f, .25f, 0, 0)) && FMath::IsNearlyEqual(Data.Followers[0].NormalOffset, -1.f));
 	TestEqual(TEXT("Too distant stays skinned"), Data.Followers[2].Vertices.Y, INDEX_NONE);
+	auto* Disabled = NewObject<UChiffonSetting>(Asset);
+	Disabled->bEnabled = false;
+	Lining->FollowTarget = 2;
+	const TArray<UChiffonSetting*> Ordered{Lining, Disabled, Outer};
+	FChiffonDiagnostics Diagnostics;
+	if (!TestTrue(TEXT("Diagnose with disabled card before driver"), BuildChiffonDiagnostics(Mesh, nullptr, Ordered, 0, Diagnostics, Error))) return false;
+	const auto& Follow = Diagnostics.Swings[0];
+	TestEqual(TEXT("Follow requested"), Follow.SelectedVertices, 3);
+	TestEqual(TEXT("Follow effective matches cook"), Follow.EffectiveVertices, Data.Followers.Num());
+	TestEqual(TEXT("Two bound vertices"), Follow.BoundFollowVertices, 2);
+	TestEqual(TEXT("One skinned vertex"), Follow.UnboundFollowVertices, 1);
+	TestEqual(TEXT("Follow claims overlap before disabled card"), Diagnostics.Swings[1].OverriddenVertices, 3);
+	TestEqual(TEXT("Disabled card has no effective range"), Diagnostics.Swings[1].EffectiveVertices, 0);
+	TestEqual(TEXT("Driver keeps its original group"), Diagnostics.Swings[2].EffectiveVertices, 3);
+	Outer->bEnabled = false;
+	if (!TestTrue(TEXT("Diagnose disabled target"), BuildChiffonDiagnostics(Mesh, nullptr, Ordered, 0, Diagnostics, Error))) return false;
+	TestEqual(TEXT("All vertices stay skinned"), Diagnostics.Swings[0].UnboundFollowVertices, 3);
+	Outer->bEnabled = true;
+	Lining->FollowTarget = 1;
 	FChiffonCookTopology Topology;
 	TestTrue(TEXT("Build collision surfaces"), Data.BuildTopology(2, Topology));
 	TestEqual(TEXT("Lining creates no collision triangles"), Topology.Faces.Num(), 1);

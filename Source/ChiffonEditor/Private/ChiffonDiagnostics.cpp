@@ -5,10 +5,8 @@ bool BuildChiffonDiagnostics(const FChiffonCookMesh& Mesh, const FChiffonCookMes
 {
 	Out = {};
 	Out.LOD = Mesh.LOD;
-	TArray<UChiffonSetting*> Active;
-	TArray<int32> ActiveGroups;
-	TArray<bool> Claimed;
-	Claimed.Init(false, Mesh.Vertices.Num());
+	TArray<int32> Owners;
+	Owners.Init(INDEX_NONE, Mesh.Vertices.Num());
 	for (int32 Group = 0; Group < Settings.Num(); ++Group)
 	{
 		UChiffonSetting* Swing = Settings[Group];
@@ -27,30 +25,36 @@ bool BuildChiffonDiagnostics(const FChiffonCookMesh& Mesh, const FChiffonCookMes
 		Stats.Swing = Swing;
 		Stats.Group = Group;
 		Stats.bEnabled = Swing->bEnabled;
+		auto CountSelected = [&](int32 Vertex)
+		{
+			++Stats.SelectedVertices;
+			if (Owners[Vertex] != INDEX_NONE) ++Stats.OverriddenVertices;
+			else if (Swing->bEnabled) Owners[Vertex] = Group;
+		};
 		for (int32 Vertex = 0; Vertex < Alone.RenderToParticle.Num(); ++Vertex)
 		{
-			if (Alone.RenderToParticle[Vertex] == INDEX_NONE) continue;
-			++Stats.SelectedVertices;
-			if (Claimed[Vertex]) ++Stats.OverriddenVertices;
-			if (Swing->bEnabled) Claimed[Vertex] = true;
+			if (Alone.RenderToParticle[Vertex] != INDEX_NONE) CountSelected(Vertex);
 		}
-		if (Swing->bEnabled)
-		{
-			Active.Add(Swing);
-			ActiveGroups.Add(Group);
-		}
+		for (const FChiffonFollowBinding& Binding : Alone.Followers) CountSelected(Binding.Vertices.X);
 	}
-	if (Active.IsEmpty()) return true;
+	if (Settings.IsEmpty()) return true;
 	FChiffonCookedData Effective;
-	// Preview cooks deliberately include disabled settings. Filter them out, retaining the original group mapping.
-	if (!FChiffonCooker::Cook(Mesh, Body, Active, WeldTolerance, Effective, Error, true)) return false;
+	// FollowTarget indexes the original array, including disabled entries.
+	if (!FChiffonCooker::Cook(Mesh, Body, Settings, WeldTolerance, Effective, Error, true, nullptr, false)) return false;
+	for (const FChiffonFollowBinding& Binding : Effective.Followers)
+	{
+		FChiffonSwingDiagnostics& Stats = Out.Swings[Owners[Binding.Vertices.X]];
+		++Stats.EffectiveVertices;
+		if (Binding.Vertices.Y == INDEX_NONE) ++Stats.UnboundFollowVertices;
+		else ++Stats.BoundFollowVertices;
+	}
 	TArray<double> MaskSums;
 	MaskSums.Init(0, Settings.Num());
 	for (int32 ParticleIndex : Effective.RenderToParticle)
 	{
 		if (ParticleIndex == INDEX_NONE) continue;
 		const FChiffonParticle& Particle = Effective.Particles[ParticleIndex];
-		const int32 Group = ActiveGroups[Particle.Group];
+		const int32 Group = Particle.Group;
 		FChiffonSwingDiagnostics& Stats = Out.Swings[Group];
 		if (Stats.EffectiveVertices == 0) Stats.MaskMin = Stats.MaskMax = Particle.Mask;
 		++Stats.EffectiveVertices;
@@ -86,7 +90,7 @@ bool BuildChiffonDiagnostics(const FChiffonCookMesh& Mesh, const FChiffonCookMes
 	}
 	for (const auto& Piece : PieceMasks)
 	{
-		FChiffonSwingDiagnostics& Stats = Out.Swings[ActiveGroups[Effective.Particles[Piece.Key].Group]];
+		FChiffonSwingDiagnostics& Stats = Out.Swings[Effective.Particles[Piece.Key].Group];
 		++Stats.Pieces;
 		if (Piece.Value > 0) ++Stats.UnpinnedPieces;
 	}

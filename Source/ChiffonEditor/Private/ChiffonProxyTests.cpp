@@ -120,6 +120,65 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("Mask tolerance: 0%% = %d, 100%% = %d particles"), Full.Particles.Num(), Reduced.Particles.Num()));
 	}
 
+	// Remesh: an even, coarser mesh on each sheet. The render mesh is rebuilt exactly at rest, and switching back to
+	// Collapse Edges gives the earlier result again.
+	{
+		Setting->SimulationReductionPercent = 75;
+		FChiffonCookedData Collapsed, Remeshed, Repeat, Unreduced;
+		Setting->bEnableReduction = false;
+		TestTrue(TEXT("Unreduced gradient cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Unreduced, Error));
+		Setting->bEnableReduction = true;
+		TestTrue(TEXT("Collapse cooks before remesh"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Collapsed, Error));
+		TestTrue(TEXT("Collapse cook has no remesh data"), Collapsed.ParticleSkinVertices.IsEmpty() && Collapsed.RenderBindingOffsets.IsEmpty());
+		Setting->ReductionMethod = EChiffonReductionMethod::Remesh;
+		if (!TestTrue(TEXT("Remesh cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Remeshed, Error))) { AddError(Error); return false; }
+		TestTrue(TEXT("Remesh validates"), FChiffonCooker::Validate(Remeshed, Error));
+		const int32 All = Unreduced.Particles.Num();
+		TestTrue(TEXT("Remesh lands near its target"), Remeshed.Particles.Num() > All * 15 / 100 && Remeshed.Particles.Num() < All * 40 / 100);
+		TestEqual(TEXT("Remesh keeps the original count"), Remeshed.OriginalParticleCount, All);
+		TestEqual(TEXT("Remesh keeps the render mesh"), Remeshed.RenderTriangles.Num(), Unreduced.RenderTriangles.Num());
+		if (!TestTrue(TEXT("Remesh data sizes"), Remeshed.ParticleSkinVertices.Num() == Remeshed.Particles.Num() && Remeshed.ParticleSkinWeights.Num() == Remeshed.Particles.Num()
+			&& Remeshed.RenderBindingOffsets.Num() == Mesh.Vertices.Num() && Remeshed.RenderBindingParticles.Num() == Mesh.Vertices.Num())) return false;
+		float WorstSkin = 0, WorstRest = 0;
+		for (int32 I = 0; I < Remeshed.Particles.Num(); ++I)
+		{
+			const FIntVector& V = Remeshed.ParticleSkinVertices[I]; const FVector3f& W = Remeshed.ParticleSkinWeights[I];
+			const FVector3f Blend = Mesh.Vertices[V.X].Position * W.X + Mesh.Vertices[V.Y].Position * W.Y + Mesh.Vertices[V.Z].Position * W.Z;
+			WorstSkin = FMath::Max(WorstSkin, (Blend - Remeshed.Particles[I].Position).Size());
+		}
+		for (int32 V = 0; V < Mesh.Vertices.Num(); ++V)
+		{
+			const FIntVector& B = Remeshed.RenderBindingParticles[V]; const FVector4f& W = Remeshed.RenderBindingWeights[V]; const FVector4f& D = Remeshed.RenderBindingOffsets[V];
+			const FVector3f A = Remeshed.Particles[B.X].Position, Bp = Remeshed.Particles[B.Y].Position, C = Remeshed.Particles[B.Z].Position;
+			for (int32 K = 0; K < 3; ++K)
+				if (!TestTrue(TEXT("Remesh does not bind across sheets"), FMath::Abs(Remeshed.Particles[B[K]].Position.Y - Mesh.Vertices[V].Position.Y) < 1.e-4f)) return false;
+			const FVector3f E = (Bp - A).GetSafeNormal(), N = FVector3f::CrossProduct(Bp - A, C - A).GetSafeNormal(), Across = FVector3f::CrossProduct(N, E);
+			const FVector3f Rest = A * W.X + Bp * W.Y + C * W.Z + E * D.X + Across * D.Y + N * D.Z;
+			WorstRest = FMath::Max(WorstRest, (Rest - Mesh.Vertices[V].Position).Size());
+			if (Unreduced.Particles[Unreduced.RenderToParticle[V]].Mask == 0) TestEqual(TEXT("Pinned render vertices stay on the skin"), W.W, 0.f);
+		}
+		TestTrue(TEXT("Particles lie on their skin source"), WorstSkin < 1.e-4f);
+		TestTrue(TEXT("Bindings rebuild every render vertex at rest"), WorstRest < 1.e-3f);
+		TestTrue(TEXT("Remesh repeat cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Repeat, Error));
+		TestTrue(TEXT("Remesh deterministic"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Remeshed, &Repeat, 0));
+		Setting->ReductionMethod = EChiffonReductionMethod::Collapse;
+		TestTrue(TEXT("Collapse cooks after remesh"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Repeat, Error));
+		TestTrue(TEXT("Switching back restores the collapse result"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Collapsed, &Repeat, 0));
+		// One swing remeshed next to one collapsed.
+		Setting->ReductionMethod = EChiffonReductionMethod::Remesh;
+		Setting->Selection = Other->Selection = EChiffonSelection::ManualVertices;
+		Setting->SelectedVertices.Reset();
+		for (int32 V = 0; V < Side * Side; ++V) Setting->SelectedVertices.Add(V);
+		Other->bEnableReduction = true; Other->SimulationReductionPercent = 50;
+		TestTrue(TEXT("Mixed methods cook"), FChiffonCooker::Cook(Mesh, nullptr, {Setting, Other}, 0, Repeat, Error));
+		TestTrue(TEXT("Mixed methods validate"), FChiffonCooker::Validate(Repeat, Error));
+		TestTrue(TEXT("Remeshed swing is coarse, collapsed swing reaches its target"), Repeat.GroupParticleCounts[0] < Side * Side * 40 / 100 && Repeat.GroupParticleCounts[1] == Side * Side / 2);
+		for (int32 I = 0; I < Repeat.Particles.Num(); ++I) if (Repeat.Particles[I].Group == 1)
+			TestTrue(TEXT("Collapsed particles keep their own skin"), Repeat.ParticleSkinVertices[I] == FIntVector(Repeat.Particles[I].RenderVertex) && Repeat.ParticleSkinWeights[I] == FVector3f(1, 0, 0));
+		Setting->ReductionMethod = EChiffonReductionMethod::Collapse;
+		AddInfo(FString::Printf(TEXT("Remesh: %d -> %d particles (collapse %d), rest error %.6f cm"), All, Remeshed.Particles.Num(), Collapsed.Particles.Num(), WorstRest));
+	}
+
 	return true;
 }
 

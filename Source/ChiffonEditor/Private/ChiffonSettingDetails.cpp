@@ -122,15 +122,20 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		IDetailGroup& Reduction = Basic.AddGroup(TEXT("Reduction"), LOCTEXT("ReductionGroup", "Reduction"), false, true);
 		Reduction.HeaderProperty(Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableReduction)));
 		const TAttribute<bool> ReductionOn = TAttribute<bool>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->bEnableReduction; });
-		const FName Rows[] = {
+		const FName Shared[] = {
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, ReductionMethod),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationReductionPercent),
+		};
+		for (const FName Row : Shared) Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn);
+		const FName CollapseRows[] = {
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationMaskTolerancePercent),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReduceStitchedVertices),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReducePinnedVertices),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReduceOpenEdges),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, OpenEdgeMaxTurnAngle),
 		};
-		for (const FName Row : Rows) Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn);
+		// Remesh also collapses first, and keeps that result for the pieces it cannot rebuild, so these apply to both.
+		for (const FName Row : CollapseRows) Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn);
 	}
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);

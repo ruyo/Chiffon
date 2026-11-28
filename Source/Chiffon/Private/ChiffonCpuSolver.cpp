@@ -379,7 +379,23 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	{
 		for (int32 V=0; V<VCount; ++V) if (!SkinVertex(V)) return nullptr;
 	}
-	else for (const auto& P : Data.Particles) if (!SkinVertex(P.X)) return nullptr;
+	else if (Data.ParticleSkinVertices.IsEmpty()) { for (const auto& P : Data.Particles) if (!SkinVertex(P.X)) return nullptr; }
+	else
+	{
+		// Remeshed particles blend three render vertices; skin each vertex once (skinning adds into Surface).
+		TBitArray<> Skinned(false, VCount);
+		for (const auto& V : Data.ParticleSkinVertices) for (int32 K=0; K<3; ++K)
+		{
+			if (V[K] >= uint32(VCount)) return nullptr;
+			if (!Skinned[V[K]]) { Skinned[V[K]] = true; if (!SkinVertex(V[K])) return nullptr; }
+		}
+	}
+	auto ParticleSkin = [&](int32 I)
+	{
+		if (Data.ParticleSkinVertices.IsEmpty()) return Surface[Data.Particles[I].X];
+		const auto& V = Data.ParticleSkinVertices[I]; const auto& W = Data.ParticleSkinWeights[I];
+		return Surface[V.X]*W.X + Surface[V.Y]*W.Y + Surface[V.Z]*W.Z;
+	};
 	if (bExternalBody && bCollide)
 	{
 		for (int32 I=0; I<Data.BodyRest.Num(); ++I)
@@ -397,7 +413,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	Mass.SetNumUninitialized(N); Radius.SetNumUninitialized(N);
 	for (const auto& P : Data.Particles)
 	{
-		const int32 I = R.FrameTargets.Add(Surface[P.X]);
+		const int32 I = R.FrameTargets.Add(ParticleSkin(R.FrameTargets.Num()));
 		Radius[I] = Decode(P.Z)*Frame.SolverGroups[2*P.Y+1].Z;
 		Mass[I] = Radius[I]>0 && Frame.ShapeStiffness[P.Y]<1 ? 1.f : 0.f;
 	}
@@ -434,6 +450,18 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	TArray<float> Lambdas;
 	TArray<FVector3f> Anchor;
 	Anchor.SetNumUninitialized(N);
+	auto PushCapsules = [&](int32 I, uint32 G)
+	{
+		for (int32 K=0; K<int32(Frame.MotionGroups[G].W); ++K)
+		{
+			const int32 J=2*(int32(Frame.MotionGroups[G].Z)+K);
+			const FVector3f A(Frame.Capsules[J]), B(Frame.Capsules[J+1]);
+			const FVector3f Q=FMath::ClosestPointOnSegment(X[I],A,B);
+			const FVector3f D=X[I]-Q;
+			if (D.SizeSquared()<FMath::Square(Frame.Capsules[J].W))
+				X[I]=Q+D.GetSafeNormal(UE_SMALL_NUMBER,FVector3f::UpVector)*Frame.Capsules[J].W;
+		}
+	};
 	for (int32 Tick=0; Tick<Ticks; ++Tick)
 	{
 		const float Begin = Plan.PoseFraction(Tick);
@@ -480,20 +508,96 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 					const auto T=Data.Tethers[I];
 					if (T.X>=0 && Frame.TetherSlack[G]>=0)
 						X[I]=X[T.X]+(X[I]-X[T.X]).GetClampedToMaxSize(Decode(T.Y)*(1+Frame.TetherSlack[G]));
-					if (bCollide)
-						for (int32 K=0; K<int32(Frame.MotionGroups[G].W); ++K)
-						{
-							const int32 J=2*(int32(Frame.MotionGroups[G].Z)+K);
-							const FVector3f A(Frame.Capsules[J]), B(Frame.Capsules[J+1]);
-							const FVector3f Q=FMath::ClosestPointOnSegment(X[I],A,B);
-							const FVector3f D=X[I]-Q;
-							if (D.SizeSquared()<FMath::Square(Frame.Capsules[J].W))
-								X[I]=Q+D.GetSafeNormal(UE_SMALL_NUMBER,FVector3f::UpVector)*Frame.Capsules[J].W;
-						}
+					if (bCollide && Frame.CapsulePushOutIterations < 0) PushCapsules(I,G);
 					X[I]=Anchor[I]+(X[I]-Anchor[I]).GetClampedToMaxSize(Radius[I]);
 				}
+				const int32 StretchSweeps = Frame.bCoarseToFineStretch && Frame.MaxStretchIterations < 0 ? 2 : Frame.MaxStretchIterations;
+				const int32 CoarseLevels = Frame.bCoarseToFineStretch ? Data.StretchLevelsForBudget(StretchSweeps, N) : 0;
+				auto Shorten = [&](uint32 A, uint32 B, float Rest)
+				{
+					const uint32 G = Data.Particles[A].Y;
+					const float Weight = Mass[A] + Mass[B];
+					if (Sub >= Frame.SolverGroups[2*G+1].W || Frame.TetherSlack[G] < 0 || Weight <= 0) return false;
+					const FVector3f Segment = X[B] - X[A];
+					const float Length = Segment.Size(), Limit = Rest * (1.f + Frame.TetherSlack[G]);
+					if (Length <= Limit || Length <= UE_SMALL_NUMBER) return false;
+					const FVector3f Correction = Segment * ((Length - Limit) / (Length * Weight));
+					X[A] += Mass[A] * Correction;
+					X[B] -= Mass[B] * Correction;
+					for (uint32 I : {A, B})
+					{
+						if (Mass[I] <= 0) continue;
+						if (bCollide && Frame.CapsulePushOutIterations < 0) PushCapsules(I,Data.Particles[I].Y);
+						X[I] = Anchor[I] + (X[I] - Anchor[I]).GetClampedToMaxSize(Radius[I]);
+					}
+					return true;
+				};
+				for (int32 Sweep = 0; Sweep < StretchSweeps; ++Sweep)
+				{
+					if (Sweep < CoarseLevels)
+					{
+						const int32 Base = (CoarseLevels - Sweep - 1) * N;
+						TArray<FVector3f> CoarseDisplacement;
+						CoarseDisplacement.Init(FVector3f::ZeroVector, N);
+						for (int32 I = 0; I < N; ++I)
+						{
+							const uint32 G = Data.Particles[I].Y;
+							if (Mass[I] <= 0 || Sub >= Frame.SolverGroups[2*G+1].W || Frame.TetherSlack[G] < 0) continue;
+							const auto& Range = Data.CoarseRanges[Base + I];
+							float TotalWeight = 0;
+							for (uint32 K = 0; K < Range.W; ++K)
+							{
+								const uint32 Entry = Range.Z + 2*K;
+								const uint32 Other = Data.CoarseAdjacency[Entry];
+								const FVector3f Segment = X[Other] - X[I];
+								const float Length = Segment.Size();
+								const float Rest = Decode(Data.CoarseAdjacency[Entry+1]);
+								const float Limit = Rest * (1.f + Frame.TetherSlack[G]);
+								if (Length <= Limit || Length <= UE_SMALL_NUMBER) continue;
+								const float Strain = (Length - Limit) / FMath::Max(Rest, 1.e-6f);
+								CoarseDisplacement[I] += Segment * (Strain * Mass[I] * (Length - Limit) / (Length * (Mass[I] + Mass[Other])));
+								TotalWeight += Strain;
+							}
+							CoarseDisplacement[I] /= FMath::Max(TotalWeight, 1.e-12f);
+						}
+						for (int32 I = 0; I < N; ++I)
+						{
+							const uint32 G = Data.Particles[I].Y;
+							if (Mass[I] <= 0 || Sub >= Frame.SolverGroups[2*G+1].W) continue;
+							const auto& Range = Data.CoarseRanges[Base + I];
+							FVector3f Correction = FVector3f::ZeroVector;
+							for (uint32 K = 0; K < Range.Y; ++K)
+							{
+								const uint32 Entry = Range.X + 2*K;
+								Correction += Decode(Data.CoarseAdjacency[Entry+1]) * CoarseDisplacement[Data.CoarseAdjacency[Entry]];
+							}
+							if (Correction == FVector3f::ZeroVector) continue;
+							X[I] += Correction;
+							if (bCollide && Frame.CapsulePushOutIterations < 0) PushCapsules(I, G);
+							X[I] = Anchor[I] + (X[I] - Anchor[I]).GetClampedToMaxSize(Radius[I]);
+						}
+						continue;
+					}
+					bool bExceeded = false;
+					for (const FChiffonGPUConstraint& Edge : Data.Constraints)
+						if (Edge.Rest.Y == 0) bExceeded |= Shorten(Edge.Indices.X, Edge.Indices.Y, Edge.Rest.X);
+					if (!bExceeded) break;
+				}
+				if (bCollide && Frame.CapsulePushOutIterations > 0)
+				for (int32 I = 0; I < N; ++I)
+				{
+					const uint32 G = Data.Particles[I].Y;
+					if (!Mass[I] || Sub >= Frame.SolverGroups[2*G+1].W || Frame.MotionGroups[G].W == 0) continue;
+					for (int32 Sweep = 0; Sweep < Frame.CapsulePushOutIterations; ++Sweep)
+					{
+						const FVector3f Before = X[I];
+						PushCapsules(I,G);
+						X[I] = Anchor[I] + (X[I] - Anchor[I]).GetClampedToMaxSize(Radius[I]);
+						if (X[I] == Before) break;
+					}
+				}
 			}
-			if (bCollide && Frame.bTriangleCollision)
+			for (int32 Sweep = 0; bCollide && Frame.bTriangleCollision && Sweep < Frame.MeshPushOutIterations; ++Sweep)
 			{
 				ContactSurfaces(Data,Frame,Surface,X,R.Previous,Mass,Sub);
 				if (Frame.EdgeContacts.ContainsByPredicate([](uint32 Mode){ return Mode!=0; }))

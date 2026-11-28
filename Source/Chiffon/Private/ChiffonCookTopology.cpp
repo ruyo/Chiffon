@@ -3,11 +3,209 @@
 
 namespace
 {
+// Level vertices are a nested subset of original particles. All lengths follow connected
+// surface edges. A coarse edge caps extension only; it never straightens a folded panel.
+using FStretchGraph = TArray<TMap<int32, float>>;
+
+void AddSurfaceEdge(FStretchGraph& Graph, int32 A, int32 B, float Length)
+{
+	if (A == B) return;
+	if (float* Existing = Graph[A].Find(B))
+	{
+		if (*Existing <= Length) return;
+	}
+	Graph[A].Add(B, Length);
+	Graph[B].Add(A, Length);
+}
+
+// Measure neighboring coarse vertices on the original rest surface. Repeated
+// aggregation can otherwise accumulate detours and make upper bounds too loose.
+void MeasureSurfacePaths(const FStretchGraph& Surface, FStretchGraph& Coarse)
+{
+	struct FVisit { int32 Particle; float Length; };
+	auto Nearer = [](const FVisit& A, const FVisit& B) { return A.Length < B.Length; };
+	TArray<int32> VisitSource;
+	TArray<float> Best;
+	TArray<FVisit> Queue;
+	VisitSource.Init(INDEX_NONE, Surface.Num());
+	Best.SetNumUninitialized(Surface.Num());
+	for (int32 Source = 0; Source < Coarse.Num(); ++Source)
+	{
+		int32 Remaining = 0;
+		for (const auto& Edge : Coarse[Source]) Remaining += Edge.Key > Source;
+		if (Remaining == 0) continue;
+		VisitSource[Source] = Source;
+		Best[Source] = 0;
+		Queue.Reset();
+		Queue.HeapPush({Source, 0.f}, Nearer);
+		while (Remaining > 0 && !Queue.IsEmpty())
+		{
+			FVisit Visit;
+			Queue.HeapPop(Visit, Nearer, EAllowShrinking::No);
+			const int32 I = Visit.Particle;
+			if (Visit.Length > Best[I]) continue;
+			if (I > Source)
+			{
+				if (float* Length = Coarse[Source].Find(I))
+				{
+					*Length = Visit.Length;
+					Coarse[I][Source] = Visit.Length;
+					if (--Remaining == 0) break;
+				}
+			}
+			for (const auto& Step : Surface[I])
+			{
+				const float Next = Visit.Length + Step.Value;
+				if (VisitSource[Step.Key] == Source && Next >= Best[Step.Key]) continue;
+				VisitSource[Step.Key] = Source;
+				Best[Step.Key] = Next;
+				Queue.HeapPush({Step.Key, Next}, Nearer);
+			}
+		}
+	}
+}
+
+// Include straight runs on the coarse surface in the same Jacobi solve. Sparse
+// one-ring constraints alone miss tension passing between the coarse vertices.
+FStretchGraph StretchStencil(const FStretchGraph& Coarse, const TArray<FChiffonParticle>& Particles)
+{
+	FStretchGraph Stencil = Coarse;
+	for (int32 A = 0; A < Coarse.Num(); ++A)
+	for (const auto& First : Coarse[A])
+	{
+		int32 End = First.Key;
+		const FVector3f Heading = (Particles[End].Position - Particles[A].Position).GetSafeNormal();
+		for (int32 Hop = 1; Hop < 4; ++Hop)
+		{
+			int32 Next = INDEX_NONE;
+			float BestAlignment = 0.5f;
+			for (const auto& Edge : Coarse[End])
+			{
+				const FVector3f Direction = (Particles[Edge.Key].Position - Particles[End].Position).GetSafeNormal();
+				const float Alignment = Direction | Heading;
+				if (Alignment > BestAlignment) { BestAlignment = Alignment; Next = Edge.Key; }
+			}
+			if (Next == INDEX_NONE) break;
+			End = Next;
+		}
+		if (End != First.Key) AddSurfaceEdge(Stencil, A, End, 0.f);
+	}
+	return Stencil;
+}
+
+void AppendWeightedIndex(TArray<uint32>& Stream, uint32 Index, float Value)
+{
+	uint32 Bits;
+	FMemory::Memcpy(&Bits, &Value, sizeof(Bits));
+	Stream.Add(Index);
+	Stream.Add(Bits);
+}
+
+void BuildCoarseStretch(const FChiffonCookedData& Cook, FChiffonCookTopology& Tables)
+{
+	const auto& Particles = Cook.Particles;
+	const int32 N = Particles.Num();
+	FStretchGraph Graph;
+	Graph.SetNum(N);
+	for (const FIntVector& Tri : Cook.Triangles)
+	{
+		for (int32 K = 0; K < 3; ++K)
+		{
+			const int32 A = Tri[K], B = Tri[(K+1)%3];
+			if (Particles.IsValidIndex(A) && Particles.IsValidIndex(B) && Particles[A].Group == Particles[B].Group)
+				AddSurfaceEdge(Graph, A, B, FVector3f::Distance(Particles[A].Position, Particles[B].Position));
+		}
+	}
+
+	// Fine-to-level interpolation weights. Compose adjacent levels at cook time so
+	// each coarse solve needs just one GPU pass to distribute the displacements.
+	FStretchGraph FineParents;
+	FineParents.SetNum(N);
+	for (int32 I = 0; I < N; ++I)
+		if (!Graph[I].IsEmpty()) FineParents[I].Add(I, 1.f);
+
+	const FStretchGraph Surface = Graph;
+	for (int32 Level = 0; Level < FChiffonCookTopology::MaxStretchLevels; ++Level)
+	{
+		TArray<int32> Owner;
+		Owner.Init(INDEX_NONE, N);
+		// Remove an independent set, keeping its one-ring as interpolation parents.
+		// Keeping all exact anchors also preserves narrow pinned panel boundaries.
+		TBitArray<> Protected(false, N), Removed(false, N);
+		bool bReduced = false;
+		for (int32 I = 0; I < N; ++I)
+		{
+			if (Protected[I] || Graph[I].IsEmpty() || Particles[I].Mask == 0.f) continue;
+			Removed[I] = true;
+			bReduced = true;
+			for (const auto& Edge : Graph[I]) Protected[Edge.Key] = true;
+		}
+		if (!bReduced) break;
+		for (int32 I = 0; I < N; ++I)
+			if (!Removed[I] && !Graph[I].IsEmpty()) Owner[I] = I;
+		FStretchGraph Parents, Coarse;
+		Parents.SetNum(N);
+		Coarse.SetNum(N);
+		for (int32 I = 0; I < N; ++I)
+		{
+			if (Graph[I].IsEmpty()) continue;
+			if (Owner[I] == I)
+			{
+				Parents[I].Add(I, 1.f);
+				continue;
+			}
+			float Sum = 0, Nearest = MAX_flt;
+			for (const auto& Edge : Graph[I])
+			{
+				const int32 P = Edge.Key;
+				if (Owner[P] != P) continue;
+				const float Weight = 1.f / FMath::Max(Edge.Value, UE_SMALL_NUMBER);
+				Sum += Weight;
+				Parents[I].Add(P, Weight);
+				if (Edge.Value < Nearest) { Nearest = Edge.Value; Owner[I] = P; }
+			}
+			for (auto& Parent : Parents[I]) Parent.Value /= Sum;
+		}
+
+		bool bHasEdge = false;
+		for (int32 I = 0; I < N; ++I)
+		for (const auto& Edge : Graph[I])
+		{
+			const int32 J = Edge.Key, A = Owner[I], B = Owner[J];
+			if (I >= J || A == B) continue;
+			AddSurfaceEdge(Coarse, A, B, 0.f); // Measured below once the neighbors are known.
+			bHasEdge = true;
+		}
+		if (!bHasEdge) break;
+		FStretchGraph Stencil = StretchStencil(Coarse, Particles);
+		MeasureSurfacePaths(Surface, Stencil);
+
+		for (int32 I = 0; I < N; ++I)
+		{
+			TMap<int32, float> Weights;
+			for (const auto& Child : FineParents[I])
+			for (const auto& Parent : Parents[Child.Key])
+				Weights.FindOrAdd(Parent.Key) += Child.Value * Parent.Value;
+			FineParents[I] = MoveTemp(Weights);
+			FUintVector4 Range(Tables.CoarseAdjacency.Num(), FineParents[I].Num(), 0, Stencil[I].Num());
+			for (const auto& Parent : FineParents[I])
+				AppendWeightedIndex(Tables.CoarseAdjacency, Parent.Key, Parent.Value);
+			Range.Z = Tables.CoarseAdjacency.Num();
+			for (const auto& Edge : Stencil[I])
+				AppendWeightedIndex(Tables.CoarseAdjacency, Edge.Key, Edge.Value);
+			Tables.CoarseRanges.Add(Range);
+		}
+		for (int32 I = 0; I < N; ++I)
+			for (auto& Edge : Coarse[I]) Edge.Value = Stencil[I][Edge.Key];
+		Graph = MoveTemp(Coarse);
+	}
+}
+
 // Optional derived data may be absent in old assets or stale after an in-memory topology edit.
 // Hash only fields that select or index these tables. Live tuning and vertex motion are independent.
 uint32 TopologySignature(const FChiffonCookedData& Cook, const FChiffonCookTopology& Tables, int32 NumGroups)
 {
-	uint32 Hash = NumGroups;
+	uint32 Hash = FCrc::TypeCrc32(uint32(2), uint32(NumGroups)); // Level-major stretch topology.
 	auto HashArray = [&Hash](const auto& Values)
 	{
 		const int32 Count = Values.Num();
@@ -28,6 +226,8 @@ uint32 TopologySignature(const FChiffonCookedData& Cook, const FChiffonCookTopol
 	{
 		const int32 Binding[] = {Particle.Group, Particle.RenderVertex};
 		Hash = FCrc::MemCrc32(Binding, sizeof(Binding), Hash);
+		Hash = FCrc::TypeCrc32(Particle.Position, Hash);
+		Hash = FCrc::TypeCrc32(Particle.Mask == 0.f, Hash);
 	}
 	Hash = FCrc::TypeCrc32(Cook.BodyPositions.Num(), Hash);
 	HashArray(Tables.Faces);
@@ -39,6 +239,8 @@ uint32 TopologySignature(const FChiffonCookedData& Cook, const FChiffonCookTopol
 	HashArray(Tables.AdjacencyRanges);
 	HashArray(Tables.Adjacency);
 	HashArray(Tables.ShapeRanges);
+	HashArray(Tables.CoarseRanges);
+	HashArray(Tables.CoarseAdjacency);
 	return Hash;
 }
 }
@@ -72,6 +274,8 @@ bool FChiffonCookedData::HasRuntimeTopology(int32 NumGroups) const
 		(RenderNormalGroups.IsEmpty() ? Particles.Num() : OriginalParticleCount);
 	return !Particles.IsEmpty() && Topology.AdjacencyRanges.Num() == Particles.Num() &&
 		Topology.ShapeRanges.Num() == Particles.Num() &&
+		Topology.CoarseRanges.Num() % Particles.Num() == 0 &&
+		Topology.CoarseRanges.Num() <= int64(Particles.Num()) * FChiffonCookTopology::MaxStretchLevels &&
 		Topology.Adjacency.Num() == int64(Distances.Num()) * 8 + int64(Bends.Num()) * 4 &&
 		Topology.Corners.Num() == ExpectedCorners &&
 		Topology.CornerRanges.Num() == (RenderTriangles.IsEmpty() ? 0 : RenderToParticle.Num()) &&
@@ -232,6 +436,7 @@ bool FChiffonCookedData::BuildTopology(int32 NumGroups, FChiffonCookTopology& Ou
 		Rest = Edge.RestLength;
 		return true;
 	});
+	BuildCoarseStretch(*this, Built);
 	Built.Signature = TopologySignature(*this, Built, NumGroups);
 	Out = MoveTemp(Built);
 	return true;

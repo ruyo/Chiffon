@@ -33,6 +33,10 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	Frame.UpdateBudget = UpdateBudget;
 	Frame.MaxUpdatesPerFrame = ClampChiffonMaxUpdatesPerFrame(Deformer.MaxUpdatesPerFrame);
 	Frame.Iterations = FMath::Clamp(Deformer.SolverIterations, 1, 32);
+	Frame.MaxStretchIterations = FMath::Clamp(Deformer.MaxStretchIterations, -1, 32);
+	Frame.CapsulePushOutIterations = FMath::Clamp(Deformer.CapsulePushOutIterations, -1, 32);
+	Frame.MeshPushOutIterations = FMath::Clamp(Deformer.MeshPushOutIterations, 0, 32);
+	Frame.bCoarseToFineStretch = Deformer.bCoarseToFineStretch;
 	Frame.bColored = Deformer.bUseColoredSolver;
 	Frame.bLargeEdgeCandidateLists = Deformer.bLargeEdgeCandidateLists;
 	const USkeletalMesh* BodyMesh = nullptr;

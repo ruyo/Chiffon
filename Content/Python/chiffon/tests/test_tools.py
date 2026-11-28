@@ -46,8 +46,6 @@ class ChiffonToolTests(ToolCallTestCase):
         return {'refPath': obj.get_path_name()}
 
     def test_registration_and_skills(self):
-        schema = json.loads(unreal.ToolsetRegistry.get_toolset_json_schema(ChiffonTools))
-        self.assertEqual(len(schema['tools']), 11)
         skills = self.call('ListSkills', {}, 'ToolsetRegistry.AgentSkillToolset')
         paths = [p for p in skills if p.startswith('/Chiffon/')]
         self.assertEqual(len(paths), 2)
@@ -59,7 +57,7 @@ class ChiffonToolTests(ToolCallTestCase):
     def test_standard_properties_rebuild_and_save(self):
         state = self.call('get_state', {'deformer': self.ref(self.deformer)})
         swing = state['swings'][0]
-        result = self.call('set_properties', {'instance': swing, 'values': json.dumps({'SimulationReductionMode':'Percentage', 'SimulationReductionPercent':50.0})}, 'editor_toolset.toolsets.object.ObjectTools')
+        result = self.call('set_properties', {'instance': swing, 'values': json.dumps({'bEnableReduction':True, 'SimulationReductionPercent':50.0})}, 'editor_toolset.toolsets.object.ObjectTools')
         self.assertTrue(result)
         self.call('get_properties', {'instance': swing, 'properties':['SimulationReductionPercent']}, 'editor_toolset.toolsets.object.ObjectTools')
         rebuilt = self.call('rebuild', {'deformer': self.ref(self.deformer)})

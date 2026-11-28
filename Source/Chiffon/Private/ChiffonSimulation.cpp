@@ -14,7 +14,7 @@
 #define CHIFFON_PASS_STATS(X) \
 	X(0, Targets) X(1, Verlet) X(2, Jacobi) X(3, Gather) X(4, Colored) X(5, PinAndCapsule) \
 	X(6, Output) X(7, StoreTargets) X(8, ResetLambda) X(9, Tangents) X(10, Hash) \
-	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact) X(21, ShapeJacobi) X(22, ShapeColored) X(23, ShapePose) X(24, ContactBuild) X(25, ContactSolve) X(26, ContactApply) X(27, ContactClamp) X(28, EdgeJacobi) X(29, StrainJacobi) X(30, StrainGather) X(31, EdgeContactBuild) X(32, EdgeContactSolve) X(33, EdgeCandidates) X(34, EdgeNarrowPhase) X(35, EdgeBounds) X(36, EdgeBoundsRefit) X(37, StrainParticle) X(38, ShapeDistance) X(39, ShapeGather) X(40, ContactCacheCheck) X(41, ContactCacheSnapshot) X(42, RegionBounds) X(43, RegionPairs) X(44, ValidateRegions) X(45, RegionFaceBounds) X(46, VerletReset) X(47, ParticleFinish)
+	X(11, TriangleContact) X(12, LODTransfer) X(13, BodySkin) X(14, SnapshotOffsets) X(15, StoreFrameTargets) X(16, StoreFrameSkin) X(17, InertiaShift) X(18, StrainLimit) X(19, RefreshFaces) X(20, EdgeContact) X(21, ShapeJacobi) X(22, ShapeColored) X(23, ShapePose) X(24, ContactBuild) X(25, ContactSolve) X(26, ContactApply) X(27, ContactClamp) X(28, EdgeJacobi) X(29, StrainJacobi) X(30, StrainGather) X(31, EdgeContactBuild) X(32, EdgeContactSolve) X(33, EdgeCandidates) X(34, EdgeNarrowPhase) X(35, EdgeBounds) X(36, EdgeBoundsRefit) X(37, StrainParticle) X(38, ShapeDistance) X(39, ShapeGather) X(40, ContactCacheCheck) X(41, ContactCacheSnapshot) X(42, RegionBounds) X(43, RegionPairs) X(44, ValidateRegions) X(45, RegionFaceBounds) X(46, VerletReset) X(47, ParticleFinish) X(48, CapsulePushOut) X(49, CoarseStretchDelta) X(50, ProlongStretch)
 namespace ChiffonPass
 {
 	enum : int32
@@ -24,7 +24,7 @@ namespace ChiffonPass
 #undef CHIFFON_PASS_ID
 	};
 }
-static_assert(ChiffonPass::ParticleFinish + 1 == ChiffonPassCount, "Update ChiffonPassCount with the pass list");
+static_assert(ChiffonPass::ProlongStretch + 1 == ChiffonPassCount, "Update ChiffonPassCount with the pass list");
 
 #define DECLARE_CJ_STAT(Index, Name) DECLARE_GPU_STAT_NAMED(Chiffon##Name, TEXT("Chiffon." #Name));
 CHIFFON_PASS_STATS(DECLARE_CJ_STAT)
@@ -131,10 +131,19 @@ public:
 		SHADER_PARAMETER(uint32, GroupCount)
 		SHADER_PARAMETER(uint32, CountContacts)
 		SHADER_PARAMETER(uint32, ContactIteration)
+		SHADER_PARAMETER(uint32, AdaptiveStretch)
+		SHADER_PARAMETER(uint32, StretchSweep)
+		SHADER_PARAMETER(uint32, CapsuleSweeps)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, StretchActivity)
 		SHADER_PARAMETER(uint32, HasRenderBindings)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int>, NormalMapping)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, BindingParticles)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, BindingWeights)
+		SHADER_PARAMETER(uint32, HasBindingOffsets)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, BindingOffsets)
+		SHADER_PARAMETER(uint32, HasParticleSkin)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, ParticleSkinVertices)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, ParticleSkinWeights)
 		SHADER_PARAMETER(uint32, StableContacts)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<int4>, HashCells)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, ContactFaces)
@@ -817,6 +826,11 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	Common.BindingParticles = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BindingParticles));
 	Common.BindingWeights = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BindingWeights));
 	Common.HasRenderBindings = !Data->BindingParticles.IsEmpty();
+	Common.BindingOffsets = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BindingOffsets));
+	Common.HasBindingOffsets = !Data->BindingOffsets.IsEmpty();
+	Common.ParticleSkinVertices = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->ParticleSkinVertices));
+	Common.ParticleSkinWeights = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->ParticleSkinWeights));
+	Common.HasParticleSkin = !Data->ParticleSkinVertices.IsEmpty();
 	Common.PreviousOffsets = GraphBuilder.CreateUAV(GraphBuilder.RegisterExternalBuffer(State.PreviousOffsets));
 	Common.FrameTargets = GraphBuilder.CreateUAV(GraphBuilder.RegisterExternalBuffer(State.FrameTargets));
 	Common.Tethers = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Tethers));
@@ -849,7 +863,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 #endif
 	if (OutContactCounters) { *OutContactCounters = Totals; Common.CountContacts = 1; }
 	ChiffonQueue::Clear(GraphBuilder,Common.ContactTotals,0u, PassFlags);
-	const bool bTriangles = bCollisionEnabled && Frame.bTriangleCollision && !Data->Faces.IsEmpty();
+	const int32 MeshSweeps = FMath::Clamp(Frame.MeshPushOutIterations, 0, 32);
+	Common.CapsuleSweeps = Frame.CapsulePushOutIterations < 0 ? MAX_uint32 : uint32(FMath::Min(Frame.CapsulePushOutIterations, 32));
+	const bool bTriangles = MeshSweeps > 0 && bCollisionEnabled && Frame.bTriangleCollision && !Data->Faces.IsEmpty();
 	const int32 IterationOverride = CVarIterations.GetValueOnRenderThread();
 	const int32 NumIterations = IterationOverride > 0 ? FMath::Min(IterationOverride, 32) : Frame.Iterations;
 	bool bMovingSurfaces = false;
@@ -1089,7 +1105,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		State.EdgeProfileRequest=EdgeProfileRequest; State.EdgeProfileTicks=Ticks;
 		uint32 BuildPasses=4;
 		for (uint32 Level=Common.EdgeLeafBase/2; Level>0; Level/=2) ++BuildPasses;
-		State.EdgeProfilePool=RHICreateRenderQueryPool(RQT_AbsoluteTime,Ticks*MaxSubsteps*(NumIterations+BuildPasses)*2);
+		State.EdgeProfilePool=RHICreateRenderQueryPool(RQT_AbsoluteTime,Ticks*MaxSubsteps*(NumIterations*MeshSweeps+BuildPasses)*2);
 	}
 #endif
 	const int32 Mode = CVarSolverMode.GetValueOnRenderThread(); const bool bColored = Mode < 0 ? Frame.bColored : Mode != 0;
@@ -1105,16 +1121,24 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	const int32 EarlyStiffnessMode = CVarEarlyStiffness.GetValueOnRenderThread();
 	const bool bEarlyStiffness = EarlyStiffnessMode < 0 ? bAllBendsDisabled : EarlyStiffnessMode != 0;
 	const int32 ParallelStrain = CVarParallelStrain.GetValueOnRenderThread();
+	const int32 StretchSweeps = Frame.MaxStretchIterations < 0 ? ((!bColored && ParallelStrain != 0) ? 2 : 1) : FMath::Min(Frame.MaxStretchIterations, 32);
+	Common.AdaptiveStretch = Frame.MaxStretchIterations > 0;
+	Common.StretchSweep = 0;
+	bStrainEnabled &= StretchSweeps > 0;
+	Common.StretchActivity = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(
+		FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), StretchSweeps + 1), TEXT("Chiffon.StretchActivity")));
+	const int32 CoarseLevels = bStrainEnabled && Frame.bCoarseToFineStretch && State.Static->CoarseRanges.IsValid() ?
+		Data->StretchLevelsForBudget(StretchSweeps, ParticleCount) : 0;
 	const bool bFusedStrain = bStrainEnabled && !bColored && ParallelStrain >= 2;
 	const int32 FuseMask = CVarFusePasses.GetValueOnRenderThread() != 0 ? CVarFuseMask.GetValueOnRenderThread() : 0;
 	const bool bFuseVerlet = (FuseMask & 1) != 0, bFusePasses = (FuseMask & 2) != 0;
 	const bool bFuseGather = bFusePasses && (FuseMask & 4) != 0 && !bColored && ConstraintCount > 0;
 	// Fused passes read their neighbors from an untouched copy: the two position buffers swap roles.
-	FRDGBufferRef StrainScratch = bFusedStrain || bFusePasses ? GraphBuilder.CreateBuffer(
+	FRDGBufferRef StrainScratch = bFusedStrain || CoarseLevels > 0 || bFusePasses ? GraphBuilder.CreateBuffer(
 		FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), ParticleCount), TEXT("Chiffon.StrainScratch")) : nullptr;
 	const FRDGBufferRef PersistentPosition = Position;
 	// Triangle contacts directly follow the pins only without cloth contacts (no face refresh or contact solve between them).
-	const bool bFuseContacts = bFusePasses && (FuseMask & 8) != 0 && bTriangles && !bClothContacts && !bCompactCollision;
+	const bool bFuseContacts = MeshSweeps == 1 && bFusePasses && (FuseMask & 8) != 0 && bTriangles && !bClothContacts && !bCompactCollision;
 	uint32 DispatchCount = 0;
 	auto Pass = [&](int32 Type, uint32 Count, uint32 Start = 0, int32 EdgeColor = INDEX_NONE)
 	{
@@ -1180,7 +1204,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 #if PLATFORM_WINDOWS
 		if (ChiffonQueue::Recording())
 		{
-			static_assert(ChiffonPassCount == 48 && ThreadGroupSize == 64 && MaxEdgeCandidates == 256, "Update BuildQueueShaders.py for changed solver dimensions");
+			static_assert(ChiffonPassCount == 51 && ThreadGroupSize == 64 && MaxEdgeCandidates == 256, "Update BuildQueueShaders.py for changed solver dimensions");
 			const int32 Flags = (int32(Permutation.Get<FChiffonSimulationCS::FCompactCollision>()) << 0)
 				| (int32(Permutation.Get<FChiffonSimulationCS::FCandidateCache>()) << 1)
 				| (int32(Permutation.Get<FChiffonSimulationCS::FEarlyStiffness>()) << 2)
@@ -1313,12 +1337,12 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				}
 				// Contacts inside the iteration loop: the next constraint solve spreads each push to the
 				// neighbors instead of leaving single vertices pulled away from their edges.
-				if (bTriangles)
+				for (int32 ContactSweep = 0; bTriangles && ContactSweep < MeshSweeps; ++ContactSweep)
 				{
 					if (bClothContacts && !bStableContacts) Pass(ChiffonPass::RefreshFaces, Data->Faces.Num());
 					if (bStableContacts && bClothContacts)
 					{
-						if (Iteration == 0) Contacts.Build(Tick == 0 && Sub == 0);
+						if (Iteration == 0 && ContactSweep == 0) Contacts.Build(Tick == 0 && Sub == 0);
 						Contacts.Solve();
 					}
 					if ((!bStableContacts || bSkinnedContacts) && !bFuseContacts) Pass(ChiffonPass::TriangleContact, ParticleCount);
@@ -1331,24 +1355,52 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 					}
 				}
 
-				// Keep two Jacobi sweeps, but fuse edge corrections and gathering per particle.
+				// Slots are written by one sweep and consumed only by the next dispatch. No CPU readback.
 				if (bStrainEnabled)
 				{
-					if (bFusedStrain)
+					if (Common.AdaptiveStretch) ChiffonQueue::Clear(GraphBuilder, Common.StretchActivity, 0u, PassFlags);
+					for (int32 Sweep = 0; Sweep < StretchSweeps; ++Sweep)
 					{
-						// Separate input/output buffers avoid unordered reads of neighboring particles.
-						Common.StrainPositions = GraphBuilder.CreateSRV(Position);
-						Common.Positions = GraphBuilder.CreateUAV(StrainScratch);
-						Pass(ChiffonPass::StrainParticle, ParticleCount);
-						Common.StrainPositions = GraphBuilder.CreateSRV(StrainScratch);
-						Common.Positions = GraphBuilder.CreateUAV(Position);
-						Pass(ChiffonPass::StrainParticle, ParticleCount);
-						Common.StrainPositions = nullptr;
+						if (Sweep < CoarseLevels)
+						{
+							const uint32 Base = (CoarseLevels - 1 - Sweep) * ParticleCount;
+							const auto FineRanges = Common.Ranges;
+							const auto FineAdjacency = Common.Adjacency;
+							Common.Ranges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->CoarseRanges));
+							Common.Adjacency = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->CoarseAdjacency));
+							Common.StrainPositions = GraphBuilder.CreateSRV(Position);
+							Common.Positions = GraphBuilder.CreateUAV(StrainScratch);
+							Pass(ChiffonPass::CoarseStretchDelta, ParticleCount, Base);
+							Common.StrainPositions = GraphBuilder.CreateSRV(StrainScratch);
+							Common.Positions = GraphBuilder.CreateUAV(Position);
+							Pass(ChiffonPass::ProlongStretch, ParticleCount, Base);
+							Common.StrainPositions = nullptr;
+							Common.Ranges = FineRanges;
+							Common.Adjacency = FineAdjacency;
+							continue;
+						}
+						// A slack coarse level says nothing about individual fine edges.
+						Common.StretchSweep = Sweep - CoarseLevels;
+						if (bFusedStrain)
+						{
+							Common.StrainPositions = GraphBuilder.CreateSRV(Position);
+							Common.Positions = GraphBuilder.CreateUAV(StrainScratch);
+							Pass(ChiffonPass::StrainParticle, ParticleCount);
+							Swap(Position, StrainScratch);
+							Common.Positions = GraphBuilder.CreateUAV(Position);
+							Common.StrainPositions = nullptr;
+						}
+						else if (!bColored && ParallelStrain != 0)
+						{
+							Pass(ChiffonPass::StrainJacobi, ConstraintCount);
+							Pass(ChiffonPass::StrainGather, ParticleCount);
+						}
+						else for (int32 Color = 0; Color < Data->NumDistanceColors; ++Color)
+							Pass(ChiffonPass::StrainLimit, Data->ColorRanges[Color].Y, Data->ColorRanges[Color].X);
 					}
-					else if (!bColored && ParallelStrain != 0)
-						for (int32 Sweep=0; Sweep<2; ++Sweep) { Pass(ChiffonPass::StrainJacobi,ConstraintCount); Pass(ChiffonPass::StrainGather,ParticleCount); }
-					else for (int32 Color = 0; Color < Data->NumDistanceColors; ++Color) Pass(ChiffonPass::StrainLimit, Data->ColorRanges[Color].Y, Data->ColorRanges[Color].X);
 				}
+				if (Frame.CapsulePushOutIterations > 0 && bCollisionEnabled && !Frame.Capsules.IsEmpty())
+					Pass(ChiffonPass::CapsulePushOut, ParticleCount);
 
 			}
 		}
