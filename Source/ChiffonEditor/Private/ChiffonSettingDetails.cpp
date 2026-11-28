@@ -113,6 +113,8 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
@@ -154,6 +156,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		return Setting.IsValid() && (Setting->bSelfCollision || !Setting->CollisionGroups.IsEmpty());
 	});
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bPhysicsAssetCollision));
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, PhysicsAssetOverride));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionThickness));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollision));

@@ -6,6 +6,7 @@
 #include "ChiffonCookCache.h"
 #include "ChiffonStepClock.h"
 #include "RHIGPUReadback.h"
+#include "UObject/ObjectKey.h"
 
 class UChiffonDeformer;
 struct FChiffonMorphPositions;
@@ -137,6 +138,7 @@ struct FChiffonFrame
 	/** Edge contact candidate lists of 256 instead of 64 per edge (fewer edges fall back to the serial search). */
 	bool bLargeEdgeCandidateLists = true;
 	TArray<FVector4f> Capsules;
+	TArray<FObjectKey> CapsuleAssets;
 	TArray<FVector4f> MotionGroups;
 	TArray<FVector4f> SolverGroups;
 	TArray<float> Thickness;
@@ -146,8 +148,16 @@ struct FChiffonFrame
 	TArray<uint32> ContinuousContacts;
 	/** Per group allowed stretch of the tethers; negative = tethers off. */
 	TArray<float> TetherSlack;
-	/** Local and pose spring stiffness; compliance tends to zero at 1 (exact skinning). */
+	/** Per-group local edge shape spring. */
 	TArray<float> ShapeStiffness;
+	/** Per-group skin spring at mask 0 and 1. */
+	TArray<FVector2f> SkinPositionRanges;
+	float SkinStrength(int32 Group, float Mask) const
+	{
+		if (!SkinPositionRanges.IsValidIndex(Group)) return 0.f;
+		const FVector2f Range = SkinPositionRanges[Group];
+		return FMath::Lerp(Range.X, Range.Y, Mask);
+	}
 	/** Render ref-to-local rows per reference bone (3 per bone). GPU section bone buffers overwrite skinned bones. */
 	TArray<FVector4f> BoneRows;
 	TArray<uint32> CollisionRules;
@@ -196,6 +206,7 @@ struct FChiffonSimulationState
 	TRefCountPtr<FRDGPooledBuffer> FrameSkin;
 	/** Capsules of the previous frame, for per-tick interpolation. */
 	TArray<FVector4f> PreviousCapsules;
+	TArray<FObjectKey> PreviousCapsuleAssets;
 	TSharedPtr<FChiffonStaticBuffers, ESPMode::ThreadSafe> Static;
 	FVector LastLocation = FVector::ZeroVector;
 	FChiffonStepClock Clock;

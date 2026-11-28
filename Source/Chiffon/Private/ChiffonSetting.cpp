@@ -1,10 +1,11 @@
 #include "ChiffonSetting.h"
+#include "ChiffonMotionPreset.h"
 #include "Serialization/CustomVersion.h"
 
 namespace
 {
 const FGuid ChiffonSettingVersion(0xDDAE15C3, 0x94F74481, 0xA5840239, 0x0C1A5BE7);
-FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 4, TEXT("ChiffonSetting"));
+FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 5, TEXT("ChiffonSetting"));
 }
 
 void UChiffonSetting::Serialize(FArchive& Ar)
@@ -36,6 +37,21 @@ void UChiffonSetting::Serialize(FArchive& Ar)
 		bContinuousCollisionDetection = true;
 	}
 	Super::Serialize(Ar);
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 5)
+	{
+		// Existing cards used the same value for both springs.
+		SkinPositionStiffness = ShapeStiffness;
+	}
+}
+
+void UChiffonMotionPreset::Serialize(FArchive& Ar)
+{
+	Ar.UsingCustomVersion(ChiffonSettingVersion);
+	Super::Serialize(Ar);
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 5)
+	{
+		Values.SkinPositionStiffness = Values.ShapeStiffness;
+	}
 }
 
 void UChiffonSetting::AppendSolverParameters(TArray<FVector4f>& Out) const

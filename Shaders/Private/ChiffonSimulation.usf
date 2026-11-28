@@ -127,7 +127,7 @@ StructuredBuffer<int2> Tethers;
 StructuredBuffer<float> PinDistances;
 StructuredBuffer<float> CapsuleMargins;
 StructuredBuffer<float> TetherSlack;
-StructuredBuffer<float> ShapeStiffness;
+StructuredBuffer<float4> Springs; // local edge stiffness, skin spring at mask 0 and 1, unused
 float FrameStep;
 float FirstVelocityScale;
 float3 ComponentDelta;
@@ -176,8 +176,17 @@ bool TriangleFrame(float3 A, float3 B, float3 C, out float3x3 Frame)
 	return true;
 }
 float Mask(uint P) { return asfloat(Meta[P].z); }
-// Shape = 1 is kinematic. Below 1, compliant springs stiffen toward the skin pose.
-bool FollowsSkin(uint P) { return ShapeStiffness[Meta[P].y] >= 1; }
+float SkinStrengthAtMask(uint P, float Weight)
+{
+	float2 Range = Springs[Meta[P].y].yz;
+	return lerp(Range.x, Range.y, saturate(Weight));
+}
+float SkinStrength(uint P) { return SkinStrengthAtMask(P, Mask(P)); }
+float RenderSkinStrength(uint P, uint V)
+{
+	return SkinStrengthAtMask(P, HasRenderBindings != 0 ? BindingWeights[V].w : Mask(P));
+}
+bool FollowsSkin(uint P) { return SkinStrength(P) >= 1; }
 float PinRadius(uint P) { return Mask(P) * GroupParams(P).z; }
 float InvMass(uint P) { return Mask(P) > 0 && GroupParams(P).z > 0 && !FollowsSkin(P) ? 1 : 0; }
 bool Active(uint P) { return Substep < (uint)GroupParams(P).w; }
@@ -190,9 +199,8 @@ float ShapeStiffnessScale(float Shape)
 	float Shape8 = Shape4 * Shape4;
 	return 0.0625 + 0.9375 * Shape8 * Shape8;
 }
-float PoseCompliance(uint P)
+float PoseCompliance(float Shape)
 {
-	float Shape = saturate(ShapeStiffness[Meta[P].y]);
 	float Shape2 = Shape * Shape;
 	float Shape4 = Shape2 * Shape2;
 	return (1 - Shape) * (1 - Shape) / max(1000.0 * Shape4 * Shape4 * ShapeStiffnessScale(Shape), 1.e-12);
@@ -676,7 +684,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	FConstraint C = Constraints[CI];
 	if (C.Rest.y > 0 || !Active(C.Indices.x)) return;
 	uint A = C.Indices.x, B = C.Indices.y;
-	float Shape = ShapeStiffness[Meta[A].y];
+	float Shape = Springs[Meta[A].y].x;
 	float WA = InvMass(A), WB = InvMass(B);
 	if (Shape <= 0 || WA + WB == 0) return;
 	float3 TargetEdge = Anchor(A) - Anchor(B);
@@ -684,12 +692,12 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	if (TargetLength < 1.e-8) return;
 	// Preserve modeled edge lengths while following the animated local direction.
 	// Equal-and-opposite corrections transmit root motion through the mesh; an unpinned
-	// piece may translate within its pin radius. Shape = 1 is kinematic instead.
+	// piece may translate within its pin radius even with fully stiff local edges.
 	TargetEdge *= C.Rest.x / TargetLength;
 	float Dt = FrameStep / GroupParams(A).w;
 	float Shape2 = Shape * Shape;
 	float Shape4 = Shape2 * Shape2;
-	// Keep the soft/middle response, then harden smoothly toward the skinning endpoint.
+	// Keep the soft/middle response, then harden smoothly toward a rigid edge vector.
 	float Compliance = (1 - Shape4 * Shape4) / max(100000.0 * Shape2 * ShapeStiffnessScale(Shape), 1.e-8);
 	float Alpha = Compliance / (Dt * Dt);
 	float3 Value = Positions[A].xyz - Positions[B].xyz - TargetEdge;
@@ -707,11 +715,11 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #endif
 #elif CJ_PASS == 23 // Compliant pose spring: remove the translation null mode as stiffness approaches 1.
 	if (I >= NumParticles || !Active(I) || InvMass(I) == 0) return;
-	float Shape = ShapeStiffness[Meta[I].y];
+	float Shape = SkinStrength(I);
 	if (Shape <= 0) return;
 	// Soft over the lower/middle range so local edges carry root motion. Near 1,
 	// compliance tends continuously to zero, restoring the full animated pose.
-	float Compliance = PoseCompliance(I);
+	float Compliance = PoseCompliance(Shape);
 	float Dt = FrameStep / GroupParams(I).w;
 	float Alpha = Compliance / (Dt * Dt);
 	uint LI = NumConstraints + I;
@@ -832,9 +840,9 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
 	X = InvMass(I) > 0 ? PushCapsules(I, ApplyTether(I, X), Center, Time) : Center;
 	X = Materialize(ProjectPin(I, X, Center));
-	if ((FuseFlags & 2) != 0 && InvMass(I) > 0 && ShapeStiffness[Meta[I].y] > 0)
+	if ((FuseFlags & 2) != 0 && InvMass(I) > 0 && SkinStrength(I) > 0)
 	{
-		float Compliance = PoseCompliance(I);
+		float Compliance = PoseCompliance(SkinStrength(I));
 		float Dt = FrameStep / GroupParams(I).w;
 		float Alpha = Compliance / (Dt * Dt);
 		uint LI = NumConstraints + I;
@@ -851,7 +859,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	if (I >= NumVertices) return;
 	int P = Mapping[I]; if (P < 0) return;
 	float3 MorphOffset = HasDisplayMorph ? DisplaySkin[I].xyz - SkinPositions[I].xyz : 0;
-	if (FollowsSkin(P))
+	float RenderStrength = RenderSkinStrength(P, I);
+	if (RenderStrength >= 1)
 	{
 		// Use this render vertex, not its welded representative: even split skin weights match.
 		float3 Skin = SkinPositions[I].xyz + MorphOffset;
@@ -880,10 +889,10 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		float Limit=W.w*GroupParams(P).z;
 		Offset*=min(1.,Limit/max(length(Offset),1.e-8));
 		float3 X=Center+Offset;
-		if (ResetState==0 && W.w>0 && InvMass(P)>0)
+		if (ResetState==0 && Limit>0)
 		{
 			float3 Contact=PushCapsules(P,X,Center,1.0);
-			float Compliance=PoseCompliance(P), Dt=FrameStep/GroupParams(P).w;
+			float Compliance=PoseCompliance(RenderStrength), Dt=FrameStep/GroupParams(P).w;
 			X=lerp(X,Contact,Compliance/(Compliance+Dt*Dt));
 			float3 D=X-Center; X=Center+D*min(1.,Limit/max(length(D),1.e-8));
 		}
@@ -891,8 +900,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		OutputPositions[I*3]=X.x; OutputPositions[I*3+1]=X.y; OutputPositions[I*3+2]=X.z;
 		return;
 	}
-	// Split render vertices approach their own skin target continuously as Shape approaches 1.
-	float3 Center = lerp(Targets[P].xyz, SkinPositions[I].xyz, saturate(ShapeStiffness[Meta[P].y]));
+	// Split render vertices approach their own skin target continuously as the skin spring approaches 1.
+	float3 Center = lerp(Targets[P].xyz, SkinPositions[I].xyz, RenderStrength);
 	// Interpolate the offset from the skin between the previous and latest fixed ticks, then
 	// apply it to this frame's skin so pinned regions track the animation at render rate.
 	float3 Offset = lerp(PreviousOffsets[P].xyz, Positions[P].xyz - LastTargets[P].xyz, InterpolationAlpha);
@@ -901,8 +910,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	{
 		float3 Contact = ProjectPin(P, PushCapsules(P, X, Center, 1.0), Center);
 		// Match the solver's pose spring response: render-only capsule projection must
-		// not undo a near-rigid pose constraint and create a discontinuity at Shape = 1.
-		float Compliance = PoseCompliance(P);
+		// not undo a near-rigid pose constraint and create a discontinuity at skin strength 1.
+		float Compliance = PoseCompliance(RenderStrength);
 		float Dt = FrameStep / GroupParams(P).w;
 		X = lerp(X, Contact, Compliance / (Compliance + Dt * Dt));
 	}
@@ -918,7 +927,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	ShapeLambdas[I] = 0;
 #elif CJ_PASS == 9 // Normals gather over welded vertices (smooth across UV seams); tangents stay per render vertex (UV-dependent).
 	if (I >= NumVertices || Mapping[I] < 0) return;
-	if (FollowsSkin(Mapping[I])) return; // Keep the original skinned normals and tangents too.
+	if (RenderSkinStrength(Mapping[I], I) >= 1) return; // Keep the original skinned normals and tangents too.
 	float3 X = RenderPosition(I), N = 0, T = 0;
 	float4 OldN = SourceTangents[2*I+1], OldT = SourceTangents[2*I];
 	int2 Welded = MemberRanges[NormalMapping[I]];

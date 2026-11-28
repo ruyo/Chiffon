@@ -3558,7 +3558,7 @@ bool FChiffonSettingEditor::HasIssues() const
 	{
 		return true;
 	}
-	if (Setting && Setting->bPhysicsAssetCollision && !Mesh->GetPhysicsAsset() && !Deformer->PhysicsAsset)
+	if (Setting && Setting->bPhysicsAssetCollision && !GetEffectivePhysicsAsset())
 	{
 		return true;
 	}
@@ -3642,7 +3642,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildIssuesBar()
 			[this]() { RebuildPreviewCache(); })]
 		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()
 		{
-			return Mesh && Setting && !Setting->IsFollower() && Setting->bPhysicsAssetCollision && !Mesh->GetPhysicsAsset() && !Deformer->PhysicsAsset
+			return Mesh && Setting && !Setting->IsFollower() && Setting->bPhysicsAssetCollision && !GetEffectivePhysicsAsset()
 				? LOCTEXT("IssueNoPhysicsAssetSet", "The mesh has no physics asset, so the preview has no capsules to collide with. Set Physics Asset (Character, on the left), or the character's own is used in the level.") : FText::GetEmpty();
 		})]
 		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()

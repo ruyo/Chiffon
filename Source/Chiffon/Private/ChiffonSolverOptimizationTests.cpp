@@ -187,6 +187,8 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.Begin"), ERDGPassFlags::None, [Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
 			State.LastFrame = MAX_uint64;
 			const float Dt = Scenario == 2 && Tick % 8 < 2 ? 1.f / 120.f : Scenario == 2 && Tick % 8 == 2 ? 1.f / 30.f : 1.f / 60.f;
+			Frame.SkinPositionRanges.Reset();
+			for (float Shape : Frame.ShapeStiffness) Frame.SkinPositionRanges.Emplace(Shape, Shape);
 			const TArray<float> Shapes = Frame.ShapeStiffness;
 			if (bPerturb) for (float& Shape : Frame.ShapeStiffness) if (Shape > 0 && Shape < 1) Shape = std::nextafter(Shape, 1.f);
 			AddChiffonSimulationPasses(GraphBuilder, ERHIFeatureLevel::SM6, State, Data, Targets, Output, Tangents, nullptr, Dt, Tick == 0, Frame);

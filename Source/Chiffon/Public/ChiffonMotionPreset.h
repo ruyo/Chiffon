@@ -11,6 +11,8 @@ class CHIFFON_API UChiffonMotionPreset : public UDataAsset
 {
 	GENERATED_BODY()
 public:
+	virtual void Serialize(FArchive& Ar) override;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ShowOnlyInnerProperties))
 	FChiffonTuningPreset Values;
 };

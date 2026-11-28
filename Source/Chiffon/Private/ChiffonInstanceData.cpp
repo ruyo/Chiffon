@@ -30,6 +30,7 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 	for (const UChiffonSetting* Setting : Deformer.Settings)
 	{
 		if (!Setting || Setting->Gravity.ContainsNaN() || !FMath::IsFinite(Setting->Stiffness) || !FMath::IsFinite(Setting->BendStiffness) ||
+			!FMath::IsFinite(Setting->SkinPositionStiffness) || !FMath::IsFinite(Setting->SkinPositionTipMultiplier) ||
 			!FMath::IsFinite(Setting->Damping) || !FMath::IsFinite(Setting->MaxDistance)) return nullptr;
 	}
 	for (int32 P : Cook.RenderToParticle) if (P != INDEX_NONE && !Cook.Particles.IsValidIndex(P)) return nullptr;

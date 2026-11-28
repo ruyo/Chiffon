@@ -415,7 +415,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	{
 		const int32 I = R.FrameTargets.Add(ParticleSkin(R.FrameTargets.Num()));
 		Radius[I] = Decode(P.Z)*Frame.SolverGroups[2*P.Y+1].Z;
-		Mass[I] = Radius[I]>0 && Frame.ShapeStiffness[P.Y]<1 ? 1.f : 0.f;
+		Mass[I] = Radius[I]>0 && Frame.SkinStrength(P.Y, Decode(P.Z))<1 ? 1.f : 0.f;
 	}
 	TArray<FVector3f>& X=R.Positions;
 	if (R.bReset)
@@ -448,6 +448,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	int32 Steps=1;
 	for (int32 G=0; G<Groups; ++G) Steps=FMath::Max(Steps,int32(Frame.SolverGroups[2*G+1].W));
 	TArray<float> Lambdas;
+	TArray<FVector3f> EdgeLambdas, PoseLambdas;
 	TArray<FVector3f> Anchor;
 	Anchor.SetNumUninitialized(N);
 	auto PushCapsules = [&](int32 I, uint32 G)
@@ -485,6 +486,8 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 				R.Previous[I]=Old;
 			}
 			Lambdas.Init(0.f,Data.Constraints.Num());
+			PoseLambdas.Init(FVector3f::ZeroVector, N);
+			EdgeLambdas.Init(FVector3f::ZeroVector, Data.Constraints.Num());
 			for (int32 Iter=0; Iter<Frame.Iterations; ++Iter)
 			{
 				for (int32 C=0; C<Data.Constraints.Num(); ++C)
@@ -492,18 +495,39 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 					const auto& Constraint=Data.Constraints[C];
 					const uint32 G=Data.Particles[Constraint.Indices.X].Y;
 					const auto Params=Frame.SolverGroups[2*G+1];
-					if (Sub<Params.W) ProjectConstraint(Constraint,X,Mass,Params,Step/Params.W,Lambdas[C]);
+					if (Sub>=Params.W) continue;
+					ProjectConstraint(Constraint,X,Mass,Params,Step/Params.W,Lambdas[C]);
+					const int32 A=Constraint.Indices.X, B=Constraint.Indices.Y;
+					const float Shape=Frame.ShapeStiffness[G], Weight=Mass[A]+Mass[B];
+					if (Constraint.Rest.Y<=0 && Shape>0 && Weight>0)
+					{
+						const FVector3f TargetEdge=Anchor[A]-Anchor[B];
+						if (TargetEdge.IsNearlyZero(1.e-8f)) continue;
+						const FVector3f Desired=TargetEdge.GetSafeNormal()*Constraint.Rest.X;
+						const float S2=Shape*Shape, S8=FMath::Pow(S2,4.f);
+						const float Compliance=(1.f-S8)/FMath::Max(100000.f*S2*(.0625f+.9375f*S8*S8),1.e-8f);
+						const float Alpha=Compliance/FMath::Square(Step/Params.W);
+						const FVector3f Correction=(Desired-(X[A]-X[B])-Alpha*EdgeLambdas[C])/(Weight+Alpha);
+						EdgeLambdas[C]+=Correction;
+						X[A]+=Mass[A]*Correction;
+						X[B]-=Mass[B]*Correction;
+					}
 				}
 				for (int32 I=0; I<N; ++I)
 				{
 					const uint32 G=Data.Particles[I].Y;
 					if (!Mass[I] || Sub>=Frame.SolverGroups[2*G+1].W) continue;
-					const float Shape=Frame.ShapeStiffness[G];
+					const float Shape=Frame.SkinStrength(G, Decode(Data.Particles[I].Z));
 					const float Dt=Step/Frame.SolverGroups[2*G+1].W;
 					if (Shape>0)
 					{
-						const float Compliance=1.e-3f*(1.f-Shape)/Shape;
-						X[I]=FMath::Lerp(X[I],Anchor[I],Dt*Dt/(Dt*Dt+Compliance));
+						const float S4=FMath::Pow(Shape,4.f);
+						const float Scale=0.0625f+0.9375f*FMath::Pow(S4,4.f);
+						const float Compliance=FMath::Square(1.f-Shape)/FMath::Max(1000.f*S4*S4*Scale,1.e-12f);
+						const float Alpha=Compliance/(Dt*Dt);
+						const FVector3f Correction=(Anchor[I]-X[I]-Alpha*PoseLambdas[I])/(1.f+Alpha);
+						PoseLambdas[I]+=Correction;
+						X[I]+=Correction;
 					}
 					const auto T=Data.Tethers[I];
 					if (T.X>=0 && Frame.TetherSlack[G]>=0)

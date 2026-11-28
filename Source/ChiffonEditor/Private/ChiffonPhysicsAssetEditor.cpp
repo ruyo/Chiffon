@@ -128,21 +128,22 @@ void FChiffonSettingEditor::ConfigurePhysicsAssetDetails()
 				[
 					SNew(SButton).Text(LOCTEXT("Edit", "Edit"))
 					.ToolTipText(LOCTEXT("EditTip", "Open the Physics Asset used by this preview in Unreal's Physics Asset Editor. Editing a shared asset affects all its users."))
-					.IsEnabled_Lambda([this]() { return GetEffectivePhysicsAsset() && GEditor && !GEditor->PlayWorld; })
+					.IsEnabled_Lambda([this]() { return GetEffectivePhysicsAsset(false) && GEditor && !GEditor->PlayWorld; })
 					.OnClicked_Raw(this, &FChiffonSettingEditor::EditPhysicsAsset)
 				]);
 		}));
 }
 
-UPhysicsAsset* FChiffonSettingEditor::GetEffectivePhysicsAsset() const
+UPhysicsAsset* FChiffonSettingEditor::GetEffectivePhysicsAsset(bool bUseCard) const
 {
+	if (bUseCard && Setting && Setting->PhysicsAssetOverride) return Setting->PhysicsAssetOverride.Get();
 	return Deformer && Deformer->PhysicsAsset ? Deformer->PhysicsAsset.Get() :
 		PreviewComponent ? PreviewComponent->GetPhysicsAsset() : Deformer && Deformer->Mesh ? Deformer->Mesh->GetPhysicsAsset() : nullptr;
 }
 
 FReply FChiffonSettingEditor::EditPhysicsAsset()
 {
-	if (UPhysicsAsset* Asset = GetEffectivePhysicsAsset(); Asset && GEditor && !GEditor->PlayWorld)
+	if (UPhysicsAsset* Asset = GetEffectivePhysicsAsset(false); Asset && GEditor && !GEditor->PlayWorld)
 	{
 		if (GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->OpenEditorForAsset(Asset))
 		{

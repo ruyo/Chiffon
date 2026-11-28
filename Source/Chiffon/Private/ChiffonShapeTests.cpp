@@ -38,6 +38,7 @@ struct FShapeStripOptions
 	float DeltaSeconds = 1.f / 60.f;
 	bool bStressSkinning = false;
 	bool bEndpointTransition = false;
+	TOptional<FVector2f> SkinRange;
 	bool bProxy = false;
 	/** Remesh data: particle 0 takes its skin from two extra render vertices, and one render vertex carries detail. */
 	bool bRemesh = false;
@@ -234,7 +235,9 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 				Skin.Last() = Skin[0] + FVector4f(0.3f, 0.2f, 0.1f, 0);
 			}
 			if (Options.bEndpointTransition) Frame.ShapeStiffness[0] = Tick >= 13 && Tick < 31 ? 1.f : 0.5f;
-			Result.Shapes.Add(Frame.ShapeStiffness[0]);
+			const float Local = Frame.ShapeStiffness[0];
+			Frame.SkinPositionRanges = { Options.SkinRange.Get(FVector2f(Local, Local)) };
+			Result.Shapes.Add(Frame.SkinPositionRanges[0].Y);
 			auto& Expected = Result.ExpectedSkin.AddDefaulted_GetRef();
 			for (const FVector4f& V : Skin) Expected.Add(FVector3f(V));
 			FRDGBuilder GraphBuilder(RHICmdList);
@@ -294,6 +297,15 @@ bool FChiffonLocalShapeTest::RunTest(const FString& Parameters)
 	if (Check(Free, TEXT("Unpinned")))
 		for (const auto& Frame : Free.Frames)
 			for (const auto& P : Frame) TestTrue(TEXT("Unpinned shape never attracts the strip to skin position"), FMath::Abs(P.X) < 0.001f);
+	FShapeStripOptions Independent;
+	Independent.SkinRange = FVector2f::ZeroVector;
+	const auto LocalOnly = RunShapeStrip(1, 4, true, false, 0.02f, Independent);
+	if (Check(LocalOnly, TEXT("Local only")))
+		TestTrue(TEXT("Full local stiffness does not translate an unpinned strip"), FMath::Abs(LocalOnly.Frames.Last().Last().X) < 0.001f);
+	Independent.SkinRange = FVector2f(1.f, 1.f);
+	const auto PoseOnly = RunShapeStrip(0, 4, true, false, 0.02f, Independent);
+	if (Check(PoseOnly, TEXT("Skin only")))
+		TestTrue(TEXT("The skin spring works with local stiffness zero"), FMath::Abs(PoseOnly.Frames.Last().Last().X - 5.f) < 0.001f);
 	const auto Off = RunShapeStrip(0, 4, true);
 	if (Check(Off, TEXT("Off"))) TestTrue(TEXT("Shape zero does not inject transverse motion into the tip immediately"), FMath::Abs(Off.Frames[1].Last().X) < 0.01f);
 	TArray<FShapeResult> Results;

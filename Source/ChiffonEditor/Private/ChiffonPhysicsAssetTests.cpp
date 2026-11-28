@@ -4,6 +4,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "ChiffonDeformer.h"
+#include "ChiffonSetting.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Containers/Ticker.h"
 #include "Editor.h"
@@ -83,6 +84,11 @@ bool FChiffonPhysicsAssetTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Sphere shape only"), !Body->AggGeom.SphereElems.IsEmpty() && Body->AggGeom.SphylElems.IsEmpty() && Body->AggGeom.BoxElems.IsEmpty() && Body->AggGeom.ConvexElems.IsEmpty());
 	}
 	TestTrue(TEXT("Preview uses deformer override"), Editor.GetEffectivePhysicsAsset() == Spheres);
+	Editor.Setting = NewObject<UChiffonSetting>(Editor.Deformer);
+	Editor.Setting->PhysicsAssetOverride = Capsules;
+	TestTrue(TEXT("Card preview uses its own asset"), Editor.GetEffectivePhysicsAsset() == Capsules);
+	TestTrue(TEXT("Character actions still use the character asset"), Editor.GetEffectivePhysicsAsset(false) == Spheres);
+	Editor.Setting->PhysicsAssetOverride = nullptr;
 	Editor.Deformer->PhysicsAsset = nullptr;
 	TestTrue(TEXT("Preview falls back to mesh asset"), Editor.GetEffectivePhysicsAsset() == OriginalMeshPhysics);
 	Editor.Deformer->PhysicsAsset = Spheres;

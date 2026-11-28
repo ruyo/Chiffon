@@ -5,6 +5,7 @@
 #include "ChiffonSetting.generated.h"
 
 class USkeletalMesh;
+class UPhysicsAsset;
 
 UENUM(BlueprintType)
 enum class EChiffonCardMode : uint8
@@ -154,6 +155,13 @@ struct FChiffonTuningPreset
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1"))
 	float ShapeStiffness = 0.0f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", ToolTip="Spring strength toward the animated skin position. 0 disables this spring; 1 follows the skin exactly at full strength."))
+	float SkinPositionStiffness = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", ToolTip="Strength multiplier at mask 1 (free tip). Interpolates from full strength at mask 0."))
+	float SkinPositionTipMultiplier = 1.f;
+
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Damping", ClampMin="0", ClampMax="1"))
 	float Damping = 0.02f;
 
@@ -261,8 +269,15 @@ public:
 	float BendStiffness = 1.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1",
-		ToolTip="Stiffens local shape springs and the spring toward the animated pose. Soft through the middle of the range, then stiffens rapidly near 1. 0 = off; intermediate values bend and rebound; 1 = exact skinning, including normals. Does not change Max Swing Distance. Works with zero gravity. Use Damping to control settling."))
+		ToolTip="Restores the local direction of connected edges relative to the animated shape. 0 disables the local shape constraint."))
 	float ShapeStiffness = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="0", ClampMax="1", ToolTip="Spring strength toward the animated skin position. 0 disables this spring; 1 follows the skin exactly at full strength."))
+	float SkinPositionStiffness = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="0", ClampMax="1", ToolTip="Strength multiplier at mask 1 (free tip). Interpolates from full strength at mask 0."))
+	float SkinPositionTipMultiplier = 1.f;
+
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Damping", ClampMin="0", ClampMax="1", ToolTip="Velocity lost per 1/60 s. Higher = settles faster."))
 	float Damping = 0.2f;
@@ -319,6 +334,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Physics Asset", ToolTip="Push the cloth out of the spheres and capsules of the component's physics asset."))
 	bool bPhysicsAssetCollision = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(EditCondition="bPhysicsAssetCollision", ToolTip="Physics Asset for this card. Empty uses the deformer override or the component Physics Asset."))
+	TObjectPtr<UPhysicsAsset> PhysicsAssetOverride;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", AdvancedDisplay, meta=(DisplayName="Physics Bodies", ToolTip="Bones whose physics bodies are used. Empty = all bodies."))
 	TArray<FName> CollisionBones;

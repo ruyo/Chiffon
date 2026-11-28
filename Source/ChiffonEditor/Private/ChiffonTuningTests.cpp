@@ -14,6 +14,7 @@ bool FChiffonTuningPresetTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Second preset"), Presets[1].Value.Name, FString(TEXT("KeepShape2")));
 	UChiffonSetting* Setting = NewObject<UChiffonSetting>();
 	TestEqual(TEXT("New settings match the default preset"), UChiffonCookLibrary::FindMatchingTuningPreset(*Setting).ToString(), Presets[0].Key.ToString());
+	TestEqual(TEXT("New cards have no skin position spring"), Setting->SkinPositionStiffness, 0.f);
 	TestEqual(TEXT("New setting damping"), Setting->Damping, 0.2f);
 	TestEqual(TEXT("New setting substeps"), Setting->Substeps, 2);
 	TestEqual(TEXT("New deformer iterations"), GetDefault<UChiffonDeformer>()->SolverIterations, 2);

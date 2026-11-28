@@ -1415,6 +1415,8 @@ void UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting& Setting, const FChi
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness), Setting.Stiffness, FMath::Clamp(Preset.Stiffness, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness), Setting.BendStiffness, FMath::Clamp(Preset.BendStiffness, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness), Setting.ShapeStiffness, FMath::Clamp(Preset.ShapeStiffness, 0.f, 1.f));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness), Setting.SkinPositionStiffness, FMath::Clamp(Preset.SkinPositionStiffness, 0.f, 1.f));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier), Setting.SkinPositionTipMultiplier, FMath::Clamp(Preset.SkinPositionTipMultiplier, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping), Setting.Damping, FMath::Clamp(Preset.Damping, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), Setting.Substeps, FMath::Clamp(Preset.Substeps, 1, 16));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity), Setting.Gravity, Preset.Gravity);
@@ -1458,6 +1460,8 @@ UChiffonMotionPreset* UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Set
 	}
 	Preset->Modify();
 	Preset->Values.Name = Trimmed; Preset->Values.MaxDistance = Setting->MaxDistance; Preset->Values.Stiffness = Setting->Stiffness; Preset->Values.BendStiffness = Setting->BendStiffness;
+	Preset->Values.SkinPositionStiffness = Setting->SkinPositionStiffness;
+	Preset->Values.SkinPositionTipMultiplier = Setting->SkinPositionTipMultiplier;
 	Preset->Values.ShapeStiffness = Setting->ShapeStiffness; Preset->Values.Damping = Setting->Damping; Preset->Values.Substeps = FMath::Clamp(Setting->Substeps, 1, 16); Preset->Values.Gravity = Setting->Gravity;
 	Preset->MarkPackageDirty();
 	return Preset;
@@ -1470,6 +1474,8 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 		return (Preset.MaxDistance < 0 || FMath::IsNearlyEqual(Preset.MaxDistance, Setting.MaxDistance, 1.e-3f))
 			&& FMath::IsNearlyEqual(Preset.Stiffness, Setting.Stiffness, 1.e-4f) && FMath::IsNearlyEqual(Preset.BendStiffness, Setting.BendStiffness, 1.e-4f)
 			&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Setting.ShapeStiffness, 1.e-4f) && FMath::IsNearlyEqual(Preset.Damping, Setting.Damping, 1.e-4f)
+			&& FMath::IsNearlyEqual(Preset.SkinPositionStiffness, Setting.SkinPositionStiffness, 1.e-4f)
+			&& FMath::IsNearlyEqual(Preset.SkinPositionTipMultiplier, Setting.SkinPositionTipMultiplier, 1.e-4f)
 			&& Preset.Substeps == Setting.Substeps && Preset.Gravity.Equals(Setting.Gravity, 1.e-4);
 	};
 	// Preset assets that are loaded (the Preset menu loads them all).

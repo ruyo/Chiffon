@@ -237,7 +237,7 @@ private:
 	/** Step 4: capsules and spheres of the preview's physics asset that this swing collides with. */
 	void DrawCollisionShapes(FPrimitiveDrawInterface* PDI) const;
 	void ConfigurePhysicsAssetDetails();
-	UPhysicsAsset* GetEffectivePhysicsAsset() const;
+	UPhysicsAsset* GetEffectivePhysicsAsset(bool bUseCard = true) const;
 	FReply CreatePhysicsAsset();
 	FReply EditPhysicsAsset();
 	/** ObjectPath is the save dialog result (/Mount/Folder/Asset.Asset). Only successful generation changes the assignment. */

@@ -230,7 +230,7 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, PinDistances)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, CapsuleMargins)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, TetherSlack)
-		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, ShapeStiffness)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Springs)
 		SHADER_PARAMETER(float, FrameStep)
 		SHADER_PARAMETER(float, FirstVelocityScale)
 		SHADER_PARAMETER(FVector3f, ComponentDelta)
@@ -314,12 +314,24 @@ bool NeedsChiffonRenderDiagnostics(const FChiffonSimulationState& State)
 }
 #endif
 
+static FRDGBufferSRVRef UploadSprings(FRDGBuilder& Graph, const FChiffonFrame& Frame)
+{
+	TArray<FVector4f> Springs;
+	for (int32 Group = 0; Group < Frame.MotionGroups.Num(); ++Group)
+	{
+		const float Shape = Frame.ShapeStiffness.IsValidIndex(Group) ? Frame.ShapeStiffness[Group] : 0.f;
+		Springs.Emplace(Shape, Frame.SkinStrength(Group, 0.f), Frame.SkinStrength(Group, 1.f), 0.f);
+	}
+	if (Springs.IsEmpty()) Springs.Add(FVector4f::Zero());
+	return Graph.CreateSRV(ChiffonQueue::Upload(Graph, TEXT("Chiffon.Springs"), sizeof(FVector4f), Springs.Num(),
+		Springs.GetData(), Springs.Num() * sizeof(FVector4f)));
+}
+
 static bool NeedsClothTangents(const FChiffonSimulationState& State, const FChiffonFrame& Frame)
 {
 	if (!State.Static || State.Data->Corners.IsEmpty() || !CVarSimulate.GetValueOnRenderThread()) return false;
-	// The tangent shader keeps skinned tangents for every group whose shape stiffness is one.
-	return Frame.ShapeStiffness.Num() != Frame.MotionGroups.Num() ||
-		Frame.ShapeStiffness.ContainsByPredicate([](float Shape) { return !(Shape >= 1.0f); });
+	return Frame.SkinPositionRanges.Num() != Frame.MotionGroups.Num() ||
+		Frame.SkinPositionRanges.ContainsByPredicate([](FVector2f Range) { return FMath::Min(Range.X, Range.Y) < 1.f; });
 }
 
 void AddChiffonPublishedTangents(FRDGBuilder& Graph, ERHIFeatureLevel::Type FeatureLevel,
@@ -342,8 +354,9 @@ void AddChiffonPublishedTangents(FRDGBuilder& Graph, ERHIFeatureLevel::Type Feat
 	P->CornerRanges = Read(Buffers.CornerRanges);
 	P->Corners = Read(Buffers.Corners);
 	P->UV = Read(Buffers.UV);
-	P->ShapeStiffness = Graph.CreateSRV(CreateStructuredBuffer(Graph, TEXT("Chiffon.PublishShape"), sizeof(float),
-		Frame.ShapeStiffness.Num(), Frame.ShapeStiffness.GetData(), Frame.ShapeStiffness.Num() * sizeof(float)));
+	P->HasRenderBindings = !State.Data->BindingParticles.IsEmpty();
+	P->BindingWeights = Read(Buffers.BindingWeights);
+	P->Springs = UploadSprings(Graph, Frame);
 	P->SkinPositions = Graph.CreateSRV(Skin);
 	P->OutputPositions = Graph.CreateUAV(Position, PF_R32_FLOAT);
 	P->OutputTangents = Graph.CreateUAV(Tangent, PF_R16G16B16A16_SNORM);
@@ -388,7 +401,7 @@ static void ConsumeSolverReadback(FChiffonSimulationState& State)
 			const uint32 Group = ReadData.Particles[P].Y;
 			const float RenderMask=ReadData.BindingWeights.IsEmpty()?BitsFloat(ReadData.Particles[P].Z):ReadData.BindingWeights[V].W;
 			const float Radius = RenderMask * Sample.SolverGroups[Group * 2 + 1].Z;
-			if (Radius > 0 && Sample.ShapeStiffness[Group]<1)
+			if (Radius > 0 && Sample.SkinStrength(Group, RenderMask)<1)
 			{
 				const auto& Motion = Sample.MotionGroups[Group];
 				float Depth = 0, SolidDepth = 0;
@@ -796,9 +809,11 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 	Common.Capsules = UploadFrame(Frame.Capsules, TEXT("Chiffon.Capsules"));
 	// Capsules move with the bones; ticks inside this frame see them between last frame and now.
-	const bool bSameCapsules = !bReset && !bTeleport && State.PreviousCapsules.Num() == Frame.Capsules.Num();
+	const bool bSameCapsules = !bReset && !bTeleport && State.PreviousCapsules.Num() == Frame.Capsules.Num() &&
+		State.PreviousCapsuleAssets == Frame.CapsuleAssets;
 	Common.PreviousCapsules = UploadFrame(bSameCapsules ? State.PreviousCapsules : Frame.Capsules, TEXT("Chiffon.PreviousCapsules"));
 	State.PreviousCapsules = Frame.Capsules;
+	State.PreviousCapsuleAssets = Frame.CapsuleAssets;
 	// The component's move this frame, in component space. It is applied to the particles spread over the
 	// ticks by the time each covers (pass 17), not all at once, so a large move at a low frame rate does not
 	// throw the cloth against its pin and tether limits in the first tick.
@@ -850,10 +865,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		bStrainEnabled = CVarStrainLimit.GetValueOnRenderThread() != 0 && Slack.ContainsByPredicate([](float Value) { return Value >= 0; });
 		Common.TetherSlack = GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder, TEXT("Chiffon.TetherSlack"), sizeof(float), FMath::Max(1, Slack.Num()),
 			Slack.IsEmpty() ? nullptr : Slack.GetData(), Slack.Num() * sizeof(float)));
-		TArray<float> Shape = Frame.ShapeStiffness;
-		Shape.SetNumZeroed(FMath::Max(1, Frame.MotionGroups.Num()));
-		Common.ShapeStiffness = GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder, TEXT("Chiffon.ShapeStiffness"), sizeof(float), Shape.Num(),
-			Shape.GetData(), Shape.Num() * sizeof(float)));
+		Common.Springs = UploadSprings(GraphBuilder, Frame);
 	}
 	Common.InterpolationAlpha = Common.ResetState ? 1.0f : Plan.InterpolationAlpha();
 	FRDGBufferRef Totals = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,18),TEXT("Chiffon.ContactTotals"));
@@ -1109,7 +1121,16 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 #endif
 	const int32 Mode = CVarSolverMode.GetValueOnRenderThread(); const bool bColored = Mode < 0 ? Frame.bColored : Mode != 0;
-	const bool bShapeEnabled = Frame.ShapeStiffness.ContainsByPredicate([](float Value) { return Value > 0 && Value < 1; });
+	bool bShapeEnabled = false;
+	for (int32 G = 0; G < Frame.ShapeStiffness.Num(); ++G)
+	{
+		if (Frame.ShapeStiffness[G] > 0.f && Frame.SkinStrength(G, 1.f) < 1.f)
+		{
+			bShapeEnabled = true;
+			break;
+		}
+	}
+	const bool bPoseEnabled = Frame.SkinPositionRanges.ContainsByPredicate([](FVector2f Range) { return Range.X > 0 && Range.Y < 1; });
 	const bool bCompactShape = bShapeEnabled && !bColored && CVarCompactShape.GetValueOnRenderThread() != 0;
 	FRDGBufferUAVRef ShapeCorrections = bCompactShape ? GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(
 		FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), FMath::Max(1u, DistanceCount * 2)), TEXT("Chiffon.ShapeCorrections"))) : nullptr;
@@ -1321,19 +1342,19 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				else if (ConstraintCount) { Pass(ChiffonPass::Jacobi, ConstraintCount); if (!bFuseGather) Pass(ChiffonPass::Gather, ParticleCount); }
 				if (bFusePasses)
 				{
-					Common.FuseFlags = (bFuseGather ? 1u : 0u) | (bShapeEnabled && (FuseMask & 16) == 0 ? 2u : 0u) | (bFuseContacts ? 4u : 0u);
+					Common.FuseFlags = (bFuseGather ? 1u : 0u) | (bPoseEnabled && (FuseMask & 16) == 0 ? 2u : 0u) | (bFuseContacts ? 4u : 0u);
 					Common.StrainPositions = GraphBuilder.CreateSRV(Position);
 					Common.Positions = GraphBuilder.CreateUAV(StrainScratch);
 					Pass(ChiffonPass::ParticleFinish, ParticleCount);
 					Swap(Position, StrainScratch);
 					Common.StrainPositions = nullptr;
 					Common.FuseFlags = 0;
-					if (bShapeEnabled && (FuseMask & 16) != 0) Pass(ChiffonPass::ShapePose, ParticleCount);
+					if (bPoseEnabled && (FuseMask & 16) != 0) Pass(ChiffonPass::ShapePose, ParticleCount);
 				}
 				else
 				{
 					Pass(ChiffonPass::PinAndCapsule, ParticleCount);
-					if (bShapeEnabled) Pass(ChiffonPass::ShapePose, ParticleCount);
+					if (bPoseEnabled) Pass(ChiffonPass::ShapePose, ParticleCount);
 				}
 				// Contacts inside the iteration loop: the next constraint solve spreads each push to the
 				// neighbors instead of leaving single vertices pulled away from their edges.

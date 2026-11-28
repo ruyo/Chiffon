@@ -113,6 +113,7 @@ FChiffonFrame MakeCollisionFrame(const FCollisionTestMesh& Data, int32 Mode)
 	Frame.SolverGroups = Data.Groups;
 	Frame.MotionGroups = { FVector4f(1, 0, 0, 0), FVector4f(1, 0, 0, 0) };
 	Frame.ShapeStiffness = { 0.4f, 1.f }; Frame.TetherSlack = { -1.f, -1.f };
+	Frame.SkinPositionRanges = { FVector2f(0.4f, 0.4f), FVector2f(1.f, 1.f) };
 	Frame.Thickness = { 0.5f, 0.5f };
 	Frame.EdgeContacts = { Mode == 2 ? GTestEdgeContactMode : 0u, 0 };
 	Frame.CollisionRules = { 0, Mode > 0 ? 1u : 0u, 0, 0, 0, 0, 0, 0 };
@@ -184,6 +185,8 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::T
 				Frame.CollisionRules[6] = Tick >= 12 && Tick < 16 ? 1u : 0u;
 				Frame.ShapeStiffness[1] = Tick >= 12 && Tick < 16 ? 0.4f : 1.f;
 			}
+			if (!AssetFrame)
+				for (int32 G=0; G<Frame.ShapeStiffness.Num(); ++G) Frame.SkinPositionRanges[G] = FVector2f(Frame.ShapeStiffness[G], Frame.ShapeStiffness[G]);
 			if (bFastMotion) Frame.SolverGroups[0].X = 3000.f * FMath::Sin(Tick * 0.3f);
 			if (Side == 0)
 			{
@@ -300,7 +303,7 @@ bool FChiffonCollisionWorkTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Stable settings reuse cache"), UpdateChiffonCollisionWork(*Data, Frame, Work));
 	Frame.Thickness[0] = 1.f; Frame.ShapeStiffness[0] = 0.6f; Frame.SolverGroups[1].W = 8;
 	TestFalse(TEXT("Continuous parameters reuse cache"), UpdateChiffonCollisionWork(*Data, Frame, Work));
-	Frame.ShapeStiffness[0] = 1;
+	Frame.SkinPositionRanges[0] = FVector2f(1.f, 1.f);
 	TestTrue(TEXT("Exact skinning invalidates receivers"), UpdateChiffonCollisionWork(*Data, Frame, Work));
 	TestEqual(TEXT("Kinematic receivers excluded"), Work.Particles.Y, 0);
 	const auto NoContact = RunCollisionSheets(Data, 8, 0, false, false, 32);
@@ -1021,6 +1024,7 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 		AssetFrame.SolverGroups = Data->Groups;
 		AssetFrame.MotionGroups = { FVector4f(Setting.Inertia, Setting.MaxSpeed, 0, 0) };
 		AssetFrame.ShapeStiffness = { Setting.ShapeStiffness };
+		AssetFrame.SkinPositionRanges = { FVector2f(Setting.SkinPositionStiffness, Setting.SkinPositionStiffness * Setting.SkinPositionTipMultiplier) };
 		AssetFrame.TetherSlack = { Setting.bUseTethers ? Setting.MaxStretch : -1.f };
 		AssetFrame.Thickness = { Setting.CollisionThickness };
 		uint32 EdgeMode = Setting.bEdgeCollision ? (Setting.bEdgeContactsBordersOnly ? 2u : 1u) : 0u;

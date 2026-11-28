@@ -80,26 +80,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		Out = FTransform(FMatrix((*RefBasesInv)[Index].Inverse() * RefToLocals[Index]));
 		return true;
 	};
-	const bool bNeedsPhysics = Deformer.Settings.ContainsByPredicate([](const UChiffonSetting* Setting)
-	{
-		return Setting && Setting->bPhysicsAssetCollision;
-	});
-	const UPhysicsAsset* Physics = bNeedsPhysics ? (Deformer.PhysicsAsset ? Deformer.PhysicsAsset.Get() : Component.GetPhysicsAsset()) : nullptr;
-	const int32 BodyCount = Physics ? Physics->SkeletalBodySetups.Num() : 0;
-	bool bBodiesChanged = BodyNames.Num() != BodyCount;
-	BodyNames.SetNum(BodyCount);
-	BoneIndices.SetNum(BodyCount);
-	for (int32 Index = 0; Index < BodyCount; ++Index)
-	{
-		const auto* Body = Physics->SkeletalBodySetups[Index].Get();
-		const FName Name = Body ? Body->BoneName : NAME_None;
-		bBodiesChanged |= BodyNames[Index] != Name;
-		BodyNames[Index] = Name;
-		// A skeletal mesh can be reimported in place with a different bone order.
-		int32& Bone = BoneIndices[Index];
-		if (bBodiesChanged || Bone == INDEX_NONE || Component.GetBoneName(Bone) != Name)
-			Bone = Name.IsNone() ? INDEX_NONE : Component.GetBoneIndex(Name);
-	}
+	const UPhysicsAsset* DefaultPhysics = Deformer.PhysicsAsset ? Deformer.PhysicsAsset.Get() : Component.GetPhysicsAsset();
 	const int32 GroupCount = Deformer.Settings.Num();
 	Groups.SetNum(GroupCount);
 	Frame.CollisionRules.Reserve(GroupCount * (GroupCount + 2));
@@ -116,19 +97,33 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			Frame.SolverGroups.Emplace(0, 0, 0, 1);
 			Frame.EdgeContacts.Add(0);
 			Frame.ContinuousContacts.Add(0);
-			Frame.ShapeStiffness.Add(1);
+			Frame.ShapeStiffness.Add(0);
+			Frame.SkinPositionRanges.Emplace(1.f, 1.f);
+			Frame.CapsuleAssets.AddDefaulted();
 			Frame.TetherSlack.Add(-1);
 			Frame.Thickness.Add(0);
 			continue;
 		}
 		auto& Binding = Groups[Group];
+		const UPhysicsAsset* Physics = Setting->PhysicsAssetOverride ? Setting->PhysicsAssetOverride.Get() : DefaultPhysics;
+		Frame.CapsuleAssets.Emplace(Setting->bPhysicsAssetCollision ? Physics : nullptr);
+		const int32 BodyCount = Physics && Setting->bPhysicsAssetCollision ? Physics->SkeletalBodySetups.Num() : 0;
+		bool bBodiesChanged = Binding.BodyNames.Num() != BodyCount;
+		Binding.BodyNames.SetNum(BodyCount);
+		for (int32 Index = 0; Index < BodyCount; ++Index)
+		{
+			const auto* Body = Physics->SkeletalBodySetups[Index].Get();
+			const FName Name = Body ? Body->BoneName : NAME_None;
+			bBodiesChanged |= Binding.BodyNames[Index] != Name;
+			Binding.BodyNames[Index] = Name;
+		}
 		if (bBodiesChanged || Binding.Rules.Num() == 0 || Binding.BoneFilter != Setting->CollisionBones)
 		{
 			Binding.BoneFilter = Setting->CollisionBones;
 			Binding.BodyIndices.Reset();
 			for (int32 Index = 0; Index < BodyCount; ++Index)
 			{
-				const FName Name = BodyNames[Index];
+				const FName Name = Binding.BodyNames[Index];
 				if (!Name.IsNone() && (Binding.BoneFilter.IsEmpty() || Binding.BoneFilter.Contains(Name)))
 					Binding.BodyIndices.Add(Index);
 			}
@@ -143,7 +138,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 				if (!Cached)
 				{
 					FTransform Pose;
-					if (!BoneTransform(BoneIndices[Index], Pose)) continue;
+					if (!BoneTransform(Component.GetBoneIndex(Body->BoneName), Pose)) continue;
 					Cached = &PosedBones.Add(Body->BoneName, Pose);
 				}
 				const FTransform& Bone = *Cached;
@@ -169,6 +164,8 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		Frame.EdgeContacts.Add(Setting->bEdgeCollision ? (Setting->bEdgeContactsBordersOnly ? 2 : 1) : 0);
 		Frame.ContinuousContacts.Add(Setting->bContinuousCollisionDetection ? 1 : 0);
 		Frame.TetherSlack.Add(Setting->bUseTethers ? FMath::Max(0.f, Setting->MaxStretch) : -1.f);
+		const float Skin = FMath::Clamp(Setting->SkinPositionStiffness, 0.f, 1.f);
+		Frame.SkinPositionRanges.Emplace(Skin, Skin * FMath::Clamp(Setting->SkinPositionTipMultiplier, 0.f, 1.f));
 		Frame.ShapeStiffness.Add(FMath::IsFinite(Setting->ShapeStiffness) ? FMath::Clamp(Setting->ShapeStiffness, 0.f, 1.f) : 0.f);
 		if (Binding.Rules.Num() != GroupCount + 1 || Binding.CollisionGroups != Setting->CollisionGroups)
 		{
