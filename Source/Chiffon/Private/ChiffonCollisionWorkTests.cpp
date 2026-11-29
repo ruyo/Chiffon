@@ -1020,6 +1020,11 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 		if (!TestEqual(TEXT("Contact profile fixture has one swing"), Deformer->Settings.Num(), 1)) return false;
 		const UChiffonSetting& Setting = *Deformer->Settings[0];
 		AssetFrame.Iterations = Deformer->SolverIterations;
+		AssetFrame.SpringIterations = { Deformer->GetSpringIterations(Setting) };
+		AssetFrame.MaxStretchIterations = Deformer->MaxStretchIterations;
+		AssetFrame.bCoarseToFineStretch = Deformer->bCoarseToFineStretch;
+		AssetFrame.CapsulePushOutIterations = Deformer->CapsulePushOutIterations;
+		AssetFrame.MeshPushOutIterations = Deformer->MeshPushOutIterations;
 		AssetFrame.bColored = Deformer->bUseColoredSolver;
 		AssetFrame.SolverGroups = Data->Groups;
 		AssetFrame.MotionGroups = { FVector4f(Setting.Inertia, Setting.MaxSpeed, 0, 0) };
@@ -1034,7 +1039,7 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 		AssetFrame.CollisionRules = { 0, Setting.bSelfCollision ? 1u : 0u, 0 };
 		AssetFrame.bTriangleCollision = Setting.bSelfCollision;
 		AddInfo(FString::Printf(TEXT("Contact profile GPU=%s reduction=%g%% steps=%d iterations=%d colored=%d shape=%g self=%d CCD=%d edges=%d thickness=%g; deterministic 21cm/1.2s sway; excludes skinning, normals and external/body collision"),
-			*GRHIAdapterName, Setting.bEnableReduction ? Setting.SimulationReductionPercent : 0.f, Setting.Substeps, AssetFrame.Iterations, AssetFrame.bColored, Setting.ShapeStiffness,
+			*GRHIAdapterName, Setting.bEnableReduction ? Setting.SimulationReductionPercent : 0.f, Setting.GetEffectiveSubsteps(), AssetFrame.Iterations, AssetFrame.bColored, Setting.ShapeStiffness,
 			Setting.bSelfCollision, Setting.bContinuousCollisionDetection, EdgeMode, Setting.CollisionThickness));
 	}
 	// Retain the exact welded solver topology, eliminating only the unrelated render vertices.

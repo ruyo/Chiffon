@@ -152,11 +152,38 @@ struct FChiffonFrame
 	TArray<float> ShapeStiffness;
 	/** Per-group skin spring at mask 0 and 1. */
 	TArray<FVector2f> SkinPositionRanges;
+	/** Local edge and skin position iterations, respectively. -1 inherits the effective solver iteration count. */
+	TArray<FIntPoint> SpringIterations;
+	FIntPoint ResolveSpringIterations(int32 Group, int32 SolverCount) const
+	{
+		const FIntPoint Counts = SpringIterations.IsValidIndex(Group) ? SpringIterations[Group] : FIntPoint(-1, -1);
+		return FIntPoint(Counts.X < 0 ? SolverCount : FMath::Min(Counts.X, 32),
+			Counts.Y < 0 ? SolverCount : FMath::Min(Counts.Y, 32));
+	}
+	// Extra spring-only rounds precede the regular rounds so collisions still finish the substep.
+	static int32 SpringIterationIndex(int32 Round, int32 SolverCount)
+	{
+		return Round < 0 ? SolverCount - 1 - Round : Round;
+	}
 	float SkinStrength(int32 Group, float Mask) const
 	{
-		if (!SkinPositionRanges.IsValidIndex(Group)) return 0.f;
+		if (!SkinPositionRanges.IsValidIndex(Group) || (SpringIterations.IsValidIndex(Group) && SpringIterations[Group].Y == 0)) return 0.f;
 		const FVector2f Range = SkinPositionRanges[Group];
 		return FMath::Lerp(Range.X, Range.Y, Mask);
+	}
+	FIntPoint MaxSpringIterations(int32 SolverCount) const
+	{
+		FIntPoint MaxCounts(0, 0);
+		for (int32 G = 0; G < MotionGroups.Num(); ++G)
+		{
+			if (SkinStrength(G, 1.f) >= 1.f) continue;
+			const FIntPoint Counts = ResolveSpringIterations(G, SolverCount);
+			if (ShapeStiffness.IsValidIndex(G) && ShapeStiffness[G] > 0.f)
+				MaxCounts.X = FMath::Max(MaxCounts.X, Counts.X);
+			if (SkinStrength(G, 0.f) > 0.f)
+				MaxCounts.Y = FMath::Max(MaxCounts.Y, Counts.Y);
+		}
+		return MaxCounts;
 	}
 	/** Render ref-to-local rows per reference bone (3 per bone). GPU section bone buffers overwrite skinned bones. */
 	TArray<FVector4f> BoneRows;

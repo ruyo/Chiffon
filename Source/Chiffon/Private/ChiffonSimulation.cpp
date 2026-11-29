@@ -131,6 +131,7 @@ public:
 		SHADER_PARAMETER(uint32, GroupCount)
 		SHADER_PARAMETER(uint32, CountContacts)
 		SHADER_PARAMETER(uint32, ContactIteration)
+		SHADER_PARAMETER(uint32, SpringIteration)
 		SHADER_PARAMETER(uint32, AdaptiveStretch)
 		SHADER_PARAMETER(uint32, StretchSweep)
 		SHADER_PARAMETER(uint32, CapsuleSweeps)
@@ -314,13 +315,15 @@ bool NeedsChiffonRenderDiagnostics(const FChiffonSimulationState& State)
 }
 #endif
 
-static FRDGBufferSRVRef UploadSprings(FRDGBuilder& Graph, const FChiffonFrame& Frame)
+static FRDGBufferSRVRef UploadSprings(FRDGBuilder& Graph, const FChiffonFrame& Frame, int32 SolverCount)
 {
 	TArray<FVector4f> Springs;
 	for (int32 Group = 0; Group < Frame.MotionGroups.Num(); ++Group)
 	{
 		const float Shape = Frame.ShapeStiffness.IsValidIndex(Group) ? Frame.ShapeStiffness[Group] : 0.f;
-		Springs.Emplace(Shape, Frame.SkinStrength(Group, 0.f), Frame.SkinStrength(Group, 1.f), 0.f);
+		const FIntPoint Counts = Frame.ResolveSpringIterations(Group, SolverCount);
+		// Two byte-sized budgets fit exactly in the spare float of the spring parameters.
+		Springs.Emplace(Shape, Frame.SkinStrength(Group, 0.f), Frame.SkinStrength(Group, 1.f), float(Counts.X | (Counts.Y << 8)));
 	}
 	if (Springs.IsEmpty()) Springs.Add(FVector4f::Zero());
 	return Graph.CreateSRV(ChiffonQueue::Upload(Graph, TEXT("Chiffon.Springs"), sizeof(FVector4f), Springs.Num(),
@@ -330,8 +333,9 @@ static FRDGBufferSRVRef UploadSprings(FRDGBuilder& Graph, const FChiffonFrame& F
 static bool NeedsClothTangents(const FChiffonSimulationState& State, const FChiffonFrame& Frame)
 {
 	if (!State.Static || State.Data->Corners.IsEmpty() || !CVarSimulate.GetValueOnRenderThread()) return false;
-	return Frame.SkinPositionRanges.Num() != Frame.MotionGroups.Num() ||
-		Frame.SkinPositionRanges.ContainsByPredicate([](FVector2f Range) { return FMath::Min(Range.X, Range.Y) < 1.f; });
+	for (int32 Group = 0; Group < Frame.MotionGroups.Num(); ++Group)
+		if (Frame.SkinStrength(Group, 0.f) < 1.f || Frame.SkinStrength(Group, 1.f) < 1.f) return true;
+	return false;
 }
 
 void AddChiffonPublishedTangents(FRDGBuilder& Graph, ERHIFeatureLevel::Type FeatureLevel,
@@ -356,7 +360,7 @@ void AddChiffonPublishedTangents(FRDGBuilder& Graph, ERHIFeatureLevel::Type Feat
 	P->UV = Read(Buffers.UV);
 	P->HasRenderBindings = !State.Data->BindingParticles.IsEmpty();
 	P->BindingWeights = Read(Buffers.BindingWeights);
-	P->Springs = UploadSprings(Graph, Frame);
+	P->Springs = UploadSprings(Graph, Frame, Frame.Iterations);
 	P->SkinPositions = Graph.CreateSRV(Skin);
 	P->OutputPositions = Graph.CreateUAV(Position, PF_R32_FLOAT);
 	P->OutputTangents = Graph.CreateUAV(Tangent, PF_R16G16B16A16_SNORM);
@@ -852,6 +856,8 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	Common.PinDistances = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->PinDistances));
 	TArray<float> CapsuleMargins=Frame.Thickness; if (CapsuleMargins.IsEmpty()) CapsuleMargins.Init(0.f,FMath::Max(1,Frame.MotionGroups.Num()));
 	Common.CapsuleMargins = GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder,TEXT("Chiffon.CapsuleMargins"),sizeof(float),CapsuleMargins.Num(),CapsuleMargins.GetData(),CapsuleMargins.Num()*sizeof(float)));
+	const int32 IterationOverride = CVarIterations.GetValueOnRenderThread();
+	const int32 NumIterations = IterationOverride > 0 ? FMath::Min(IterationOverride, 32) : Frame.Iterations;
 	bool bStrainEnabled = false;
 	{
 		TArray<float> Slack = Frame.TetherSlack;
@@ -865,7 +871,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		bStrainEnabled = CVarStrainLimit.GetValueOnRenderThread() != 0 && Slack.ContainsByPredicate([](float Value) { return Value >= 0; });
 		Common.TetherSlack = GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder, TEXT("Chiffon.TetherSlack"), sizeof(float), FMath::Max(1, Slack.Num()),
 			Slack.IsEmpty() ? nullptr : Slack.GetData(), Slack.Num() * sizeof(float)));
-		Common.Springs = UploadSprings(GraphBuilder, Frame);
+		Common.Springs = UploadSprings(GraphBuilder, Frame, NumIterations);
 	}
 	Common.InterpolationAlpha = Common.ResetState ? 1.0f : Plan.InterpolationAlpha();
 	FRDGBufferRef Totals = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,18),TEXT("Chiffon.ContactTotals"));
@@ -878,8 +884,6 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	const int32 MeshSweeps = FMath::Clamp(Frame.MeshPushOutIterations, 0, 32);
 	Common.CapsuleSweeps = Frame.CapsulePushOutIterations < 0 ? MAX_uint32 : uint32(FMath::Min(Frame.CapsulePushOutIterations, 32));
 	const bool bTriangles = MeshSweeps > 0 && bCollisionEnabled && Frame.bTriangleCollision && !Data->Faces.IsEmpty();
-	const int32 IterationOverride = CVarIterations.GetValueOnRenderThread();
-	const int32 NumIterations = IterationOverride > 0 ? FMath::Min(IterationOverride, 32) : Frame.Iterations;
 	bool bMovingSurfaces = false;
 	bool bSkinnedContacts = false;
 	if (bTriangles)
@@ -1121,17 +1125,10 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 #endif
 	const int32 Mode = CVarSolverMode.GetValueOnRenderThread(); const bool bColored = Mode < 0 ? Frame.bColored : Mode != 0;
-	bool bShapeEnabled = false;
-	for (int32 G = 0; G < Frame.ShapeStiffness.Num(); ++G)
-	{
-		if (Frame.ShapeStiffness[G] > 0.f && Frame.SkinStrength(G, 1.f) < 1.f)
-		{
-			bShapeEnabled = true;
-			break;
-		}
-	}
-	const bool bPoseEnabled = Frame.SkinPositionRanges.ContainsByPredicate([](FVector2f Range) { return Range.X > 0 && Range.Y < 1; });
-	const bool bCompactShape = bShapeEnabled && !bColored && CVarCompactShape.GetValueOnRenderThread() != 0;
+	const FIntPoint SpringCounts = Frame.MaxSpringIterations(NumIterations);
+	const int32 ShapeIterations = SpringCounts.X, PoseIterations = SpringCounts.Y;
+	const int32 FirstRound = NumIterations - FMath::Max3(NumIterations, ShapeIterations, PoseIterations);
+	const bool bCompactShape = ShapeIterations > 0 && !bColored && CVarCompactShape.GetValueOnRenderThread() != 0;
 	FRDGBufferUAVRef ShapeCorrections = bCompactShape ? GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(
 		FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), FMath::Max(1u, DistanceCount * 2)), TEXT("Chiffon.ShapeCorrections"))) : nullptr;
 	Common.ShapeRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->ShapeRanges));
@@ -1325,10 +1322,12 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				ChiffonQueue::Clear(GraphBuilder, Common.Heads, MAX_uint32, PassFlags);
 				Pass(ChiffonPass::Hash, Data->Faces.Num());
 			}
-			for (int32 Iteration = 0; Iteration < NumIterations; ++Iteration)
+			for (int32 Iteration = FirstRound; Iteration < NumIterations; ++Iteration)
 			{
-				Common.ContactIteration = Iteration;
-				if (bShapeEnabled)
+				const int32 SpringIndex = FChiffonFrame::SpringIterationIndex(Iteration, NumIterations);
+				Common.SpringIteration = SpringIndex;
+				const bool bPoseEnabled = SpringIndex < PoseIterations;
+				if (SpringIndex < ShapeIterations)
 				{
 					if (bColored)
 					{
@@ -1338,6 +1337,12 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 					else if (bCompactShape) { Pass(ChiffonPass::ShapeDistance, DistanceCount); Pass(ChiffonPass::ShapeGather, ParticleCount); }
 					else if (ConstraintCount) { Pass(ChiffonPass::ShapeJacobi, ConstraintCount); Pass(ChiffonPass::Gather, ParticleCount); }
 				}
+				if (Iteration < 0)
+				{
+					if (bPoseEnabled) Pass(ChiffonPass::ShapePose, ParticleCount);
+					continue;
+				}
+				Common.ContactIteration = Iteration;
 				if (bColored) { for (const FIntPoint& Range : Data->ColorRanges) Pass(ChiffonPass::Colored, Range.Y, Range.X); }
 				else if (ConstraintCount) { Pass(ChiffonPass::Jacobi, ConstraintCount); if (!bFuseGather) Pass(ChiffonPass::Gather, ParticleCount); }
 				if (bFusePasses)
@@ -1436,7 +1441,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	{
 		State.DispatchLogRequest = LogRequest;
 		UE_LOG(LogChiffonSolver, Display, TEXT("Solver dispatches %s fuse=%d contacts=%d colored=%d shape=%d strain=%d triangles=%d cloth=%d ticks=%u substeps=%d iterations=%d dispatches=%u particles=%u constraints=%u hashShift=%u hashFaces=%u/%d hashNodes=%u"),
-			*Data->Name, FuseMask, bFuseContacts, bColored, bShapeEnabled, bStrainEnabled, bTriangles, bClothContacts, Ticks, MaxSubsteps, NumIterations, DispatchCount, ParticleCount, ConstraintCount, Common.HashSlotShift, Common.HashSlotCapacity, Data->Faces.Num(), Common.HashMask + 1);
+			*Data->Name, FuseMask, bFuseContacts, bColored, ShapeIterations > 0, bStrainEnabled, bTriangles, bClothContacts, Ticks, MaxSubsteps, NumIterations, DispatchCount, ParticleCount, ConstraintCount, Common.HashSlotShift, Common.HashSlotCapacity, Data->Faces.Num(), Common.HashMask + 1);
 	}
 	if (bRecordCollisionWork)
 	{

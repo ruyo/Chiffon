@@ -113,7 +113,8 @@ struct FOptimizationRun
 };
 
 FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
-	int32 Mode, bool bColored, int32 Scenario, int32 Frames, bool bReadback, int32 Fuse = 0, bool bTethers = false, bool bPerturb = false) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
+	int32 Mode, bool bColored, int32 Scenario, int32 Frames, bool bReadback, int32 Fuse = 0, bool bTethers = false, bool bPerturb = false,
+	const TArray<FIntPoint>& SpringIterations = {}) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
 {
 	TGuardConsoleVariable<int32> FusePasses(TEXT("chiffon.FusePasses"), Fuse != 0 ? 1 : 0, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> FuseMask(TEXT("chiffon.FuseMask"), Fuse != 0 ? Fuse : 15, ECVF_SetByConsole);
@@ -127,6 +128,7 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 	ENQUEUE_RENDER_COMMAND(ChiffonOptimizationTest)([&](FRHICommandListImmediate& RHICmdList)
 	{
 		FChiffonFrame Frame;
+		Frame.SpringIterations = SpringIterations;
 		Frame.Iterations = 4; Frame.bColored = bColored; Frame.SolverGroups = { FVector4f(0, 0, -980, 0.05f), FVector4f(0.9f, 0.2f, 30, 4),
 		FVector4f(0, 0, -980, 0.05f), FVector4f(0.7f, 0, 30, 2) };
 		Frame.MotionGroups = { FVector4f(1, 0, 0, 1), FVector4f(1, 0, 1, 1) };
@@ -279,6 +281,42 @@ bool FChiffonStepClockTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("No backlog after the hitch"), Next.Step, 1.f / 60);
 	TestTrue(TEXT("Verlet velocity adapts to the new dt"), FMath::IsNearlyEqual(Next.FirstVelocityScale, Next.Step / Hitch.Step));
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSpringIterationsTest, "Chiffon.Solver.SpringIterations", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonSpringIterationsTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
+	const auto Data = MakeOptimizationMesh(5);
+	constexpr int32 Frames = 12;
+	for (bool bColored : { false, true })
+	{
+		for (int32 Fuse : { 0, 1 })
+		{
+			auto Run = [&](FIntPoint FirstCard)
+			{
+				return RunOptimizationMesh(Data, 0, bColored, 0, Frames, true, Fuse, false, false, { FirstCard, FIntPoint(1, 1) });
+			};
+			const auto Reference = Run(FIntPoint(1, 1));
+			if (!TestTrue(TEXT("Reference budget readback"), Reference.bOK && Reference.Particles.Num() == Frames)) return false;
+			for (FIntPoint Counts : { FIntPoint(8, 1), FIntPoint(1, 8) })
+			{
+				const auto Changed = Run(Counts);
+				if (!TestTrue(TEXT("Separate budget readback"), Changed.bOK && Changed.Particles.Num() == Frames)) return false;
+				float MaxChange[2] = {};
+				for (int32 Tick = 0; Tick < Frames; ++Tick)
+					for (int32 P = 0; P < Data->Particles.Num(); ++P)
+					{
+						const uint32 Group = Data->Particles[P].Y;
+						const float Delta = FVector3f(Changed.Particles[Tick][P] - Reference.Particles[Tick][P]).Size();
+						MaxChange[Group] = FMath::Max(MaxChange[Group], Delta);
+					}
+				TestTrue(TEXT("Increasing either spring budget changes the selected card"), MaxChange[0] > 1.e-5f);
+				TestTrue(TEXT("The other card keeps its own budget"), MaxChange[1] < 1.e-5f);
+			}
+		}
+	}
+	return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSolverOptimizationTest, "Chiffon.Solver.OptimizationEquivalence", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

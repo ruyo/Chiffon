@@ -446,6 +446,11 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	}
 #endif
 	int32 Steps=1;
+	TArray<FIntPoint, TInlineAllocator<16>> SpringCounts;
+	const FIntPoint MaxCounts = Frame.MaxSpringIterations(Frame.Iterations);
+	const int32 Rounds = FMath::Max3(Frame.Iterations, MaxCounts.X, MaxCounts.Y);
+	for (int32 G = 0; G < Groups; ++G)
+		SpringCounts.Add(Frame.ResolveSpringIterations(G, Frame.Iterations));
 	for (int32 G=0; G<Groups; ++G) Steps=FMath::Max(Steps,int32(Frame.SolverGroups[2*G+1].W));
 	TArray<float> Lambdas;
 	TArray<FVector3f> EdgeLambdas, PoseLambdas;
@@ -488,15 +493,17 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 			Lambdas.Init(0.f,Data.Constraints.Num());
 			PoseLambdas.Init(FVector3f::ZeroVector, N);
 			EdgeLambdas.Init(FVector3f::ZeroVector, Data.Constraints.Num());
-			for (int32 Iter=0; Iter<Frame.Iterations; ++Iter)
+			for (int32 Iter = Frame.Iterations - Rounds; Iter < Frame.Iterations; ++Iter)
 			{
+				const int32 SpringIndex = FChiffonFrame::SpringIterationIndex(Iter, Frame.Iterations);
 				for (int32 C=0; C<Data.Constraints.Num(); ++C)
 				{
 					const auto& Constraint=Data.Constraints[C];
 					const uint32 G=Data.Particles[Constraint.Indices.X].Y;
 					const auto Params=Frame.SolverGroups[2*G+1];
 					if (Sub>=Params.W) continue;
-					ProjectConstraint(Constraint,X,Mass,Params,Step/Params.W,Lambdas[C]);
+					if (Iter >= 0) ProjectConstraint(Constraint,X,Mass,Params,Step/Params.W,Lambdas[C]);
+					if (SpringIndex >= SpringCounts[G].X) continue;
 					const int32 A=Constraint.Indices.X, B=Constraint.Indices.Y;
 					const float Shape=Frame.ShapeStiffness[G], Weight=Mass[A]+Mass[B];
 					if (Constraint.Rest.Y<=0 && Shape>0 && Weight>0)
@@ -519,7 +526,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 					if (!Mass[I] || Sub>=Frame.SolverGroups[2*G+1].W) continue;
 					const float Shape=Frame.SkinStrength(G, Decode(Data.Particles[I].Z));
 					const float Dt=Step/Frame.SolverGroups[2*G+1].W;
-					if (Shape>0)
+					if (Shape>0 && SpringIndex < SpringCounts[G].Y)
 					{
 						const float S4=FMath::Pow(Shape,4.f);
 						const float Scale=0.0625f+0.9375f*FMath::Pow(S4,4.f);
@@ -528,13 +535,16 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 						const FVector3f Correction=(Anchor[I]-X[I]-Alpha*PoseLambdas[I])/(1.f+Alpha);
 						PoseLambdas[I]+=Correction;
 						X[I]+=Correction;
+						if (Iter < 0) X[I]=Anchor[I]+(X[I]-Anchor[I]).GetClampedToMaxSize(Radius[I]);
 					}
+					if (Iter < 0) continue;
 					const auto T=Data.Tethers[I];
 					if (T.X>=0 && Frame.TetherSlack[G]>=0)
 						X[I]=X[T.X]+(X[I]-X[T.X]).GetClampedToMaxSize(Decode(T.Y)*(1+Frame.TetherSlack[G]));
 					if (bCollide && Frame.CapsulePushOutIterations < 0) PushCapsules(I,G);
 					X[I]=Anchor[I]+(X[I]-Anchor[I]).GetClampedToMaxSize(Radius[I]);
 				}
+				if (Iter < 0) continue;
 				const int32 StretchSweeps = Frame.bCoarseToFineStretch && Frame.MaxStretchIterations < 0 ? 2 : Frame.MaxStretchIterations;
 				const int32 CoarseLevels = Frame.bCoarseToFineStretch ? Data.StretchLevelsForBudget(StretchSweeps, N) : 0;
 				auto Shorten = [&](uint32 A, uint32 B, float Rest)

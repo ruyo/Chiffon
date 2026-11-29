@@ -39,6 +39,7 @@ struct FShapeStripOptions
 	bool bStressSkinning = false;
 	bool bEndpointTransition = false;
 	TOptional<FVector2f> SkinRange;
+	FIntPoint SpringIterations = FIntPoint(-1, -1);
 	bool bProxy = false;
 	/** Remesh data: particle 0 takes its skin from two extra render vertices, and one render vertex carries detail. */
 	bool bRemesh = false;
@@ -169,6 +170,7 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 		}
 		FChiffonFrame Frame;
 		Frame.Iterations = 4; Frame.bColored = bColored;
+		Frame.SpringIterations = { Options.SpringIterations };
 		Frame.MaxStretchIterations = Options.MaxStretchIterations;
 		Frame.bCoarseToFineStretch = Options.bSlackCoarseFixture;
 		if (Options.bSlackCoarseFixture)
@@ -306,6 +308,19 @@ bool FChiffonLocalShapeTest::RunTest(const FString& Parameters)
 	const auto PoseOnly = RunShapeStrip(0, 4, true, false, 0.02f, Independent);
 	if (Check(PoseOnly, TEXT("Skin only")))
 		TestTrue(TEXT("The skin spring works with local stiffness zero"), FMath::Abs(PoseOnly.Frames.Last().Last().X - 5.f) < 0.001f);
+	FShapeStripOptions Budgets;
+	Budgets.FrameCount = 2;
+	Budgets.SkinRange = FVector2f(1.f, 1.f);
+	Budgets.SpringIterations = FIntPoint(0, 0);
+	const auto Disabled = RunShapeStrip(1.f, 1, false, false, 0.02f, Budgets);
+	if (!TestTrue(TEXT("Disabled springs readback"), Disabled.bReadbackOK && Disabled.Frames.Num() == 3)) return false;
+	TestTrue(TEXT("Zero skin iterations release even a full-strength skin spring"), FMath::Abs(Disabled.Frames.Last().Last().X) < 0.001f);
+	Budgets.SpringIterations = FIntPoint(1, 0);
+	const auto Once = RunShapeStrip(1.f, 1, true, true, 0.02f, Budgets);
+	Budgets.SpringIterations = FIntPoint(8, 0);
+	const auto Extra = RunShapeStrip(1.f, 1, true, true, 0.02f, Budgets);
+	if (!TestTrue(TEXT("Independent shape budgets readback"), Once.bReadbackOK && Extra.bReadbackOK && Once.Frames.Num() == 3 && Extra.Frames.Num() == 3)) return false;
+	TestTrue(TEXT("Extra shape sweeps propagate root motion farther down the strip"), Extra.Frames[1].Last().X > Once.Frames[1].Last().X + 0.001f);
 	const auto Off = RunShapeStrip(0, 4, true);
 	if (Check(Off, TEXT("Off"))) TestTrue(TEXT("Shape zero does not inject transverse motion into the tip immediately"), FMath::Abs(Off.Frames[1].Last().X) < 0.01f);
 	TArray<FShapeResult> Results;

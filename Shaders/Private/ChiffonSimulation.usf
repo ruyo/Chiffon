@@ -30,6 +30,7 @@ uint GroupCount;
 uint HashMask;
 uint CountContacts;
 uint ContactIteration;
+uint SpringIteration;
 uint AdaptiveStretch;
 uint StretchSweep;
 uint CapsuleSweeps;
@@ -127,7 +128,7 @@ StructuredBuffer<int2> Tethers;
 StructuredBuffer<float> PinDistances;
 StructuredBuffer<float> CapsuleMargins;
 StructuredBuffer<float> TetherSlack;
-StructuredBuffer<float4> Springs; // local edge stiffness, skin spring at mask 0 and 1, unused
+StructuredBuffer<float4> Springs; // local edge stiffness, skin spring at mask 0 and 1, packed iteration counts
 float FrameStep;
 float FirstVelocityScale;
 float3 ComponentDelta;
@@ -185,6 +186,10 @@ float SkinStrength(uint P) { return SkinStrengthAtMask(P, Mask(P)); }
 float RenderSkinStrength(uint P, uint V)
 {
 	return SkinStrengthAtMask(P, HasRenderBindings != 0 ? BindingWeights[V].w : Mask(P));
+}
+bool SolveSkinSpring(uint P)
+{
+	return SpringIteration < ((uint)Springs[Meta[P].y].w >> 8) && SkinStrength(P) > 0;
 }
 bool FollowsSkin(uint P) { return SkinStrength(P) >= 1; }
 float PinRadius(uint P) { return Mask(P) * GroupParams(P).z; }
@@ -684,7 +689,9 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	FConstraint C = Constraints[CI];
 	if (C.Rest.y > 0 || !Active(C.Indices.x)) return;
 	uint A = C.Indices.x, B = C.Indices.y;
-	float Shape = Springs[Meta[A].y].x;
+	float4 Spring = Springs[Meta[A].y];
+	if (SpringIteration >= ((uint)Spring.w & 255u)) return;
+	float Shape = Spring.x;
 	float WA = InvMass(A), WB = InvMass(B);
 	if (Shape <= 0 || WA + WB == 0) return;
 	float3 TargetEdge = Anchor(A) - Anchor(B);
@@ -715,8 +722,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 #endif
 #elif CJ_PASS == 23 // Compliant pose spring: remove the translation null mode as stiffness approaches 1.
 	if (I >= NumParticles || !Active(I) || InvMass(I) == 0) return;
+	if (!SolveSkinSpring(I)) return;
 	float Shape = SkinStrength(I);
-	if (Shape <= 0) return;
 	// Soft over the lower/middle range so local edges carry root motion. Near 1,
 	// compliance tends continuously to zero, restoring the full animated pose.
 	float Compliance = PoseCompliance(Shape);
@@ -840,7 +847,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
 	X = InvMass(I) > 0 ? PushCapsules(I, ApplyTether(I, X), Center, Time) : Center;
 	X = Materialize(ProjectPin(I, X, Center));
-	if ((FuseFlags & 2) != 0 && InvMass(I) > 0 && SkinStrength(I) > 0)
+	if ((FuseFlags & 2) != 0 && InvMass(I) > 0 && SolveSkinSpring(I))
 	{
 		float Compliance = PoseCompliance(SkinStrength(I));
 		float Dt = FrameStep / GroupParams(I).w;

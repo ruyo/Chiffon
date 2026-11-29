@@ -54,11 +54,22 @@ public:
 	UPROPERTY(Instanced, BlueprintReadOnly, Category="Swings")
 	TArray<TObjectPtr<UChiffonCookCache>> CookCaches;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Iterations", ClampMin="1", ClampMax="32", ToolTip="Constraint iterations per substep, for all swings. More = stiffer, slower. Substeps are set per swing (Motion)."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16", ToolTip="Default subdivisions of each physics tick. Individual motion cards can override this count."))
+	int32 Substeps = 2;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Iterations", ClampMin="1", ClampMax="32", ToolTip="Constraint iterations per substep, for all swings. More = stiffer, slower."))
 	int32 SolverIterations = 2;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="0", ClampMax="32", ToolTip="Default local edge direction corrections per substep. Individual motion cards can override this count."))
+	int32 ShapeIterations = 2;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="0", ClampMax="32", ToolTip="Default skin position corrections per substep. Individual motion cards can override this count."))
+	int32 SkinPositionIterations = 2;
+
+	FIntPoint GetSpringIterations(const UChiffonSetting& Card) const;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="-1", ClampMax="32", ToolTip="Maximum edge-shortening sweeps per solver iteration, using each swing's Allowed Stretch. -1 preserves the solver default, 0 skips edge-shortening. Positive limits stop correcting once no movable edge exceeds its allowance."))
-	int32 MaxStretchIterations = -1;
+	int32 MaxStretchIterations = 2;
 
 	/** Use the first available stretch sweep for unilateral constraints spanning several surface edges. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Coarse-to-Fine Stretch", ToolTip="Budgets of 2, 4 and 8 unlock one, two and three coarse mesh levels. Solve each once, coarsest first, distributing displacements over the surface. Remaining sweeps solve adjacent edges using the same stretch allowance."))

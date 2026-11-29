@@ -1,5 +1,6 @@
 #include "ChiffonDeformer.h"
 #include "ChiffonDeformerInstance.h"
+#include "ChiffonSetting.h"
 #include "Serialization/CustomVersion.h"
 #include "Components/SkinnedMeshComponent.h"
 #if WITH_EDITOR
@@ -13,7 +14,7 @@ UChiffonDeformer::FOnCheckCaches UChiffonDeformer::OnCheckCaches;
 namespace
 {
 const FGuid ChiffonDeformerVersion(0x7B37E6C1, 0x2A2845DC, 0x95E908D6, 0x468FCBD2);
-FCustomVersionRegistration RegisterChiffonDeformerVersion(ChiffonDeformerVersion, 1, TEXT("ChiffonDeformer"));
+FCustomVersionRegistration RegisterChiffonDeformerVersion(ChiffonDeformerVersion, 2, TEXT("ChiffonDeformer"));
 }
 
 void UChiffonDeformer::Serialize(FArchive& Ar)
@@ -24,11 +25,27 @@ void UChiffonDeformer::Serialize(FArchive& Ar)
 		// Old assets may omit the former default; saved overrides load afterwards.
 		bUseColoredSolver = true;
 	}
+	const bool bLegacySolverDefaults = Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonDeformerVersion) < 2;
+	if (bLegacySolverDefaults)
+	{
+		// A tagged package omits values equal to the old CDO. Explicit saved values load over these.
+		MaxStretchIterations = -1;
+	}
 	Super::Serialize(Ar);
+	if (bLegacySolverDefaults)
+	{
+		ShapeIterations = SkinPositionIterations = FMath::Clamp(SolverIterations, 1, 32);
+	}
 	if (Ar.IsLoading())
 	{
 		MaxUpdatesPerFrame = ClampChiffonMaxUpdatesPerFrame(MaxUpdatesPerFrame);
 	}
+}
+
+FIntPoint UChiffonDeformer::GetSpringIterations(const UChiffonSetting& Card) const
+{
+	return FIntPoint(FMath::Clamp(Card.ShapeIterations < 0 ? ShapeIterations : Card.ShapeIterations, 0, 32),
+		FMath::Clamp(Card.SkinPositionIterations < 0 ? SkinPositionIterations : Card.SkinPositionIterations, 0, 32));
 }
 
 UMeshDeformerInstanceSettings* UChiffonDeformer::CreateSettingsInstance(UMeshComponent* InMeshComponent)

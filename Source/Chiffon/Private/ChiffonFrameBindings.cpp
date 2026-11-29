@@ -99,11 +99,13 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			Frame.ContinuousContacts.Add(0);
 			Frame.ShapeStiffness.Add(0);
 			Frame.SkinPositionRanges.Emplace(1.f, 1.f);
+			Frame.SpringIterations.Emplace(0, 1);
 			Frame.CapsuleAssets.AddDefaulted();
 			Frame.TetherSlack.Add(-1);
 			Frame.Thickness.Add(0);
 			continue;
 		}
+		Frame.SpringIterations.Add(Deformer.GetSpringIterations(*Setting));
 		auto& Binding = Groups[Group];
 		const UPhysicsAsset* Physics = Setting->PhysicsAssetOverride ? Setting->PhysicsAssetOverride.Get() : DefaultPhysics;
 		Frame.CapsuleAssets.Emplace(Setting->bPhysicsAssetCollision ? Physics : nullptr);

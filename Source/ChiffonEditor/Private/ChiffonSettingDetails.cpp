@@ -1,5 +1,9 @@
 #include "ChiffonSettingDetails.h"
 #include "ChiffonSetting.h"
+#include "ChiffonDeformer.h"
+#include "PropertyHandle.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SNumericEntryBox.h"
 #include "ChiffonCooker.h"
 #include "ChiffonMotionPreset.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -57,7 +61,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 					? FText::Format(LOCTEXT("PresetEntryDistance", ", max swing {0} cm"), FText::AsNumber(Preset.MaxDistance)) : FText::GetEmpty();
 				const FText Tip = FText::Format(LOCTEXT("PresetEntryTooltip", "Stretch {0}, bend {1}, shape {2}, damping {3}, substeps {4}, gravity {6}{5}"),
 					FText::AsNumber(Preset.Stiffness), FText::AsNumber(Preset.BendStiffness), FText::AsNumber(Preset.ShapeStiffness),
-					FText::AsNumber(Preset.Damping), FText::AsNumber(Preset.Substeps), Distance, FText::FromString(Preset.Gravity.ToString()));
+					FText::AsNumber(Preset.Damping), Preset.Substeps > 0 ? FText::AsNumber(Preset.Substeps) : LOCTEXT("InheritSubsteps", "from Solver"), Distance, FText::FromString(Preset.Gravity.ToString()));
 				Menu.AddMenuEntry(Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([Setting, Preset]()
 				{
 					if (Setting.IsValid()) UChiffonCookLibrary::ApplyTuningPreset(*Setting, Preset);
@@ -108,15 +112,64 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			})
 		]
 	];
+	// The value below the editable range selects inheritance.
+	auto AddSolverOverride = [&](FName Field, int32 UChiffonDeformer::* SolverField, int32 Min, int32 Max)
+	{
+		const TSharedRef<IPropertyHandle> Handle = Layout.GetProperty(Field);
+		auto IsOverridden = [Handle, Min]()
+		{
+			int32 Value = -1;
+			return Handle->GetValue(Value) == FPropertyAccess::Success && Value >= Min;
+		};
+		auto SolverValue = [Setting, SolverField]()
+		{
+			const UChiffonDeformer* Owner = Setting.IsValid() ? Setting->GetTypedOuter<UChiffonDeformer>() : nullptr;
+			return (Owner ? Owner : GetDefault<UChiffonDeformer>())->*SolverField;
+		};
+		Basic.AddProperty(Handle).CustomWidget()
+		.NameContent()[Handle->CreatePropertyNameWidget()]
+		.ValueContent().MinDesiredWidth(170)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 6, 0)
+			[
+				SNew(SCheckBox)
+				.IsChecked_Lambda([IsOverridden]() { return IsOverridden() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([Handle, SolverValue, Min](ECheckBoxState State)
+				{
+					Handle->SetValue(State == ECheckBoxState::Checked ? SolverValue() : Min - 1);
+				})
+				[SNew(STextBlock).Font(IDetailLayoutBuilder::GetDetailFont()).Text(LOCTEXT("OverrideIteration", "Override"))]
+			]
+			+ SHorizontalBox::Slot().FillWidth(1)
+			[
+				SNew(SNumericEntryBox<int32>)
+				.Font(IDetailLayoutBuilder::GetDetailFont())
+				.IsEnabled_Lambda(IsOverridden)
+				.MinValue(Min).MaxValue(Max)
+				.Value_Lambda([Handle, SolverValue, Min]() -> TOptional<int32>
+				{
+					int32 Value = -1;
+					return Handle->GetValue(Value) == FPropertyAccess::Success && Value >= Min ? Value : SolverValue();
+				})
+				.OnValueCommitted_Lambda([Handle, IsOverridden, Min, Max](int32 Value, ETextCommit::Type)
+				{
+					if (IsOverridden()) Handle->SetValue(FMath::Clamp(Value, Min, Max));
+				})
+			]
+		];
+	};
 	auto Add = [&Basic](FName Name, EPropertyLocation::Type Location = EPropertyLocation::Default) { Basic.AddProperty(Name, UChiffonSetting::StaticClass(), NAME_None, Location); };
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness));
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &UChiffonDeformer::ShapeIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier));
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &UChiffonDeformer::SkinPositionIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps));
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &UChiffonDeformer::Substeps, 1, 16);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
 	// Reduction: one group whose header is the on/off switch, so the full and reduced mesh can be compared at a click.
 	// Off greys out the values below and keeps them.

@@ -155,17 +155,23 @@ struct FChiffonTuningPreset
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1"))
 	float ShapeStiffness = 0.0f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="32", ToolTip="Per-card override of Solver > Shape Iterations. -1 inherits the solver value; 0 disables this correction."))
+	int32 ShapeIterations = -1;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", ToolTip="Spring strength toward the animated skin position. 0 disables this spring; 1 follows the skin exactly at full strength."))
 	float SkinPositionStiffness = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", ToolTip="Strength multiplier at mask 1 (free tip). Interpolates from full strength at mask 0."))
 	float SkinPositionTipMultiplier = 1.f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="32", ToolTip="Per-card override of Solver > Skin Position Iterations. -1 inherits the solver value; 0 disables this correction."))
+	int32 SkinPositionIterations = -1;
+
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Damping", ClampMin="0", ClampMax="1"))
 	float Damping = 0.02f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Substeps", ClampMin="0", ClampMax="16", ToolTip="0 inherits Solver > Substeps. Values from 1 to 16 override it."))
 	int32 Substeps = 2;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Gravity (cm/s^2)"))
@@ -181,6 +187,7 @@ class CHIFFON_API UChiffonSetting : public UObject
 {
 	GENERATED_BODY()
 public:
+	int32 GetEffectiveSubsteps() const;
 	void AppendSolverParameters(TArray<FVector4f>& Out) const;
 
 	virtual void Serialize(FArchive& Ar) override;
@@ -272,11 +279,17 @@ public:
 		ToolTip="Restores the local direction of connected edges relative to the animated shape. 0 disables the local shape constraint."))
 	float ShapeStiffness = 0.6f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="-1", ClampMax="32", ToolTip="Per-card override of Solver > Shape Iterations. -1 inherits the solver value; 0 disables this correction."))
+	int32 ShapeIterations = -1;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="0", ClampMax="1", ToolTip="Spring strength toward the animated skin position. 0 disables this spring; 1 follows the skin exactly at full strength."))
 	float SkinPositionStiffness = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="0", ClampMax="1", ToolTip="Strength multiplier at mask 1 (free tip). Interpolates from full strength at mask 0."))
 	float SkinPositionTipMultiplier = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="-1", ClampMax="32", ToolTip="Per-card override of Solver > Skin Position Iterations. -1 inherits the solver value; 0 disables this correction."))
+	int32 SkinPositionIterations = -1;
 
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Damping", ClampMin="0", ClampMax="1", ToolTip="Velocity lost per 1/60 s. Higher = settles faster."))
@@ -292,8 +305,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Speed (cm/s)", ClampMin="0", ToolTip="Speed limit relative to the character. 0 = unlimited."))
 	float MaxSpeed = 1200;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16", ToolTip="Subdivisions of each physics tick (normally 1/60 s). More = stiffer and more stable, but slower."))
-	int32 Substeps = 2;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Substeps", ClampMin="0", ClampMax="16", ToolTip="Inherit Solver > Substeps, or override the subdivisions per physics tick for this card (1 to 16)."))
+	int32 Substeps = 0;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Swing Distance (cm)", ClampMin="0",
 		ToolTip="How far a fully free vertex (mask 1) may move away from its skinned position. Mask 0.5 allows half of it."))

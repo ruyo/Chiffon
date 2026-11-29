@@ -1,11 +1,12 @@
 #include "ChiffonSetting.h"
 #include "ChiffonMotionPreset.h"
+#include "ChiffonDeformer.h"
 #include "Serialization/CustomVersion.h"
 
 namespace
 {
 const FGuid ChiffonSettingVersion(0xDDAE15C3, 0x94F74481, 0xA5840239, 0x0C1A5BE7);
-FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 5, TEXT("ChiffonSetting"));
+FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 6, TEXT("ChiffonSetting"));
 }
 
 void UChiffonSetting::Serialize(FArchive& Ar)
@@ -42,6 +43,11 @@ void UChiffonSetting::Serialize(FArchive& Ar)
 		// Existing cards used the same value for both springs.
 		SkinPositionStiffness = ShapeStiffness;
 	}
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 6 && Substeps == 2)
+	{
+		// Old cards at the former default can share the new solver default of two.
+		Substeps = 0;
+	}
 }
 
 void UChiffonMotionPreset::Serialize(FArchive& Ar)
@@ -54,9 +60,16 @@ void UChiffonMotionPreset::Serialize(FArchive& Ar)
 	}
 }
 
+int32 UChiffonSetting::GetEffectiveSubsteps() const
+{
+	if (Substeps > 0) return FMath::Clamp(Substeps, 1, 16);
+	const UChiffonDeformer* Owner = GetTypedOuter<UChiffonDeformer>();
+	return FMath::Clamp((Owner ? Owner : GetDefault<UChiffonDeformer>())->Substeps, 1, 16);
+}
+
 void UChiffonSetting::AppendSolverParameters(TArray<FVector4f>& Out) const
 {
 	Out.Emplace(FVector3f(Gravity), FMath::Clamp(Damping, 0.f, 1.f));
 	Out.Emplace(FMath::Clamp(Stiffness, 0.f, 1.f), FMath::Clamp(BendStiffness, 0.f, 1.f),
-		FMath::Max(0.f, MaxDistance), FMath::Clamp(Substeps, 1, 16));
+		FMath::Max(0.f, MaxDistance), GetEffectiveSubsteps());
 }

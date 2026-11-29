@@ -1386,7 +1386,7 @@ const TArray<TPair<FText, FChiffonTuningPreset>>& UChiffonCookLibrary::GetBuiltI
 			return Preset;
 		};
 		TArray<TPair<FText, FChiffonTuningPreset>> Out;
-		Out.Emplace(LOCTEXT("PresetKeepShape1", "KeepShape1"), Make(TEXT("KeepShape1"), 1.f, 1.f, 0.6f, 0.2f, 2, FVector::ZeroVector));
+		Out.Emplace(LOCTEXT("PresetKeepShape1", "KeepShape1"), Make(TEXT("KeepShape1"), 1.f, 1.f, 0.6f, 0.2f, 0, FVector::ZeroVector));
 		Out.Emplace(LOCTEXT("PresetKeepShape2", "KeepShape2"), Make(TEXT("KeepShape2"), 1.f, 1.f, 0.8f, 0.2f, 4, FVector::ZeroVector));
 		Out.Emplace(LOCTEXT("PresetDefault", "Default"), Make(TEXT("Default"), 0.9f, 0.35f, 0.0f, 0.02f, 4));
 		Out.Emplace(LOCTEXT("PresetLight", "Light And Airy"), Make(TEXT("Light And Airy"), 0.85f, 0.1f, 0.0f, 0.01f, 4));
@@ -1414,11 +1414,13 @@ void UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting& Setting, const FChi
 	if (Preset.MaxDistance >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance), Setting.MaxDistance, Preset.MaxDistance);
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness), Setting.Stiffness, FMath::Clamp(Preset.Stiffness, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness), Setting.BendStiffness, FMath::Clamp(Preset.BendStiffness, 0.f, 1.f));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), Setting.ShapeIterations, FMath::Clamp(Preset.ShapeIterations, -1, 32));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness), Setting.ShapeStiffness, FMath::Clamp(Preset.ShapeStiffness, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness), Setting.SkinPositionStiffness, FMath::Clamp(Preset.SkinPositionStiffness, 0.f, 1.f));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), Setting.SkinPositionIterations, FMath::Clamp(Preset.SkinPositionIterations, -1, 32));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier), Setting.SkinPositionTipMultiplier, FMath::Clamp(Preset.SkinPositionTipMultiplier, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping), Setting.Damping, FMath::Clamp(Preset.Damping, 0.f, 1.f));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), Setting.Substeps, FMath::Clamp(Preset.Substeps, 1, 16));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), Setting.Substeps, FMath::Clamp(Preset.Substeps, 0, 16));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity), Setting.Gravity, Preset.Gravity);
 }
 
@@ -1461,8 +1463,10 @@ UChiffonMotionPreset* UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Set
 	Preset->Modify();
 	Preset->Values.Name = Trimmed; Preset->Values.MaxDistance = Setting->MaxDistance; Preset->Values.Stiffness = Setting->Stiffness; Preset->Values.BendStiffness = Setting->BendStiffness;
 	Preset->Values.SkinPositionStiffness = Setting->SkinPositionStiffness;
+	Preset->Values.ShapeIterations = Setting->ShapeIterations;
+	Preset->Values.SkinPositionIterations = Setting->SkinPositionIterations;
 	Preset->Values.SkinPositionTipMultiplier = Setting->SkinPositionTipMultiplier;
-	Preset->Values.ShapeStiffness = Setting->ShapeStiffness; Preset->Values.Damping = Setting->Damping; Preset->Values.Substeps = FMath::Clamp(Setting->Substeps, 1, 16); Preset->Values.Gravity = Setting->Gravity;
+	Preset->Values.ShapeStiffness = Setting->ShapeStiffness; Preset->Values.Damping = Setting->Damping; Preset->Values.Substeps = FMath::Clamp(Setting->Substeps, 0, 16); Preset->Values.Gravity = Setting->Gravity;
 	Preset->MarkPackageDirty();
 	return Preset;
 }
@@ -1475,6 +1479,8 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 			&& FMath::IsNearlyEqual(Preset.Stiffness, Setting.Stiffness, 1.e-4f) && FMath::IsNearlyEqual(Preset.BendStiffness, Setting.BendStiffness, 1.e-4f)
 			&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Setting.ShapeStiffness, 1.e-4f) && FMath::IsNearlyEqual(Preset.Damping, Setting.Damping, 1.e-4f)
 			&& FMath::IsNearlyEqual(Preset.SkinPositionStiffness, Setting.SkinPositionStiffness, 1.e-4f)
+			&& Preset.ShapeIterations == Setting.ShapeIterations
+			&& Preset.SkinPositionIterations == Setting.SkinPositionIterations
 			&& FMath::IsNearlyEqual(Preset.SkinPositionTipMultiplier, Setting.SkinPositionTipMultiplier, 1.e-4f)
 			&& Preset.Substeps == Setting.Substeps && Preset.Gravity.Equals(Setting.Gravity, 1.e-4);
 	};
