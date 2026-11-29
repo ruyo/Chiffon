@@ -113,7 +113,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		]
 	];
 	// The value below the editable range selects inheritance.
-	auto AddSolverOverride = [&](FName Field, int32 UChiffonDeformer::* SolverField, int32 Min, int32 Max)
+	auto AddSolverOverride = [&](FName Field, int32 FChiffonCardSolverCounts::* CountField, int32 Min, int32 Max)
 	{
 		const TSharedRef<IPropertyHandle> Handle = Layout.GetProperty(Field);
 		auto IsOverridden = [Handle, Min]()
@@ -121,10 +121,12 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			int32 Value = -1;
 			return Handle->GetValue(Value) == FPropertyAccess::Success && Value >= Min;
 		};
-		auto SolverValue = [Setting, SolverField]()
+		auto EffectiveValue = [Setting, CountField, Min]()
 		{
-			const UChiffonDeformer* Owner = Setting.IsValid() ? Setting->GetTypedOuter<UChiffonDeformer>() : nullptr;
-			return (Owner ? Owner : GetDefault<UChiffonDeformer>())->*SolverField;
+			if (!Setting.IsValid()) return Min;
+			const UChiffonDeformer* Owner = Setting->GetTypedOuter<UChiffonDeformer>();
+			const FChiffonCardSolverCounts Counts = (Owner ? Owner : GetDefault<UChiffonDeformer>())->ResolveSolverCounts(*Setting.Get());
+			return Counts.*CountField;
 		};
 		Basic.AddProperty(Handle).CustomWidget()
 		.NameContent()[Handle->CreatePropertyNameWidget()]
@@ -135,9 +137,9 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			[
 				SNew(SCheckBox)
 				.IsChecked_Lambda([IsOverridden]() { return IsOverridden() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-				.OnCheckStateChanged_Lambda([Handle, SolverValue, Min](ECheckBoxState State)
+				.OnCheckStateChanged_Lambda([Handle, EffectiveValue, Min](ECheckBoxState State)
 				{
-					Handle->SetValue(State == ECheckBoxState::Checked ? SolverValue() : Min - 1);
+					Handle->SetValue(State == ECheckBoxState::Checked ? EffectiveValue() : Min - 1);
 				})
 				[SNew(STextBlock).Font(IDetailLayoutBuilder::GetDetailFont()).Text(LOCTEXT("OverrideIteration", "Override"))]
 			]
@@ -147,11 +149,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 				.Font(IDetailLayoutBuilder::GetDetailFont())
 				.IsEnabled_Lambda(IsOverridden)
 				.MinValue(Min).MaxValue(Max)
-				.Value_Lambda([Handle, SolverValue, Min]() -> TOptional<int32>
-				{
-					int32 Value = -1;
-					return Handle->GetValue(Value) == FPropertyAccess::Success && Value >= Min ? Value : SolverValue();
-				})
+				.Value_Lambda([EffectiveValue]() -> TOptional<int32> { return EffectiveValue(); })
 				.OnValueCommitted_Lambda([Handle, IsOverridden, Min, Max](int32 Value, ETextCommit::Type)
 				{
 					if (IsOverridden()) Handle->SetValue(FMath::Clamp(Value, Min, Max));
@@ -164,12 +162,12 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness));
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &UChiffonDeformer::ShapeIterations, 0, 32);
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier));
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &UChiffonDeformer::SkinPositionIterations, 0, 32);
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &FChiffonCardSolverCounts::SkinPositionIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &UChiffonDeformer::Substeps, 1, 16);
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &FChiffonCardSolverCounts::Substeps, 1, 16);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
 	// Reduction: one group whose header is the on/off switch, so the full and reduced mesh can be compared at a click.
 	// Off greys out the values below and keeps them.

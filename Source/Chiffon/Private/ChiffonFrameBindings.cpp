@@ -105,7 +105,9 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			Frame.Thickness.Add(0);
 			continue;
 		}
-		Frame.SpringIterations.Add(Deformer.GetSpringIterations(*Setting));
+		const FChiffonCardSolverCounts Counts = Deformer.ResolveSolverCounts(*Setting);
+		Frame.SpringIterations.Emplace(Counts.ShapeIterations, Counts.SkinPositionIterations);
+		Setting->AppendSolverParameters(Frame.SolverGroups, Counts.Substeps);
 		auto& Binding = Groups[Group];
 		const UPhysicsAsset* Physics = Setting->PhysicsAssetOverride ? Setting->PhysicsAssetOverride.Get() : DefaultPhysics;
 		Frame.CapsuleAssets.Emplace(Setting->bPhysicsAssetCollision ? Physics : nullptr);
@@ -188,7 +190,6 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		Frame.CollisionRules.Add(bBody);
 		Frame.bTriangleCollision |= bBody;
 		Frame.MotionGroups.Emplace(Setting->Inertia, Setting->MaxSpeed, Start, Frame.Capsules.Num() / 2 - Start);
-		Setting->AppendSolverParameters(Frame.SolverGroups);
 	}
 	return Frame;
 }

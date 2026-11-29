@@ -189,6 +189,7 @@ class CHIFFON_API UChiffonSetting : public UObject
 public:
 	int32 GetEffectiveSubsteps() const;
 	void AppendSolverParameters(TArray<FVector4f>& Out) const;
+	void AppendSolverParameters(TArray<FVector4f>& Out, int32 EffectiveSubsteps) const;
 
 	virtual void Serialize(FArchive& Ar) override;
 

@@ -42,10 +42,19 @@ void UChiffonDeformer::Serialize(FArchive& Ar)
 	}
 }
 
+FChiffonCardSolverCounts UChiffonDeformer::ResolveSolverCounts(const UChiffonSetting& Card) const
+{
+	return {
+		FMath::Clamp(Card.Substeps > 0 ? Card.Substeps : Substeps, 1, 16),
+		FMath::Clamp(Card.ShapeIterations >= 0 ? Card.ShapeIterations : ShapeIterations, 0, 32),
+		FMath::Clamp(Card.SkinPositionIterations >= 0 ? Card.SkinPositionIterations : SkinPositionIterations, 0, 32)
+	};
+}
+
 FIntPoint UChiffonDeformer::GetSpringIterations(const UChiffonSetting& Card) const
 {
-	return FIntPoint(FMath::Clamp(Card.ShapeIterations < 0 ? ShapeIterations : Card.ShapeIterations, 0, 32),
-		FMath::Clamp(Card.SkinPositionIterations < 0 ? SkinPositionIterations : Card.SkinPositionIterations, 0, 32));
+	const FChiffonCardSolverCounts Counts = ResolveSolverCounts(Card);
+	return FIntPoint(Counts.ShapeIterations, Counts.SkinPositionIterations);
 }
 
 UMeshDeformerInstanceSettings* UChiffonDeformer::CreateSettingsInstance(UMeshComponent* InMeshComponent)

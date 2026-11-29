@@ -1438,6 +1438,23 @@ bool UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting* Setting, const FStr
 	return false;
 }
 
+static FChiffonTuningPreset ReadCardTuning(const UChiffonSetting& Setting)
+{
+	FChiffonTuningPreset Values;
+	Values.MaxDistance = Setting.MaxDistance;
+	Values.Stiffness = Setting.Stiffness;
+	Values.BendStiffness = Setting.BendStiffness;
+	Values.ShapeStiffness = Setting.ShapeStiffness;
+	Values.ShapeIterations = Setting.ShapeIterations;
+	Values.SkinPositionStiffness = Setting.SkinPositionStiffness;
+	Values.SkinPositionIterations = Setting.SkinPositionIterations;
+	Values.SkinPositionTipMultiplier = Setting.SkinPositionTipMultiplier;
+	Values.Damping = Setting.Damping;
+	Values.Substeps = Setting.Substeps;
+	Values.Gravity = Setting.Gravity;
+	return Values;
+}
+
 UChiffonMotionPreset* UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Setting, const FString& Name)
 {
 	const FString Trimmed = Name.TrimStartAndEnd();
@@ -1461,28 +1478,29 @@ UChiffonMotionPreset* UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Set
 		FAssetRegistryModule::AssetCreated(Preset);
 	}
 	Preset->Modify();
-	Preset->Values.Name = Trimmed; Preset->Values.MaxDistance = Setting->MaxDistance; Preset->Values.Stiffness = Setting->Stiffness; Preset->Values.BendStiffness = Setting->BendStiffness;
-	Preset->Values.SkinPositionStiffness = Setting->SkinPositionStiffness;
-	Preset->Values.ShapeIterations = Setting->ShapeIterations;
-	Preset->Values.SkinPositionIterations = Setting->SkinPositionIterations;
-	Preset->Values.SkinPositionTipMultiplier = Setting->SkinPositionTipMultiplier;
-	Preset->Values.ShapeStiffness = Setting->ShapeStiffness; Preset->Values.Damping = Setting->Damping; Preset->Values.Substeps = FMath::Clamp(Setting->Substeps, 0, 16); Preset->Values.Gravity = Setting->Gravity;
+	Preset->Values = ReadCardTuning(*Setting);
+	Preset->Values.Name = Trimmed;
+	Preset->Values.Substeps = FMath::Clamp(Preset->Values.Substeps, 0, 16);
 	Preset->MarkPackageDirty();
 	return Preset;
 }
 
 FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setting)
 {
-	auto Matches = [&Setting](const FChiffonTuningPreset& Preset)
+	const FChiffonTuningPreset Current = ReadCardTuning(Setting);
+	auto Matches = [&Current](const FChiffonTuningPreset& Preset)
 	{
-		return (Preset.MaxDistance < 0 || FMath::IsNearlyEqual(Preset.MaxDistance, Setting.MaxDistance, 1.e-3f))
-			&& FMath::IsNearlyEqual(Preset.Stiffness, Setting.Stiffness, 1.e-4f) && FMath::IsNearlyEqual(Preset.BendStiffness, Setting.BendStiffness, 1.e-4f)
-			&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Setting.ShapeStiffness, 1.e-4f) && FMath::IsNearlyEqual(Preset.Damping, Setting.Damping, 1.e-4f)
-			&& FMath::IsNearlyEqual(Preset.SkinPositionStiffness, Setting.SkinPositionStiffness, 1.e-4f)
-			&& Preset.ShapeIterations == Setting.ShapeIterations
-			&& Preset.SkinPositionIterations == Setting.SkinPositionIterations
-			&& FMath::IsNearlyEqual(Preset.SkinPositionTipMultiplier, Setting.SkinPositionTipMultiplier, 1.e-4f)
-			&& Preset.Substeps == Setting.Substeps && Preset.Gravity.Equals(Setting.Gravity, 1.e-4);
+		return (Preset.MaxDistance < 0 || FMath::IsNearlyEqual(Preset.MaxDistance, Current.MaxDistance, 1.e-3f))
+			&& FMath::IsNearlyEqual(Preset.Stiffness, Current.Stiffness, 1.e-4f)
+			&& FMath::IsNearlyEqual(Preset.BendStiffness, Current.BendStiffness, 1.e-4f)
+			&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Current.ShapeStiffness, 1.e-4f)
+			&& FMath::IsNearlyEqual(Preset.Damping, Current.Damping, 1.e-4f)
+			&& FMath::IsNearlyEqual(Preset.SkinPositionStiffness, Current.SkinPositionStiffness, 1.e-4f)
+			&& Preset.ShapeIterations == Current.ShapeIterations
+			&& Preset.SkinPositionIterations == Current.SkinPositionIterations
+			&& FMath::IsNearlyEqual(Preset.SkinPositionTipMultiplier, Current.SkinPositionTipMultiplier, 1.e-4f)
+			&& Preset.Substeps == Current.Substeps
+			&& Preset.Gravity.Equals(Current.Gravity, 1.e-4);
 	};
 	// Preset assets that are loaded (the Preset menu loads them all).
 	for (TObjectIterator<UChiffonMotionPreset> It; It; ++It)

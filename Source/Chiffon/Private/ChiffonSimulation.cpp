@@ -1282,6 +1282,23 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	Common.HashPad = Common.MaxThickness + Common.ClothReach + Common.ContactCacheMargin;
 	FChiffonContactPasses Contacts{ GraphBuilder, Common, PassFlags, Pass, ParticleCount,
 		uint32(Data->Faces.Num()), bContactCache, bRegions, bEdgeManifold };
+	auto ApplyCoarseStretchLevel = [&](int32 Level)
+	{
+		const uint32 Base = Level * ParticleCount;
+		const auto FineRanges = Common.Ranges;
+		const auto FineAdjacency = Common.Adjacency;
+		Common.Ranges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->CoarseRanges));
+		Common.Adjacency = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->CoarseAdjacency));
+		Common.StrainPositions = GraphBuilder.CreateSRV(Position);
+		Common.Positions = GraphBuilder.CreateUAV(StrainScratch);
+		Pass(ChiffonPass::CoarseStretchDelta, ParticleCount, Base);
+		Common.StrainPositions = GraphBuilder.CreateSRV(StrainScratch);
+		Common.Positions = GraphBuilder.CreateUAV(Position);
+		Pass(ChiffonPass::ProlongStretch, ParticleCount, Base);
+		Common.StrainPositions = nullptr;
+		Common.Ranges = FineRanges;
+		Common.Adjacency = FineAdjacency;
+	};
 	auto ApplyInertia = [&](float FrameFraction)
 	{
 		Common.ComponentDelta = FrameShift * FrameFraction;
@@ -1389,20 +1406,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 					{
 						if (Sweep < CoarseLevels)
 						{
-							const uint32 Base = (CoarseLevels - 1 - Sweep) * ParticleCount;
-							const auto FineRanges = Common.Ranges;
-							const auto FineAdjacency = Common.Adjacency;
-							Common.Ranges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->CoarseRanges));
-							Common.Adjacency = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->CoarseAdjacency));
-							Common.StrainPositions = GraphBuilder.CreateSRV(Position);
-							Common.Positions = GraphBuilder.CreateUAV(StrainScratch);
-							Pass(ChiffonPass::CoarseStretchDelta, ParticleCount, Base);
-							Common.StrainPositions = GraphBuilder.CreateSRV(StrainScratch);
-							Common.Positions = GraphBuilder.CreateUAV(Position);
-							Pass(ChiffonPass::ProlongStretch, ParticleCount, Base);
-							Common.StrainPositions = nullptr;
-							Common.Ranges = FineRanges;
-							Common.Adjacency = FineAdjacency;
+							ApplyCoarseStretchLevel(CoarseLevels - 1 - Sweep);
 							continue;
 						}
 						// A slack coarse level says nothing about individual fine edges.

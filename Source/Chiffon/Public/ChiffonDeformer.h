@@ -10,6 +10,14 @@ class UChiffonSetting;
 class UPhysicsAsset;
 class USkeletalMesh;
 
+/** Effective counts for one simulated card, after applying solver defaults and card overrides. */
+struct FChiffonCardSolverCounts
+{
+	int32 Substeps;
+	int32 ShapeIterations;
+	int32 SkinPositionIterations;
+};
+
 /**
  * Cloth of one character: the mesh, its swings (skirt, ribbon, ...) and the cooked data, all in this one asset.
  * Edit it in the Chiffon editor (double-click the asset).
@@ -66,6 +74,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="0", ClampMax="32", ToolTip="Default skin position corrections per substep. Individual motion cards can override this count."))
 	int32 SkinPositionIterations = 2;
 
+	FChiffonCardSolverCounts ResolveSolverCounts(const UChiffonSetting& Card) const;
 	FIntPoint GetSpringIterations(const UChiffonSetting& Card) const;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="-1", ClampMax="32", ToolTip="Maximum edge-shortening sweeps per solver iteration, using each swing's Allowed Stretch. -1 preserves the solver default, 0 skips edge-shortening. Positive limits stop correcting once no movable edge exceeds its allowance."))

@@ -62,14 +62,18 @@ void UChiffonMotionPreset::Serialize(FArchive& Ar)
 
 int32 UChiffonSetting::GetEffectiveSubsteps() const
 {
-	if (Substeps > 0) return FMath::Clamp(Substeps, 1, 16);
 	const UChiffonDeformer* Owner = GetTypedOuter<UChiffonDeformer>();
-	return FMath::Clamp((Owner ? Owner : GetDefault<UChiffonDeformer>())->Substeps, 1, 16);
+	return (Owner ? Owner : GetDefault<UChiffonDeformer>())->ResolveSolverCounts(*this).Substeps;
 }
 
 void UChiffonSetting::AppendSolverParameters(TArray<FVector4f>& Out) const
 {
+	AppendSolverParameters(Out, GetEffectiveSubsteps());
+}
+
+void UChiffonSetting::AppendSolverParameters(TArray<FVector4f>& Out, int32 EffectiveSubsteps) const
+{
 	Out.Emplace(FVector3f(Gravity), FMath::Clamp(Damping, 0.f, 1.f));
 	Out.Emplace(FMath::Clamp(Stiffness, 0.f, 1.f), FMath::Clamp(BendStiffness, 0.f, 1.f),
-		FMath::Max(0.f, MaxDistance), GetEffectiveSubsteps());
+		FMath::Max(0.f, MaxDistance), EffectiveSubsteps);
 }
