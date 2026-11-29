@@ -157,10 +157,12 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			]
 		];
 	};
+	const TWeakObjectPtr<UChiffonDeformer> Owner = Setting->GetTypedOuter<UChiffonDeformer>();
+	const TAttribute<bool> StandardMode = TAttribute<bool>::CreateLambda([Owner]() { return !Owner.IsValid() || !Owner->bLightweightMode; });
 	auto Add = [&Basic](FName Name, EPropertyLocation::Type Location = EPropertyLocation::Default) { Basic.AddProperty(Name, UChiffonSetting::StaticClass(), NAME_None, Location); };
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness));
+	Basic.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness)).IsEnabled(StandardMode);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness));
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness));
@@ -202,20 +204,26 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Layout.EditCategory("Selection", LOCTEXT("SelectionCategory", "Simulated Vertices"));
 	Layout.EditCategory("Mask", LOCTEXT("MaskCategory", "Pin Mask"));
 	auto& Collision = Layout.EditCategory("Collision", LOCTEXT("CollisionCategory", "Collision")).InitiallyCollapsed(true);
-	const TAttribute<bool> HasClothTargets = TAttribute<bool>::CreateLambda([Setting]()
+	const TAttribute<bool> HasClothTargets = TAttribute<bool>::CreateLambda([Setting, StandardMode]()
 	{
-		return Setting.IsValid() && (Setting->bSelfCollision || !Setting->CollisionGroups.IsEmpty());
+		return StandardMode.Get() && Setting.IsValid() && (Setting->bSelfCollision || !Setting->CollisionGroups.IsEmpty());
 	});
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bPhysicsAssetCollision));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, PhysicsAssetOverride));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionThickness));
-	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections));
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections)).IsEnabled(StandardMode);
+	for (FName Field : { GET_MEMBER_NAME_CHECKED(UChiffonSetting, BodyComponentTag), GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionGroups) })
+	{
+		if (IDetailPropertyRow* Row = Layout.EditDefaultProperty(Layout.GetProperty(Field)))
+			Row->IsEnabled(StandardMode);
+	}
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollision));
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollisionInLightweightMode));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bContinuousCollisionDetection)).IsEnabled(HasClothTargets);
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeCollision)).IsEnabled(HasClothTargets);
-	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeContactsBordersOnly)).IsEnabled(TAttribute<bool>::CreateLambda([Setting]()
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeContactsBordersOnly)).IsEnabled(TAttribute<bool>::CreateLambda([Setting, HasClothTargets]()
 	{
-		return Setting.IsValid() && Setting->bEdgeCollision && (Setting->bSelfCollision || !Setting->CollisionGroups.IsEmpty());
+		return HasClothTargets.Get() && Setting->bEdgeCollision;
 	}));
 }
 

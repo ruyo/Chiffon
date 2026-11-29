@@ -1353,6 +1353,10 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 			RebuildSelectionBones();
 			ScheduleCacheRebuild();
 		}
+		else if (Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bLightweightMode))
+		{
+			RedrawPreview();
+		}
 		else
 		{
 			// Iterations, teleport distance and the physics asset are read when the simulation starts.
@@ -3205,7 +3209,11 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 			+ SWidgetSwitcher::Slot()
 			[
 				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)[SAssignNew(CollisionGroupsBox, SVerticalBox)]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
+				[
+					SAssignNew(CollisionGroupsBox, SVerticalBox)
+					.IsEnabled_Lambda([this]() { return Deformer && !Deformer->bLightweightMode; })
+				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
 				[
 					SNew(SCheckBox)
@@ -3224,7 +3232,20 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 				+ SVerticalBox::Slot().AutoHeight()
 				[
 					SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
-					.Text(LOCTEXT("ClothTargetsHint", "Cloth CCD and Edge Contacts require Self Collision or another swing in Collide With Groups."))
+					.Text_Lambda([this]()
+					{
+						if (Deformer && Deformer->bLightweightMode)
+						{
+							const bool bPhysics = Setting && Setting->bPhysicsAssetCollision && Deformer->CapsulePushOutIterations != 0 && GetEffectivePhysicsAsset();
+							if (Setting && Setting->UsesSelfCollision(true) && Deformer->MeshPushOutIterations > 0)
+								return bPhysics ? LOCTEXT("LightweightSelfAndPhysics", "Lightweight Mode: self collision and Physics Asset spheres and capsules.")
+									: LOCTEXT("LightweightSelf", "Lightweight Mode: self collision only.");
+							return bPhysics
+								? LOCTEXT("LightweightCapsules", "Lightweight Mode: Physics Asset spheres and capsules only.")
+								: LOCTEXT("LightweightNoCollision", "Lightweight Mode: this card has no active collision source.");
+						}
+						return LOCTEXT("ClothTargetsHint", "Cloth CCD and Edge Contacts require Self Collision or another swing in Collide With Groups.");
+					})
 				]
 				+ SVerticalBox::Slot().AutoHeight()[TabDetails[3].ToSharedRef()]
 			]

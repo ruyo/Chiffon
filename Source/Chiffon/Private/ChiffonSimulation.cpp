@@ -59,7 +59,7 @@ TAutoConsoleVariable<int32> CVarContactCacheCapacity(TEXT("chiffon.ContactCacheC
 TAutoConsoleVariable<int32> CVarCandidateCache(TEXT("chiffon.CandidateCache"), 1, TEXT("1 reuse conservative nearby particle-triangle candidates within a substep; motion/cell changes and overflow use full search; 0 baseline"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<float> CVarCandidateMargin(TEXT("chiffon.CandidateMargin"), 1.0f, TEXT("Conservative candidate margin in cm (0.001-10); query and target each get half. Smaller values rebuild/fall back sooner."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCandidateCapacity(TEXT("chiffon.CandidateCapacity"), 64, TEXT("Cached face IDs per particle (1-256). Overflow uses the full search, never truncates contacts."), ECVF_RenderThreadSafe);
-TAutoConsoleVariable<int32> CVarCompactCollision(TEXT("chiffon.CompactCollision"), 0, TEXT("Experimental: 1 cache collision-only dispatch lists; 0 original full dispatches. Profile before enabling; fewer threads can still be slower."), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarCompactCollision(TEXT("chiffon.CompactCollision"), -1, TEXT("-1 compact collision work lists in Lightweight Mode; 0 full dispatches; 1 compact in both modes."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCollisionWorkStats(TEXT("chiffon.CollisionWorkStats"), 0, TEXT("Increment to log collision dispatch counts once per instance; GPU times are in stat GPU / Chiffon.*"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarEdgeContactSolver(TEXT("chiffon.EdgeContactSolver"), 2, TEXT("2 parallel continuous edge contacts, 1 serial continuous contacts, 0 legacy discrete edges"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarEdgeCandidateCapacity(TEXT("chiffon.EdgeCandidateCapacity"), 64, TEXT("Parallel edge candidates per edge (1-64). Overflow uses the complete serial search."), ECVF_RenderThreadSafe);
@@ -742,7 +742,10 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	const ERDGPassFlags PassFlags = Frame.PassFlags == ERDGPassFlags::None ?
 		ResolveChiffonQueue(GraphBuilder, Frame.AsyncCompute, false, QueueReason) : Frame.PassFlags;
 	if (!Data || Data->Particles.IsEmpty()) return false;
-	const uint32 ParticleCount = Data->Particles.Num(), ConstraintCount = Data->Constraints.Num();
+	const uint32 ParticleCount = Data->Particles.Num();
+	const uint32 DistanceCount = Data->NumDistanceConstraints();
+	const uint32 ConstraintCount = Frame.bLightweightMode ? DistanceCount : Data->Constraints.Num();
+	const int32 NumConstraintColors = Frame.bLightweightMode ? Data->NumDistanceColors : Data->ColorRanges.Num();
 #if !UE_BUILD_SHIPPING
 	ConsumeSolverReadback(State);
 #endif
@@ -826,7 +829,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	Common.FirstVelocityScale = Plan.FirstVelocityScale;
 	Common.Meta = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Meta)); Common.Mapping = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Mapping));
 	Common.Constraints = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Constraints)); Common.Groups = UploadFrame(Frame.SolverGroups, TEXT("Chiffon.LiveGroups"));
-	Common.Ranges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Ranges)); Common.Adjacency = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Adjacency));
+	const auto& GatherRanges = Frame.bLightweightMode && State.Static->DistanceOnlyRanges.IsValid() ? State.Static->DistanceOnlyRanges : State.Static->Ranges;
+	Common.Ranges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(GatherRanges));
+	Common.Adjacency = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Adjacency));
 	Common.SkinPositions = GraphBuilder.CreateSRV(SkinPositions);
 	Common.HasDisplayMorph = DisplaySkin != nullptr;
 	Common.DisplaySkin = DisplaySkin ? GraphBuilder.CreateSRV(DisplaySkin) : Common.SkinPositions;
@@ -908,8 +913,6 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			(!Frame.ContinuousContacts.IsValidIndex(Group) || Frame.ContinuousContacts[Group] != 0);
 	}
 	const bool bEdgeManifold=bStableContacts && bClothEdges && bContinuousEdges && CVarEdgeContactSolver.GetValueOnRenderThread()!=0;
-	const uint32 DistanceCount = Data->NumDistanceColors > 0
-		? Data->ColorRanges[Data->NumDistanceColors - 1].X + Data->ColorRanges[Data->NumDistanceColors - 1].Y : 0;
 	const bool bCompactEdges = CVarCompactEdgeQueries.GetValueOnRenderThread() != 0;
 	const bool bBorderQueriesOnly = bCompactEdges && !Frame.EdgeContacts.Contains(1u);
 	Common.UseBorderEdgeIndices = bBorderQueriesOnly;
@@ -965,7 +968,8 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), ParticleCount), TEXT("Chiffon.CandidateQueries")));
 		// No clear is needed: iteration zero builds every active receiver before it can reuse a list.
 	}
-	const bool bCompactCollision = bTriangles && CVarCompactCollision.GetValueOnRenderThread() != 0;
+	const int32 CompactMode = CVarCompactCollision.GetValueOnRenderThread();
+	const bool bCompactCollision = bTriangles && (CompactMode < 0 ? Frame.bLightweightMode : CompactMode != 0);
 	FRDGBufferSRVRef CollisionWorkSRV = nullptr;
 	if (bCompactCollision)
 	{
@@ -982,18 +986,23 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 	// Bound also on the baseline path; only the compact collision shader permutations read it.
 	Common.CollisionWork = CollisionWorkSRV ? CollisionWorkSRV : GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Mapping));
+	const uint32 BodyVertexCount = Frame.bLightweightMode ? 0u : uint32(Data->BodyRest.Num());
+	const uint32 SurfaceVertexCount = Data->RenderToParticle.Num() + BodyVertexCount;
 	if (!bTriangles) State.FrameSkin.SafeRelease();
 	bool bInitFrameSkin = false;
 	FRDGBufferRef Heads = nullptr;
 	if (bTriangles)
 	{
-		Common.BodySkinned = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16,FMath::Max(1,Data->BodyRest.Num())), TEXT("Chiffon.BodySkinned")));
+		Common.BodySkinned = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16,FMath::Max(1u,BodyVertexCount)), TEXT("Chiffon.BodySkinned")));
 		Common.RestPositions = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->RestPositions));
-		Common.BodyRest = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BodyRest));
-		Common.BodyRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BodyRanges));
-		Common.BodyWeights = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BodyWeights));
-		// Prefer the rows gathered from the render bone buffers so the body uses the cloth's exact skinning matrices.
-		Common.BoneRows = BoneRows ? GraphBuilder.CreateSRV(BoneRows) : UploadFrame(Frame.BoneRows, TEXT("Chiffon.BoneRows"));
+		if (BodyVertexCount)
+		{
+			Common.BodyRest = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BodyRest));
+			Common.BodyRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BodyRanges));
+			Common.BodyWeights = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BodyWeights));
+			// Prefer the cloth's render bone matrices when skinning an external body.
+			Common.BoneRows = BoneRows ? GraphBuilder.CreateSRV(BoneRows) : UploadFrame(Frame.BoneRows, TEXT("Chiffon.BoneRows"));
+		}
 		Common.GroupCount = Frame.Thickness.Num();
 		TArray<uint32> ContinuousContacts = Frame.ContinuousContacts;
 		if (ContinuousContacts.Num() != Frame.Thickness.Num()) ContinuousContacts.Init(1u, Frame.Thickness.Num());
@@ -1036,11 +1045,10 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.FaceEdges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->FaceEdges));
 		Common.EdgeQueryFlags = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->EdgeQueryFlags));
 		Heads = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, Common.HashMask + 3), TEXT("Chiffon.HashHeads"));
-		const uint32 SurfaceCount = Data->RenderToParticle.Num() + Data->BodyRest.Num();
-		const bool bFreshSkin = bReset || bTeleport || !State.FrameSkin.IsValid() || State.FrameSkin->Desc.NumElements != SurfaceCount;
+		const bool bFreshSkin = bReset || bTeleport || !State.FrameSkin.IsValid() || State.FrameSkin->Desc.NumElements != SurfaceVertexCount;
 		if (bFreshSkin)
 		{
-			State.FrameSkin = GraphBuilder.ConvertToExternalBuffer(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), FMath::Max(1u, SurfaceCount)), TEXT("Chiffon.FrameSkin")));
+			State.FrameSkin = GraphBuilder.ConvertToExternalBuffer(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), FMath::Max(1u, SurfaceVertexCount)), TEXT("Chiffon.FrameSkin")));
 		}
 		Common.FrameSkin = GraphBuilder.CreateUAV(GraphBuilder.RegisterExternalBuffer(State.FrameSkin));
 		bInitFrameSkin = bFreshSkin;
@@ -1262,8 +1270,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		if (EdgeProfileEnd) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.EdgeProfileEnd"),ERDGPassFlags::None,[EdgeProfileEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(EdgeProfileEnd); });
 #endif
 	};
-	if (bTriangles && !Data->BodyRest.IsEmpty()) Pass(ChiffonPass::BodySkin, Data->BodyRest.Num());
-	const uint32 SurfaceVertexCount = Data->RenderToParticle.Num() + Data->BodyRest.Num();
+	if (bTriangles && BodyVertexCount) Pass(ChiffonPass::BodySkin, BodyVertexCount);
 	if (SkinStages && (bInitFrameSkin || Ticks == 0)) SkinStages->CompleteRenderSkin();
 	if (bInitFrameSkin) Pass(ChiffonPass::StoreFrameSkin, SurfaceVertexCount);
 	Pass(ChiffonPass::Targets, ParticleCount);
@@ -1360,7 +1367,14 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 					continue;
 				}
 				Common.ContactIteration = Iteration;
-				if (bColored) { for (const FIntPoint& Range : Data->ColorRanges) Pass(ChiffonPass::Colored, Range.Y, Range.X); }
+				if (bColored)
+				{
+					for (int32 Color = 0; Color < NumConstraintColors; ++Color)
+					{
+						const FIntPoint& Range = Data->ColorRanges[Color];
+						Pass(ChiffonPass::Colored, Range.Y, Range.X);
+					}
+				}
 				else if (ConstraintCount) { Pass(ChiffonPass::Jacobi, ConstraintCount); if (!bFuseGather) Pass(ChiffonPass::Gather, ParticleCount); }
 				if (bFusePasses)
 				{

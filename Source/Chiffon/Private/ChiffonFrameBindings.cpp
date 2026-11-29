@@ -13,6 +13,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 {
 	FChiffonFrame Frame;
 	if (Deformer.Settings.Contains(nullptr)) return Frame;
+	Frame.bLightweightMode = Deformer.bLightweightMode;
 	Frame.SolverMode = Deformer.SolverMode;
 	Frame.AsyncCompute = Deformer.AsyncCompute;
 	Frame.bUseMorphTargets = Deformer.bUseMorphTargetsForSimulation;
@@ -121,7 +122,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			bBodiesChanged |= Binding.BodyNames[Index] != Name;
 			Binding.BodyNames[Index] = Name;
 		}
-		if (bBodiesChanged || Binding.Rules.Num() == 0 || Binding.BoneFilter != Setting->CollisionBones)
+		if (bBodiesChanged || Binding.BoneFilter != Setting->CollisionBones)
 		{
 			Binding.BoneFilter = Setting->CollisionBones;
 			Binding.BodyIndices.Reset();
@@ -165,12 +166,21 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			}
 		}
 		Frame.Thickness.Add(FMath::Max(0.f, Setting->CollisionThickness));
-		Frame.EdgeContacts.Add(Setting->bEdgeCollision ? (Setting->bEdgeContactsBordersOnly ? 2 : 1) : 0);
-		Frame.ContinuousContacts.Add(Setting->bContinuousCollisionDetection ? 1 : 0);
+		const bool bSelf = Setting->UsesSelfCollision(Frame.bLightweightMode);
+		Frame.EdgeContacts.Add(!Frame.bLightweightMode && Setting->bEdgeCollision ? (Setting->bEdgeContactsBordersOnly ? 2 : 1) : 0);
+		Frame.ContinuousContacts.Add(!Frame.bLightweightMode && Setting->bContinuousCollisionDetection ? 1 : 0);
 		Frame.TetherSlack.Add(Setting->bUseTethers ? FMath::Max(0.f, Setting->MaxStretch) : -1.f);
 		const float Skin = FMath::Clamp(Setting->SkinPositionStiffness, 0.f, 1.f);
 		Frame.SkinPositionRanges.Emplace(Skin, Skin * FMath::Clamp(Setting->SkinPositionTipMultiplier, 0.f, 1.f));
 		Frame.ShapeStiffness.Add(FMath::IsFinite(Setting->ShapeStiffness) ? FMath::Clamp(Setting->ShapeStiffness, 0.f, 1.f) : 0.f);
+		Frame.MotionGroups.Emplace(Setting->Inertia, Setting->MaxSpeed, Start, Frame.Capsules.Num() / 2 - Start);
+		if (Frame.bLightweightMode)
+		{
+			const int32 Row = Frame.CollisionRules.AddZeroed(GroupCount + 2);
+			Frame.CollisionRules[Row + Group + 1] = bSelf;
+			Frame.bTriangleCollision |= bSelf;
+			continue;
+		}
 		if (Binding.Rules.Num() != GroupCount + 1 || Binding.CollisionGroups != Setting->CollisionGroups)
 		{
 			Binding.CollisionGroups = Setting->CollisionGroups;
@@ -179,7 +189,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 				if (Source >= 0 && Source < GroupCount) Binding.Rules[Source + 1] = 1;
 		}
 		Binding.Rules[0] = Deformer.bAllowUnsimulatedMeshCollision && Setting->bCollideWithBodySections;
-		Binding.Rules[Group + 1] = Setting->bSelfCollision;
+		Binding.Rules[Group + 1] = bSelf;
 		for (int32 Target : Setting->CollisionGroups)
 			if (Target != Group && Deformer.Settings.IsValidIndex(Target)) Binding.Rules[Target + 1] = !Deformer.Settings[Target]->IsFollower();
 		Frame.CollisionRules.Append(Binding.Rules);
@@ -189,7 +199,6 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		const bool bBody = Deformer.bAllowUnsimulatedMeshCollision && BodyMesh && (Setting->BodyComponentTag.IsNone() || (Tagged && Tagged->GetSkinnedAsset()==BodyMesh));
 		Frame.CollisionRules.Add(bBody);
 		Frame.bTriangleCollision |= bBody;
-		Frame.MotionGroups.Emplace(Setting->Inertia, Setting->MaxSpeed, Start, Frame.Capsules.Num() / 2 - Start);
 	}
 	return Frame;
 }

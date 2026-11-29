@@ -62,6 +62,9 @@ public:
 	UPROPERTY(Instanced, BlueprintReadOnly, Category="Swings")
 	TArray<TObjectPtr<UChiffonCookCache>> CookCaches;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Lightweight Mode", ToolTip="Skip bend constraints, body mesh contacts and collisions between cards. Individual cards can keep self collision. Distance, shape, skin position, stretch limits and Physics Asset collisions use their authored settings."))
+	bool bLightweightMode = true;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16", ToolTip="Default subdivisions of each physics tick. Individual motion cards can override this count."))
 	int32 Substeps = 2;
 

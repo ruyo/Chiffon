@@ -169,6 +169,13 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 		}
 		Buffers->ShapeRanges = Upload(Topology->ShapeRanges, TEXT("Chiffon.ShapeRanges"));
 		Buffers->Ranges = Upload(Topology->AdjacencyRanges, TEXT("Chiffon.AdjRanges"));
+		if (Data->NumDistanceConstraints() < Data->Constraints.Num())
+		{
+			// The cook writes distance corners before bend corners. Z/W still address the stretch neighbors.
+			TArray<FUintVector4> Ranges = Topology->AdjacencyRanges;
+			for (FUintVector4& Range : Ranges) Range.Y = Range.W;
+			Buffers->DistanceOnlyRanges = Upload(Ranges, TEXT("Chiffon.DistanceOnlyRanges"));
+		}
 		Buffers->Adjacency = Upload(Topology->Adjacency, TEXT("Chiffon.Adjacency"));
 		Data->GPU = Buffers;
 	}

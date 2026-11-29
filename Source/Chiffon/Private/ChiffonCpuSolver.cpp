@@ -198,6 +198,7 @@ void ContactEdges(const FChiffonSimulationData& Data, const FChiffonFrame& Frame
 		const auto& C = Data.Constraints[K];
 		if (C.Rest.Y != 0) continue;
 		const uint32 A=C.Indices.X, B=C.Indices.Y, G=Data.Particles[A].Y;
+		if (Frame.bLightweightMode && !Frame.CollisionRules[G*(Groups+2)+G+1]) continue;
 		const FVector3f Padding(FMath::Max(.001f,Frame.Thickness[G]));
 		Edges.Add({A,B,G, Frame.EdgeContacts[G]==1 || (Frame.EdgeContacts[G]==2 && Border[K]),
 			X[A].ComponentMin(X[B]).ComponentMin(Old[A]).ComponentMin(Old[B])-Padding,
@@ -256,7 +257,11 @@ void ContactSurfaces(const FChiffonSimulationData& Data, const FChiffonFrame& Fr
 	auto Cell = [CellSize](FVector3f V) { return FIntVector(FMath::FloorToInt(V.X/CellSize), FMath::FloorToInt(V.Y/CellSize), FMath::FloorToInt(V.Z/CellSize)); };
 	TMultiMap<FIntVector,int32> Grid;
 	for (int32 I = 0; I < X.Num(); ++I)
-		if (Mass[I] && Sub < Frame.SolverGroups[2*Data.Particles[I].Y+1].W) Grid.Add(Cell(X[I]),I);
+	{
+		const uint32 G = Data.Particles[I].Y;
+		if (Mass[I] && Sub < Frame.SolverGroups[2*G+1].W && (!Frame.bLightweightMode || Frame.CollisionRules[G*(Groups+2)+G+1]))
+			Grid.Add(Cell(X[I]),I);
+	}
 	TArray<FVector3f> Push;
 	Push.Init(FVector3f::ZeroVector, X.Num());
 	auto Particle = [&](uint32 V) { return Data.RenderToParticle.IsValidIndex(V) ? Data.RenderToParticle[V] : INDEX_NONE; };
@@ -333,7 +338,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	R.bReset = !Last || Last->bUsedMorphTargets != Frame.bUseMorphTargets || !bSimulate || (Frame.TeleportDistance>0 && FVector::Dist(Last->Transform.GetLocation(), Location) > Frame.TeleportDistance);
 	R.Transform = Frame.Transform;
 	TArray<FVector3f> Surface;
-	Surface.SetNumZeroed(VCount+Data.BodyRest.Num());
+	Surface.SetNumZeroed(VCount + (Frame.bLightweightMode ? 0 : Data.BodyRest.Num()));
 	TArray<FVector3f> MorphDeltas;
 	if (!Frame.CpuMorphs.IsEmpty())
 	{
@@ -370,7 +375,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 		return true;
 	};
 	bool bSameMeshBody = false, bExternalBody = false;
-	for (int32 G=0; G<Groups; ++G)
+	for (int32 G=0; !Frame.bLightweightMode && G<Groups; ++G)
 	{
 		bSameMeshBody |= Frame.CollisionRules[G*(Groups+2)] != 0;
 		bExternalBody |= Frame.CollisionRules[G*(Groups+2)+Groups+1] != 0;
@@ -445,6 +450,9 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 			*Data.Name, Frame.PoseFrame, Delta, Ticks, Step, Frame.MaxUpdatesPerFrame);
 	}
 #endif
+	const int32 ConstraintCount = Frame.bLightweightMode ? Data.NumDistanceConstraints() : Data.Constraints.Num();
+	const int32 StretchSweeps = !Frame.TetherSlack.ContainsByPredicate([](float Slack) { return Slack >= 0.f; }) ? 0 :
+		(Frame.bCoarseToFineStretch && Frame.MaxStretchIterations < 0 ? 2 : Frame.MaxStretchIterations);
 	int32 Steps=1;
 	TArray<FIntPoint, TInlineAllocator<16>> SpringCounts;
 	const FIntPoint MaxCounts = Frame.MaxSpringIterations(Frame.Iterations);
@@ -490,13 +498,13 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 				X[I]=Mass[I] ? Old+V+FVector3f(Motion)*(Dt*Dt) : Anchor[I];
 				R.Previous[I]=Old;
 			}
-			Lambdas.Init(0.f,Data.Constraints.Num());
+			Lambdas.Init(0.f,ConstraintCount);
 			PoseLambdas.Init(FVector3f::ZeroVector, N);
-			EdgeLambdas.Init(FVector3f::ZeroVector, Data.Constraints.Num());
+			EdgeLambdas.Init(FVector3f::ZeroVector, ConstraintCount);
 			for (int32 Iter = Frame.Iterations - Rounds; Iter < Frame.Iterations; ++Iter)
 			{
 				const int32 SpringIndex = FChiffonFrame::SpringIterationIndex(Iter, Frame.Iterations);
-				for (int32 C=0; C<Data.Constraints.Num(); ++C)
+				for (int32 C=0; C<ConstraintCount; ++C)
 				{
 					const auto& Constraint=Data.Constraints[C];
 					const uint32 G=Data.Particles[Constraint.Indices.X].Y;
@@ -545,7 +553,6 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 					X[I]=Anchor[I]+(X[I]-Anchor[I]).GetClampedToMaxSize(Radius[I]);
 				}
 				if (Iter < 0) continue;
-				const int32 StretchSweeps = Frame.bCoarseToFineStretch && Frame.MaxStretchIterations < 0 ? 2 : Frame.MaxStretchIterations;
 				const int32 CoarseLevels = Frame.bCoarseToFineStretch ? Data.StretchLevelsForBudget(StretchSweeps, N) : 0;
 				auto Shorten = [&](uint32 A, uint32 B, float Rest)
 				{
@@ -613,8 +620,11 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 						continue;
 					}
 					bool bExceeded = false;
-					for (const FChiffonGPUConstraint& Edge : Data.Constraints)
+					for (int32 C = 0; C < ConstraintCount; ++C)
+					{
+						const FChiffonGPUConstraint& Edge = Data.Constraints[C];
 						if (Edge.Rest.Y == 0) bExceeded |= Shorten(Edge.Indices.X, Edge.Indices.Y, Edge.Rest.X);
+					}
 					if (!bExceeded) break;
 				}
 				if (bCollide && Frame.CapsulePushOutIterations > 0)
@@ -676,9 +686,10 @@ void PrepareChiffonCpu(TSharedPtr<FChiffonCpuContext>& Context, const USkinnedMe
 	{
 		Context=MakeShared<FChiffonCpuContext>();
 		Context->Data=Data; Context->WeightKey=Weights;
-		Context->BorderEdges=MakeShared<TArray<uint32>>(GetChiffonBorderEdgeFlags(*Data));
 		if (Weights) Context->Skin=ReadChiffonSkinData(Render->LODRenderData[LOD],*Weights,*Data);
 	}
+	if (!Context->BorderEdges && Frame.bTriangleCollision && Frame.EdgeContacts.Contains(2u))
+		Context->BorderEdges = MakeShared<TArray<uint32>>(GetChiffonBorderEdgeFlags(*Data));
 	if (!Context->Skin)
 	{
 		Frame.CpuUnavailable=TEXT("CPU skin weights unavailable; rebuild cook or enable CPU access for this weight profile");
@@ -703,7 +714,8 @@ void PrepareChiffonCpu(TSharedPtr<FChiffonCpuContext>& Context, const USkinnedMe
 		auto Work=[Data,Skin=Context->Skin,Border=Context->BorderEdges,Pose=Frame,Prior,Delta,bSimulate,bCollide]()
 		{
 			const auto History=Prior ? Prior->Task.GetResult() : nullptr;
-			return Solve(*Data,*Skin,*Border,Pose,Delta,History.Get(),bSimulate,bCollide);
+			static const TArray<uint32> NoBorderEdges;
+			return Solve(*Data,*Skin,Border ? *Border : NoBorderEdges,Pose,Delta,History.Get(),bSimulate,bCollide);
 		};
 		Job->Task=Prior ? UE::Tasks::Launch(UE_SOURCE_LOCATION,MoveTemp(Work),UE::Tasks::Prerequisites(Prior->Task))
 			: UE::Tasks::Launch(UE_SOURCE_LOCATION,MoveTemp(Work));

@@ -23,7 +23,7 @@ struct FChiffonGPUConstraint
 
 struct FChiffonStaticBuffers
 {
-	TRefCountPtr<FRDGPooledBuffer> ShapeRanges, CoarseRanges, CoarseAdjacency;
+	TRefCountPtr<FRDGPooledBuffer> ShapeRanges, DistanceOnlyRanges, CoarseRanges, CoarseAdjacency;
 	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves, BorderEdgeIndices;
 	uint32 BorderEdgeCount = 0;
 	bool bTriedContactRegions = false;
@@ -65,6 +65,12 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	/** Conflict-free ranges of Constraints: the distance colors first, then the bend colors. */
 	TArray<FIntPoint> ColorRanges;
 	int32 NumDistanceColors = 0;
+	int32 NumDistanceConstraints() const
+	{
+		if (NumDistanceColors == 0) return 0;
+		const FIntPoint& Last = ColorRanges[NumDistanceColors - 1];
+		return Last.X + Last.Y;
+	}
 	TArray<FVector2f> UV;
 	TArray<FVector4f> BodyRest;
 	TArray<FIntPoint> BodyRanges;
@@ -134,6 +140,7 @@ struct FChiffonFrame
 	bool bCoarseToFineStretch = false;
 	int32 CapsulePushOutIterations = -1;
 	int32 MeshPushOutIterations = 1;
+	bool bLightweightMode = false;
 	bool bColored = false;
 	/** Edge contact candidate lists of 256 instead of 64 per edge (fewer edges fall back to the serial search). */
 	bool bLargeEdgeCandidateLists = true;

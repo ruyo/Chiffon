@@ -370,6 +370,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Self Collision", ToolTip="Collide this group with its own triangles. Costs extra GPU time."))
 	bool bSelfCollision = true;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Self Collision in Lightweight Mode", EditCondition="bSelfCollision", ToolTip="Use discrete particle-triangle self collision for this card in Lightweight Mode. Cloth CCD and Edge Contacts are disabled in that mode."))
+	bool bSelfCollisionInLightweightMode = false;
+
+	bool UsesSelfCollision(bool bLightweight) const { return bSelfCollision && (!bLightweight || bSelfCollisionInLightweightMode); }
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Cloth CCD",
 		ToolTip="Continuous collision detection for this swing against cloth triangles and, when Edge Contacts is enabled, cloth edges. On catches fast pass-through between substeps. Off uses cheaper discrete contacts. Does not affect Physics Asset capsules or unsimulated body surfaces. Changing this does not require rebuilding the cache."))
 	bool bContinuousCollisionDetection = false;

@@ -4,6 +4,10 @@
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "IDetailTreeNode.h"
+#include "IPropertyRowGenerator.h"
+#include "Widgets/SWidget.h"
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonTuningPresetTest, "Chiffon.Editor.TuningPresets",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonTuningPresetTest::RunTest(const FString& Parameters)
@@ -70,5 +74,48 @@ bool FChiffonTuningPresetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Custom gravity is applied"), Setting->Gravity.Equals(Custom.Gravity));
 	TestEqual(TEXT("Old preset substeps are limited to 16"), Setting->Substeps, 16);
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonLightweightCardDetailsTest, "Chiffon.Editor.LightweightCardDetails",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonLightweightCardDetailsTest::RunTest(const FString& Parameters)
+{
+	auto* Owner = NewObject<UChiffonDeformer>();
+	auto* Card = NewObject<UChiffonSetting>(Owner);
+	Card->bSelfCollision = Card->bSelfCollisionInLightweightMode = true;
+	Card->bEdgeCollision = Card->bContinuousCollisionDetection = true;
+	auto& Properties = FModuleManager::LoadModuleChecked<FPropertyEditorModule>(TEXT("PropertyEditor"));
+	auto Rows = Properties.CreatePropertyRowGenerator(FPropertyRowGeneratorArgs());
+	Rows->SetObjects({Card});
+	const TArray<FName> StandardOnly = { TEXT("BendStiffness"), TEXT("CollisionGroups"), TEXT("BodyComponentTag"),
+		TEXT("bCollideWithBodySections"), TEXT("bContinuousCollisionDetection"), TEXT("bEdgeCollision"), TEXT("bEdgeContactsBordersOnly") };
+	const TArray<FName> BothModes = { TEXT("ShapeStiffness"), TEXT("bSelfCollision"), TEXT("bSelfCollisionInLightweightMode"), TEXT("bPhysicsAssetCollision") };
+	TMap<FName, TSharedPtr<SWidget>> Widgets;
+	TArray<TSharedRef<IDetailTreeNode>> Pending = Rows->GetRootTreeNodes();
+	while (!Pending.IsEmpty())
+	{
+		auto Node = Pending.Pop();
+		const FName Name = Node->GetNodeName();
+		if (StandardOnly.Contains(Name) || BothModes.Contains(Name))
+			Widgets.Add(Name, Node->CreateNodeWidgets().ValueWidget);
+		if (Node->GetNodeType() != EDetailNodeType::Item)
+		{
+			TArray<TSharedRef<IDetailTreeNode>> Children;
+			Node->GetChildren(Children, true);
+			Pending.Append(Children);
+		}
+	}
+	if (!TestEqual(TEXT("All card controls are present"), Widgets.Num(), StandardOnly.Num() + BothModes.Num())) return false;
+	for (bool bLightweight : {false, true, false})
+	{
+		Owner->bLightweightMode = bLightweight;
+		for (const auto& Pair : Widgets)
+		{
+			if (!TestTrue(*Pair.Key.ToString(), Pair.Value.IsValid())) return false;
+			Pair.Value->UpdateAllAttributes();
+			TestEqual(*Pair.Key.ToString(), Pair.Value->IsEnabled(), !bLightweight || BothModes.Contains(Pair.Key));
+		}
+	}
+	return !HasAnyErrors();
 }
 #endif

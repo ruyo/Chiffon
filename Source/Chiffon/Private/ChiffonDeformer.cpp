@@ -14,7 +14,7 @@ UChiffonDeformer::FOnCheckCaches UChiffonDeformer::OnCheckCaches;
 namespace
 {
 const FGuid ChiffonDeformerVersion(0x7B37E6C1, 0x2A2845DC, 0x95E908D6, 0x468FCBD2);
-FCustomVersionRegistration RegisterChiffonDeformerVersion(ChiffonDeformerVersion, 2, TEXT("ChiffonDeformer"));
+FCustomVersionRegistration RegisterChiffonDeformerVersion(ChiffonDeformerVersion, 3, TEXT("ChiffonDeformer"));
 }
 
 void UChiffonDeformer::Serialize(FArchive& Ar)
@@ -30,6 +30,11 @@ void UChiffonDeformer::Serialize(FArchive& Ar)
 	{
 		// A tagged package omits values equal to the old CDO. Explicit saved values load over these.
 		MaxStretchIterations = -1;
+	}
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonDeformerVersion) < 3)
+	{
+		// Old packages can omit the previous false default. Load any saved override over it.
+		bLightweightMode = false;
 	}
 	Super::Serialize(Ar);
 	if (bLegacySolverDefaults)

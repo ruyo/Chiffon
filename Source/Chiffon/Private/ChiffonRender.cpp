@@ -351,7 +351,7 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 		&& A.BoneRows == B.BoneRows && A.SolverGroups == B.SolverGroups && A.MotionGroups == B.MotionGroups
 		&& A.Capsules == B.Capsules && A.CapsuleAssets == B.CapsuleAssets && A.CollisionRules == B.CollisionRules && A.ShapeStiffness == B.ShapeStiffness && A.SkinPositionRanges == B.SkinPositionRanges && A.SpringIterations == B.SpringIterations
 		&& A.Thickness == B.Thickness && A.TetherSlack == B.TetherSlack && A.EdgeContacts == B.EdgeContacts
-		&& A.ContinuousContacts == B.ContinuousContacts && A.bColored == B.bColored && A.Iterations == B.Iterations
+		&& A.ContinuousContacts == B.ContinuousContacts && A.bLightweightMode == B.bLightweightMode && A.bColored == B.bColored && A.Iterations == B.Iterations
 		&& A.bCoarseToFineStretch == B.bCoarseToFineStretch && A.MaxStretchIterations == B.MaxStretchIterations && A.CapsulePushOutIterations == B.CapsulePushOutIterations
 		&& A.MeshPushOutIterations == B.MeshPushOutIterations && A.MaxUpdatesPerFrame == B.MaxUpdatesPerFrame && A.TeleportDistance == B.TeleportDistance && A.bLargeEdgeCandidateLists == B.bLargeEdgeCandidateLists;
 }
@@ -736,7 +736,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		{
 			FRDGBufferRef BoneRows = nullptr;
 			const uint32 NumRefBones = uint32(Work.Frame.BoneRows.Num() / 3);
-			if (NumRefBones > 0 && Work.Frame.bTriangleCollision && !(*Data)->BodyRest.IsEmpty())
+			if (NumRefBones > 0 && !Work.Frame.bLightweightMode && Work.Frame.bTriangleCollision && !(*Data)->BodyRest.IsEmpty())
 			{
 				// Start from the game-thread render matrices (covers bones this LOD does not skin), then
 				// overwrite every bone the cloth sections use with the render bone buffers.

@@ -2,6 +2,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "ChiffonDeformer.h"
+#include "ChiffonSetting.h"
+#include "ChiffonFrameBindings.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
@@ -112,9 +115,11 @@ struct FOptimizationRun
 	bool bOK = true;
 };
 
+enum class ELightweightTest { Standard, Lightweight, SwitchMode, SwitchReference };
+
 FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
 	int32 Mode, bool bColored, int32 Scenario, int32 Frames, bool bReadback, int32 Fuse = 0, bool bTethers = false, bool bPerturb = false,
-	const TArray<FIntPoint>& SpringIterations = {}) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
+	const TArray<FIntPoint>& SpringIterations = {}, ELightweightTest Lightweight = ELightweightTest::Standard) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
 {
 	TGuardConsoleVariable<int32> FusePasses(TEXT("chiffon.FusePasses"), Fuse != 0 ? 1 : 0, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> FuseMask(TEXT("chiffon.FuseMask"), Fuse != 0 ? Fuse : 15, ECVF_SetByConsole);
@@ -159,6 +164,19 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 		TArray<TUniquePtr<FRHIGPUBufferReadback>> Readbacks, RenderReadbacks;
 		for (int32 Tick = 0; Tick < Frames; ++Tick)
 		{
+			// Log one warmed-up dispatch count per benchmark run.
+			if (!bReadback && Tick == 15)
+				State.DispatchLogRequest = INDEX_NONE;
+			const bool bSwitchInterval = Tick >= Frames / 3 && Tick < 2 * Frames / 3;
+			Frame.bLightweightMode = Lightweight == ELightweightTest::Lightweight ||
+				(Lightweight == ELightweightTest::SwitchMode && bSwitchInterval);
+			if (Lightweight == ELightweightTest::SwitchMode || Lightweight == ELightweightTest::SwitchReference)
+			{
+				// The explicit reference disables exactly the constraints skipped by the profile.
+				Frame.SolverGroups[1].Y = Lightweight == ELightweightTest::SwitchReference && bSwitchInterval ? 0.f : 0.2f;
+				Frame.bTriangleCollision = bSwitchInterval;
+				Frame.CollisionRules[1] = Frame.bTriangleCollision;
+			}
 			if (Scenario == 1) { Frame.SolverGroups[1].Y = 0; Frame.SolverGroups[3].Y = 0; }
 			if (Scenario == 2)
 			{
@@ -352,6 +370,86 @@ bool FChiffonSolverOptimizationTest::RunTest(const FString& Parameters)
 			AddInfo(FString::Printf(TEXT("Optimization colored=%d scenario=%d mode=%d particleCm=%.9f renderCm=%.9f seamCm=%.9f"), bColored, Scenario, Mode, MaxParticle, MaxRender, MaxSeam));
 			TestTrue(TEXT("Particle and render motion agree within 0.01 mm"), MaxParticle < 0.001f && MaxRender < 0.001f);
 			TestTrue(TEXT("Welded seam remains exact"), MaxSeam == 0);
+		}
+	}
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonLightweightSelfCollisionTest, "Chiffon.Solver.LightweightSelfCollision", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
+{
+	auto* Mesh = NewObject<USkeletalMeshComponent>();
+	auto* Owner = NewObject<UChiffonDeformer>();
+	auto* Hair = NewObject<UChiffonSetting>(Owner);
+	auto* Jacket = NewObject<UChiffonSetting>(Owner);
+	Owner->Settings = { Hair, Jacket };
+	Owner->bAllowUnsimulatedMeshCollision = true;
+	for (UChiffonSetting* Card : Owner->Settings)
+	{
+		Card->bSelfCollision = Card->bCollideWithBodySections = true;
+		Card->bContinuousCollisionDetection = Card->bEdgeCollision = true;
+		Card->bEdgeContactsBordersOnly = false;
+	}
+	Hair->CollisionGroups.Add(1);
+	Jacket->CollisionGroups.Add(0);
+	Owner->bLightweightMode = true;
+	FChiffonFrameBindings Bindings;
+	TestFalse(TEXT("No mesh passes without an opt-in"), Bindings.Capture(*Mesh, *Owner).bTriangleCollision);
+	Jacket->bSelfCollisionInLightweightMode = true;
+	const FChiffonFrame Light = Bindings.Capture(*Mesh, *Owner);
+	TestTrue(TEXT("One opt-in enables shared mesh passes"), Light.bTriangleCollision);
+	TestTrue(TEXT("Only jacket sees itself"), Light.CollisionRules == TArray<uint32>({0,0,0,0, 0,0,1,0}));
+	TestTrue(TEXT("No lightweight card runs edge contacts or CCD, including the opted-in jacket"), Light.EdgeContacts == TArray<uint32>({0,0}) && Light.ContinuousContacts == Light.EdgeContacts);
+	Jacket->bSelfCollision = false;
+	TestFalse(TEXT("Self Collision must also be enabled"), Bindings.Capture(*Mesh, *Owner).bTriangleCollision);
+	Jacket->bSelfCollision = true;
+	Jacket->Mode = EChiffonCardMode::Follow;
+	TestFalse(TEXT("Follower cannot request mesh passes"), Bindings.Capture(*Mesh, *Owner).bTriangleCollision);
+	Jacket->Mode = EChiffonCardMode::Simulate;
+	Owner->bLightweightMode = false;
+	const FChiffonFrame Standard = Bindings.Capture(*Mesh, *Owner);
+	TestTrue(TEXT("Standard mode restores per-card edge contacts and CCD"), Standard.EdgeContacts == TArray<uint32>({1,1}) && Standard.ContinuousContacts == Standard.EdgeContacts);
+	TestTrue(TEXT("Standard mode restores body and other-card rules"), Standard.CollisionRules == TArray<uint32>({1,1,1,0, 1,1,1,0}));
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonLightweightModeTest, "Chiffon.Solver.LightweightMode", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonLightweightModeTest::RunTest(const FString& Parameters)
+{
+	const auto* Defaults = GetDefault<UChiffonDeformer>();
+	TestTrue(TEXT("Lightweight mode by default"), Defaults->bLightweightMode);
+	TestFalse(TEXT("Self collision in lightweight mode requires a card opt-in"), GetDefault<UChiffonSetting>()->bSelfCollisionInLightweightMode);
+	TestTrue(TEXT("New cards limit stretch"), GetDefault<UChiffonSetting>()->bUseTethers);
+	TestEqual(TEXT("Default stretch allowance"), GetDefault<UChiffonSetting>()->MaxStretch, 0.f);
+	TestTrue(TEXT("Default stretch correction is active"), Defaults->bCoarseToFineStretch && Defaults->MaxStretchIterations > 0);
+	const auto Data = MakeOptimizationMesh(9);
+	for (bool bColored : {false, true}) for (int32 Fuse : {0, 15})
+	{
+		const auto Reference = RunOptimizationMesh(Data, 4, bColored, 0, 36, true, Fuse, true, false, {}, ELightweightTest::SwitchReference);
+		const auto Actual = RunOptimizationMesh(Data, 4, bColored, 0, 36, true, Fuse, true, false, {}, ELightweightTest::SwitchMode);
+		if (!TestTrue(TEXT("GPU readbacks complete"), Reference.bOK && Actual.bOK && Actual.Render.Num() == 36 && Reference.Render.Num() == 36)) return false;
+		for (int32 Tick = 0; Tick < 36; ++Tick)
+		{
+			for (int32 V = 0; V < Data->RenderToParticle.Num(); ++V)
+				if (!TestTrue(TEXT("Switching preserves motion and active constraints"), Actual.Render[Tick][V].Equals(Reference.Render[Tick][V], 0.001f))) return false;
+		}
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("ChiffonLightweightBenchmark")))
+	{
+		const auto Large = MakeOptimizationMesh(71);
+		TArray<double> Times[2];
+		for (int32 Mode : {0, 1, 1, 0})
+		{
+			const auto Run = RunOptimizationMesh(Large, 4, false, 0, 48, false, 15, true, false, {},
+				Mode ? ELightweightTest::Lightweight : ELightweightTest::Standard);
+			if (!TestTrue(TEXT("Benchmark completed"), Run.bOK && Run.Times.Num() == 48)) return false;
+			Times[Mode].Append(Run.Times.GetData() + 16, 32);
+		}
+		for (int32 Mode = 0; Mode < 2; ++Mode)
+		{
+			Times[Mode].Sort();
+			AddInfo(FString::Printf(TEXT("Lightweight=%d particles=%d GPU median=%.4f ms p95=%.4f ms samples=%d"), Mode,
+				Large->Particles.Num(), Times[Mode][32], Times[Mode][60], Times[Mode].Num()));
 		}
 	}
 	return !HasAnyErrors();
