@@ -29,13 +29,13 @@ https://github.com/ruyo/Chiffon と https://github.com/ruyo/VRM4U 導入して�
 ## 導入方法 段階的
 
 1. UnrealEngine5.8以降をインストールする
-2. AIエージェントにこのように依頼して、対象プロジェクトに導入してもらう
+2. AIエージェントに依頼して、対象プロジェクトに導入してもらう
 
 ```
 https://github.com/ruyo/Chiffon 導入して
 ```
 
-VRM4Uは必須ではありませんが、導入すればVRMモデルを利用してお手軽に検証環境を作れます。使う場合は、以下のように依頼して導入してもらいます。
+VRM4Uは必須ではありませんが、導入すればVRMモデルを利用してお手軽に検証環境を作れます。使う場合は、AIエージェントに依頼して、対象プロジェクトに導入してもらいます。
 
 ```
 https://github.com/ruyo/VRM4U 導入して
@@ -43,11 +43,11 @@ https://github.com/ruyo/VRM4U 導入して
 
 ## 利用方法 段階的
 
-1. Epic公式の[UnrealEngineのSkill](https://github.com/EpicGames/unreal-engine-skills-for-claude-code-plugin)を入れる。
-    アドレスを渡して設定を依頼してください。どのエージェントでもいい感じにしてくれます。
+1. Epic公式の[UnrealEngineのSkill](https://github.com/EpicGames/unreal-engine-skills-for-claude-code-plugin)を、AIエージェントに依頼して、導入してもらう。
+    アドレスを渡せば、どのエージェントでもいい感じにしてくれます。
 2. プロジェクトのプラグイン設定で、MCPプラグイン（Unreal MCP と All Toolsets）を有効にする
-3. VRMファイルを用意し、AIエージェントにフルパスを伝えてインポートを依頼する
-4. AIエージェントにChiffonでの揺れの設定を依頼する
+3. VRMファイルを用意し、AIエージェントに依頼して、インポートしてもらう（フルパスを伝える）
+4. AIエージェントに依頼して、Chiffonで揺れを設定してもらう
 5. 完了
 
 ```
