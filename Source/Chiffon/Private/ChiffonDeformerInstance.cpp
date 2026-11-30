@@ -142,7 +142,6 @@ void UChiffonDeformerInstance::ReleaseResources()
 				UE_LOG(LogTemp, Display, TEXT("Chiffon M1 state released: vertices=%u"), State->VertexCount);
 				State->bReleased = true;
 				State->ParticlePositions.SafeRelease();
-				State->PreviousParticlePositions.SafeRelease();
 			});
 	}
 }

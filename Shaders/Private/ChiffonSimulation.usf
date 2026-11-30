@@ -166,16 +166,6 @@ float4 ParticleSkin(uint P)
 	float3 W = ParticleSkinWeights[P].xyz;
 	return float4(W.x * SkinPositions[V.x].xyz + W.y * SkinPositions[V.y].xyz + W.z * SkinPositions[V.z].xyz, 1);
 }
-// Reference frame of a triangle: along its first edge, across it, along its normal. False when degenerate.
-bool TriangleFrame(float3 A, float3 B, float3 C, out float3x3 Frame)
-{
-	float3 E = B - A, N = cross(E, C - A);
-	Frame = (float3x3)0;
-	if (dot(E, E) < 1.e-12 || dot(N, N) < 1.e-16) return false;
-	E = normalize(E); N = normalize(N);
-	Frame = float3x3(E, cross(N, E), N);
-	return true;
-}
 float Mask(uint P) { return asfloat(Meta[P].z); }
 float SkinStrengthAtMask(uint P, float Weight)
 {

@@ -1,20 +1,10 @@
 #include "ChiffonCooker.h"
+#include "ChiffonCookGeometry.h"
+
+using namespace ChiffonCook;
 
 namespace
 {
-struct FUnionFind
-{
-	TArray<int32> Parent;
-	explicit FUnionFind(int32 Num) { for (int32 I = 0; I < Num; ++I) Parent.Add(I); }
-	int32 Find(int32 I) { while (Parent[I] != I) { Parent[I] = Parent[Parent[I]]; I = Parent[I]; } return I; }
-	void Join(int32 A, int32 B) { A = Find(A); B = Find(B); Parent[FMath::Max(A, B)] = FMath::Min(A, B); }
-};
-
-uint64 EdgeKey(int32 A, int32 B)
-{
-	return (uint64(uint32(FMath::Min(A, B))) << 32) | uint32(FMath::Max(A, B));
-}
-
 // Position buckets propose seam partners only; they are never used directly as the weld map.
 bool FindWeldCandidates(const FChiffonCookMesh& Mesh, float Tolerance, FUnionFind& Sets, FString& Error)
 {
@@ -49,14 +39,6 @@ bool FindWeldCandidates(const FChiffonCookMesh& Mesh, float Tolerance, FUnionFin
 		Cells.FindOrAdd(Cell).Add(I);
 	}
 	return true;
-}
-
-FIntVector FaceKey(FIntVector T)
-{
-	if (T.X > T.Y) Swap(T.X, T.Y);
-	if (T.Y > T.Z) Swap(T.Y, T.Z);
-	if (T.X > T.Y) Swap(T.X, T.Y);
-	return T;
 }
 
 bool IsDegenerate(const FChiffonCookMesh& Mesh, const FIntVector& T)

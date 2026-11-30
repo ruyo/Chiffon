@@ -1,4 +1,5 @@
 #include "ChiffonCooker.h"
+#include "ChiffonCookGeometry.h"
 #include "ChiffonProxy.h"
 #include "ChiffonRemesh.h"
 #include "ChiffonSettingEditor.h"
@@ -25,21 +26,17 @@
 #include "Components/SkinnedMeshComponent.h"
 #include "Engine/World.h"
 #include "UObject/UObjectIterator.h"
+#include "Async/ParallelFor.h"
+#include <atomic>
 #include <queue>
+
+using namespace ChiffonCook;
 
 DEFINE_LOG_CATEGORY_STATIC(LogChiffonCook, Log, All);
 
 namespace
 {
 constexpr int32 CookVersion = UChiffonCookCache::CurrentFormatVersion;
-
-struct FUnionFind
-{
-	TArray<int32> Parent;
-	explicit FUnionFind(int32 Num) { for (int32 I = 0; I < Num; ++I) Parent.Add(I); }
-	int32 Find(int32 I) { while (Parent[I] != I) { Parent[I] = Parent[Parent[I]]; I = Parent[I]; } return I; }
-	void Join(int32 A, int32 B) { A = Find(A); B = Find(B); Parent[FMath::Max(A, B)] = FMath::Min(A, B); }
-};
 
 float ColorValue(FColor Color, EChiffonColorChannel Channel)
 {
@@ -50,11 +47,6 @@ float ColorValue(FColor Color, EChiffonColorChannel Channel)
 	case EChiffonColorChannel::Blue: return Color.B / 255.0f;
 	default: return Color.A / 255.0f;
 	}
-}
-
-uint64 EdgeKey(int32 A, int32 B)
-{
-	return (uint64(uint32(FMath::Min(A, B))) << 32) | uint32(FMath::Max(A, B));
 }
 
 bool Matches(FName Slot, const TArray<FName>& Slots) { return Slots.IsEmpty() || Slots.Contains(Slot); }
@@ -185,17 +177,29 @@ void BindFollowers(const FChiffonCookMesh& Mesh, const TArray<UChiffonSetting*>&
 template<typename TConstraint, typename TIndices>
 void ColorConstraints(TArray<TConstraint>& Constraints, int32 ParticleCount, TArray<int32>& Offsets, TIndices Indices)
 {
-	TArray<TSet<int32>> Used; Used.SetNum(ParticleCount); int32 NumColors = 0;
+	// Colors already taken around each particle, 64 per word.
+	TArray<TArray<uint64, TInlineAllocator<1>>> Used;
+	Used.SetNum(ParticleCount);
+	int32 NumColors = 0;
 	for (TConstraint& C : Constraints)
 	{
-		const TArray<int32> Vertices = Indices(C); int32 Color = 0;
-		for (;; ++Color)
+		const auto Vertices = Indices(C);
+		int32 Word = 0;
+		uint64 Taken = 0;
+		for (;; ++Word)
 		{
-			bool bConflict = false; for (int32 V : Vertices) bConflict |= Used[V].Contains(Color);
-			if (!bConflict) break;
+			Taken = 0;
+			for (int32 V : Vertices) if (Used[V].IsValidIndex(Word)) Taken |= Used[V][Word];
+			if (Taken != MAX_uint64) break;
 		}
-		C.Color = Color; NumColors = FMath::Max(NumColors, Color + 1);
-		for (int32 V : Vertices) Used[V].Add(Color);
+		const int32 Bit = int32(FMath::CountTrailingZeros64(~Taken));
+		C.Color = Word * 64 + Bit;
+		NumColors = FMath::Max(NumColors, C.Color + 1);
+		for (int32 V : Vertices)
+		{
+			if (Used[V].Num() <= Word) Used[V].SetNumZeroed(Word + 1);
+			Used[V][Word] |= uint64(1) << Bit;
+		}
 	}
 	Constraints.StableSort([](const TConstraint& A, const TConstraint& B) { return A.Color < B.Color; });
 	Offsets.Init(0, NumColors + 1);
@@ -408,10 +412,9 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		if (Out.Particles[T.X].Group != Out.Particles[T.Y].Group || Out.Particles[T.X].Group != Out.Particles[T.Z].Group) continue;
 		if (T.X == T.Y || T.Y == T.Z || T.Z == T.X || FVector3f::CrossProduct(Out.Particles[T.Y].Position - Out.Particles[T.X].Position, Out.Particles[T.Z].Position - Out.Particles[T.X].Position).SizeSquared() <= SMALL_NUMBER)
 		{ ++Out.DegenerateTriangles; continue; }
-		int32 Sorted[3] = { T.X, T.Y, T.Z }; if (Sorted[0] > Sorted[1]) Swap(Sorted[0], Sorted[1]); if (Sorted[1] > Sorted[2]) Swap(Sorted[1], Sorted[2]); if (Sorted[0] > Sorted[1]) Swap(Sorted[0], Sorted[1]);
-		const FIntVector FaceKey(Sorted[0], Sorted[1], Sorted[2]);
-		if (UniqueFaces.Contains(FaceKey)) { ++Out.DegenerateTriangles; continue; }
-		UniqueFaces.Add(FaceKey); Out.Triangles.Add(T);
+		const FIntVector UniqueKey = FaceKey(T);
+		if (UniqueFaces.Contains(UniqueKey)) { ++Out.DegenerateTriangles; continue; }
+		UniqueFaces.Add(UniqueKey); Out.Triangles.Add(T);
 		for (int32 K = 0; K < 3; ++K)
 		{
 			const int32 A = T[K], B = T[(K + 1) % 3]; const uint64 Key = EdgeKey(A, B);
@@ -454,10 +457,8 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 				continue;
 			}
 			FChiffonBendConstraint B; B.A = E.A; B.B = E.B; B.C = E.Opposite[E.Forward[0] ? 0 : 1]; B.D = E.Opposite[E.Forward[0] ? 1 : 0];
-			const FVector3f APos = Out.Particles[B.A].Position, BPos = Out.Particles[B.B].Position;
-			const FVector3f N0 = FVector3f::CrossProduct(BPos - APos, Out.Particles[B.C].Position - APos).GetSafeNormal();
-			const FVector3f N1 = FVector3f::CrossProduct(Out.Particles[B.D].Position - APos, BPos - APos).GetSafeNormal();
-			B.RestAngle = FMath::Atan2(FVector3f::DotProduct((BPos - APos).GetSafeNormal(), FVector3f::CrossProduct(N0, N1)), FMath::Clamp(FVector3f::DotProduct(N0, N1), -1.0f, 1.0f)); Out.Bends.Add(B);
+			B.RestAngle = BendRestAngle(Out.Particles[B.A].Position, Out.Particles[B.B].Position, Out.Particles[B.C].Position, Out.Particles[B.D].Position);
+			Out.Bends.Add(B);
 		}
 		else
 		{
@@ -912,8 +913,8 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		}
 		UE_LOG(LogChiffonCook, Display, TEXT("Tethers total=%d"), Tethers);
 	}
-	ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B}; });
-	ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B, C.C, C.D}; });
+	ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B}; });
+	ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B, C.C, C.D}; });
 	// Independent seam invariant: each positional component/group must map to one particle.
 	for (int32 I = 0; I < N; ++I) if (Groups[I] != INDEX_NONE)
 		if (Out.RenderToParticle[I] != ParticleMap[(uint64(uint32(Groups[I])) << 32) | uint32(Geometry.Find(I))])
@@ -925,8 +926,8 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		const FChiffonCookedData Unreduced = bRemesh ? Out : FChiffonCookedData();
 		if (!BuildChiffonProxy(Out, Settings, Error)) return false;
 		if (bRemesh && !BuildChiffonRemesh(Out, Unreduced, Settings, Error)) return false;
-		ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B}; });
-		ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B, C.C, C.D}; });
+		ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B}; });
+		ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B, C.C, C.D}; });
 	}
 	if (!Validate(Out, Error)) return false;
 	UE_LOG(LogChiffonCook, Display, TEXT("M2 cook: render=%d particles=%d triangles=%d distances=%d bends=%d distanceColors=%d bendColors=%d degenerate=%d weldMisses=0"),
@@ -1005,8 +1006,8 @@ bool FChiffonCooker::Validate(const FChiffonCookedData& Data, FString& Error)
 		}
 		return true;
 	};
-	if (!CheckColors(Data.Distances, Data.DistanceColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B}; }) ||
-		!CheckColors(Data.Bends, Data.BendColorOffsets, [](const auto& C) { return TArray<int32>{C.A, C.B, C.C, C.D}; }))
+	if (!CheckColors(Data.Distances, Data.DistanceColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B}; }) ||
+		!CheckColors(Data.Bends, Data.BendColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B, C.C, C.D}; }))
 	{ Error = TEXT("Constraint coloring/index validation failed"); return false; }
 	for (const auto& C : Data.Distances) if (!FMath::IsFinite(C.RestLength) || C.RestLength <= 0) { Error = TEXT("Invalid rest length"); return false; }
 	for (const auto& C : Data.Bends) if (!FMath::IsFinite(C.RestAngle)) { Error = TEXT("Invalid rest angle"); return false; }
@@ -1027,7 +1028,8 @@ bool FChiffonCooker::ResolvePaint(const FChiffonCookMesh& Mesh, const FChiffonMa
 	TMap<FIntVector, TArray<int32>> Cells;
 	for (int32 I = 0; I < Count; ++I) Cells.FindOrAdd(CellOf(Layer.PaintPositions[I])).Add(I);
 	Out.Init(1.0f, N);
-	for (int32 I = 0; I < N; ++I)
+	std::atomic<int32> Unmatched = 0;
+	ParallelFor(N, [&](int32 I)
 	{
 		const FVector3f P = Mesh.Vertices[I].Position; const FIntVector Center = CellOf(P);
 		float Best = MaxDistance * MaxDistance; int32 Nearest = INDEX_NONE;
@@ -1039,8 +1041,9 @@ bool FChiffonCooker::ResolvePaint(const FChiffonCookMesh& Mesh, const FChiffonMa
 					if (Distance <= Best) { Best = Distance; Nearest = J; }
 				}
 		if (Nearest != INDEX_NONE) Out[I] = Layer.PaintValues[Nearest];
-		else if (Mesh.Vertices[I].bEnabled) ++OutUnmatched;
-	}
+		else if (Mesh.Vertices[I].bEnabled) ++Unmatched;
+	});
+	OutUnmatched = Unmatched;
 	return true;
 }
 

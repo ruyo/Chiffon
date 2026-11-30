@@ -89,9 +89,10 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	for (const UChiffonSetting* Setting : Deformer.Settings)
 	{
 		const int32 Group = Frame.MotionGroups.Num();
-		if (Setting->IsFollower())
+		if (!Setting->IsSimulated())
 		{
-			// Keep card indices stable without scheduling any work for this slot.
+			// Keep card indices stable without scheduling any work for this slot: a card that is off must not
+			// raise the substep count or turn on contact passes for the others.
 			Frame.CollisionRules.AddZeroed(GroupCount + 2);
 			Frame.MotionGroups.Emplace(0, 0, 0, 0);
 			Frame.SolverGroups.Emplace(0, 0, 0, 0);
@@ -191,7 +192,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		Binding.Rules[0] = Deformer.bAllowUnsimulatedMeshCollision && Setting->bCollideWithBodySections;
 		Binding.Rules[Group + 1] = bSelf;
 		for (int32 Target : Setting->CollisionGroups)
-			if (Target != Group && Deformer.Settings.IsValidIndex(Target)) Binding.Rules[Target + 1] = !Deformer.Settings[Target]->IsFollower();
+			if (Target != Group && Deformer.Settings.IsValidIndex(Target)) Binding.Rules[Target + 1] = Deformer.Settings[Target]->IsSimulated();
 		Frame.CollisionRules.Append(Binding.Rules);
 		Frame.bTriangleCollision |= Binding.Rules.Contains(1u);
 		const auto* Tagged = !Setting->BodyComponentTag.IsNone() && Component.GetOwner() ?

@@ -1,4 +1,5 @@
 #include "ChiffonRemesh.h"
+#include "ChiffonCookGeometry.h"
 #include "ChiffonCookCache.h"
 #include "ChiffonSetting.h"
 #include "DynamicMesh/DynamicMesh3.h"
@@ -11,33 +12,12 @@
 DEFINE_LOG_CATEGORY_STATIC(LogChiffonRemesh, Log, All);
 
 using namespace UE::Geometry;
+using ChiffonCook::ClosestWeights;
+using ChiffonCook::EdgeKey;
+using ChiffonCook::FHingeBuilder;
 
 namespace
 {
-uint64 EdgeKey(int32 A, int32 B) { return (uint64(uint32(FMath::Min(A, B))) << 32) | uint32(FMath::Max(A, B)); }
-
-/** Barycentric weights of the point of triangle ABC closest to P. */
-FVector3f ClosestWeights(const FVector3f& P, const FVector3f& A, const FVector3f& B, const FVector3f& C)
-{
-	const FVector3f AB = B - A, AC = C - A, AP = P - A;
-	const float D1 = FVector3f::DotProduct(AB, AP), D2 = FVector3f::DotProduct(AC, AP);
-	if (D1 <= 0 && D2 <= 0) return FVector3f(1, 0, 0);
-	const FVector3f BP = P - B;
-	const float D3 = FVector3f::DotProduct(AB, BP), D4 = FVector3f::DotProduct(AC, BP);
-	if (D3 >= 0 && D4 <= D3) return FVector3f(0, 1, 0);
-	const float VC = D1 * D4 - D3 * D2;
-	if (VC <= 0 && D1 >= 0 && D3 <= 0) { const float V = D1 / (D1 - D3); return FVector3f(1 - V, V, 0); }
-	const FVector3f CP = P - C;
-	const float D5 = FVector3f::DotProduct(AB, CP), D6 = FVector3f::DotProduct(AC, CP);
-	if (D6 >= 0 && D5 <= D6) return FVector3f(0, 0, 1);
-	const float VB = D5 * D2 - D1 * D6;
-	if (VB <= 0 && D2 >= 0 && D6 <= 0) { const float W = D2 / (D2 - D6); return FVector3f(1 - W, 0, W); }
-	const float VA = D3 * D6 - D5 * D4;
-	if (VA <= 0 && D4 - D3 >= 0 && D5 - D6 >= 0) { const float W = (D4 - D3) / ((D4 - D3) + (D5 - D6)); return FVector3f(0, 1 - W, W); }
-	const float Den = 1.f / FMath::Max(VA + VB + VC, 1.e-20f);
-	return FVector3f(1 - (VB + VC) * Den, VB * Den, VC * Den);
-}
-
 /** Along the first edge, across it, along the normal: the frame the shaders build from the same three points. */
 bool TriangleFrame(const FVector3f& A, const FVector3f& B, const FVector3f& C, FVector3f& E, FVector3f& Across, FVector3f& N)
 {
@@ -549,29 +529,10 @@ bool BuildChiffonRemesh(FChiffonCookedData& Data, const FChiffonCookedData& Sour
 		Bends.Add(Kept);
 	}
 	{
-		struct FHinge { int32 A, B; TArray<int32> Opposite; TArray<bool> Forward; };
-		TMap<uint64, FHinge> Hinges;
+		FHingeBuilder Hinges;
 		for (int32 G = 0; G < Settings.Num(); ++G) if (Remesh[G]) for (const FIntVector& Tri : Built[G].Triangles)
-		{
-			const FIntVector T(Base[G] + Tri.X, Base[G] + Tri.Y, Base[G] + Tri.Z);
-			for (int32 K = 0; K < 3; ++K)
-			{
-				const int32 A = T[K], B = T[(K + 1) % 3]; FHinge& H = Hinges.FindOrAdd(EdgeKey(A, B)); H.A = FMath::Min(A, B); H.B = FMath::Max(A, B);
-				H.Opposite.Add(T[(K + 2) % 3]); H.Forward.Add(A == H.A);
-			}
-		}
-		TArray<uint64> Order; Hinges.GetKeys(Order); Order.Sort();
-		for (uint64 K : Order)
-		{
-			const FHinge& H = Hinges[K];
-			if (H.Opposite.Num() != 2 || H.Forward[0] == H.Forward[1]) continue;
-			FChiffonBendConstraint C; C.A = H.A; C.B = H.B; C.C = H.Opposite[H.Forward[0] ? 0 : 1]; C.D = H.Opposite[H.Forward[0] ? 1 : 0];
-			const FVector3f A = Particles[C.A].Position, B = Particles[C.B].Position;
-			const FVector3f N0 = FVector3f::CrossProduct(B - A, Particles[C.C].Position - A).GetSafeNormal();
-			const FVector3f N1 = FVector3f::CrossProduct(Particles[C.D].Position - A, B - A).GetSafeNormal();
-			C.RestAngle = FMath::Atan2(FVector3f::DotProduct((B - A).GetSafeNormal(), FVector3f::CrossProduct(N0, N1)), FMath::Clamp(FVector3f::DotProduct(N0, N1), -1.f, 1.f));
-			Bends.Add(C);
-		}
+			Hinges.Add(FIntVector(Base[G] + Tri.X, Base[G] + Tri.Y, Base[G] + Tri.Z));
+		Hinges.AppendBends(Particles, Bends);
 	}
 
 	// Tethers move with their anchor's successor and grow by both moves, so the limit never gets tighter:

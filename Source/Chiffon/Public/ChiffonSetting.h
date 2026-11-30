@@ -200,6 +200,8 @@ public:
 	EChiffonCardMode Mode = EChiffonCardMode::Simulate;
 
 	bool IsFollower() const { return Mode == EChiffonCardMode::Follow; }
+	/** False for cards that own no particles: turned off, or following another card. */
+	bool IsSimulated() const { return bEnabled && !IsFollower(); }
 	/** Reduction on, by collapsing edges or by remeshing. */
 	bool CollapsesMesh() const { return bEnableReduction && ReductionMethod == EChiffonReductionMethod::Collapse; }
 	bool RemeshesMesh() const { return bEnableReduction && ReductionMethod == EChiffonReductionMethod::Remesh; }

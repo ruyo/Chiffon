@@ -41,7 +41,9 @@ class FChiffonSkinningCS : public FGlobalShader
 	class FIndex16 : SHADER_PERMUTATION_BOOL("GPUSKIN_BONE_INDEX_UINT16");
 	class FWeight16 : SHADER_PERMUTATION_BOOL("GPUSKIN_BONE_WEIGHTS_UINT16");
 	class FSeparateSkin : SHADER_PERMUTATION_BOOL("CHIFFON_SEPARATE_PHYSICS_SKIN");
-	using FPermutationDomain = TShaderPermutationDomain<FUnlimited, FIndex16, FWeight16, FSeparateSkin>;
+	/** Also skins last frame's pose, which only chiffon.ValidateReadback reads. The engine keeps the previous render positions itself. */
+	class FPreviousSkin : SHADER_PERMUTATION_BOOL("CHIFFON_PREVIOUS_SKIN");
+	using FPermutationDomain = TShaderPermutationDomain<FUnlimited, FIndex16, FWeight16, FSeparateSkin, FPreviousSkin>;
 
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER(uint32, BaseVertex)
@@ -69,6 +71,9 @@ class FChiffonSkinningCS : public FGlobalShader
 
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
 	{
+#if UE_BUILD_SHIPPING
+		if (FPermutationDomain(Parameters.PermutationId).Get<FPreviousSkin>()) return false;
+#endif
 		return SupportsChiffonShaders(Parameters.Platform);
 	}
 };
@@ -440,18 +445,15 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	}
 	// Validate every section before binding outputs: never publish partially skinned buffers.
 	TArray<FRHIShaderResourceView*> Bones;
-	TArray<FRHIShaderResourceView*> PreviousBones;
 	for (int32 SectionIndex = 0; SectionIndex < LOD.RenderSections.Num(); ++SectionIndex)
 	{
 		const FSkelMeshRenderSection& Section = LOD.RenderSections[SectionIndex];
 		FRHIShaderResourceView* BoneSRV = FSkeletalMeshDeformerHelpers::GetBoneBufferForReading(Mesh, LODIndex, SectionIndex, false);
-		FRHIShaderResourceView* PreviousBoneSRV = FSkeletalMeshDeformerHelpers::GetBoneBufferForReading(Mesh, LODIndex, SectionIndex, true);
 		if (Section.NumVertices && !Section.bDisabled && !BoneSRV)
 		{
 			return false;
 		}
 		Bones.Add(BoneSRV);
-		PreviousBones.Add(PreviousBoneSRV ? PreviousBoneSRV : BoneSRV);
 	}
 	if (FSkeletalMeshDeformerHelpers::GetIndexOfFirstAvailableSection(Mesh, LODIndex) == INDEX_NONE)
 	{
@@ -544,17 +546,20 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	if (bReset)
 	{
 		State.ParticlePositions.SafeRelease();
-		State.PreviousParticlePositions.SafeRelease();
 		const FRDGBufferDesc Desc = FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), VertexCount);
 		State.ParticlePositions = GraphBuilder.ConvertToExternalBuffer(GraphBuilder.CreateBuffer(Desc, TEXT("Chiffon.Particles")));
-		State.PreviousParticlePositions = GraphBuilder.ConvertToExternalBuffer(GraphBuilder.CreateBuffer(Desc, TEXT("Chiffon.PreviousParticles")));
 		State.VertexCount = VertexCount;
 		State.LODIndex = LODIndex;
 		State.MeshIdentity = Mesh;
 		UE_LOG(LogChiffon, Display, TEXT("Allocated M1 state: vertices=%u LOD=%d"), VertexCount, LODIndex);
 	}
 	FRDGBufferRef Particles = GraphBuilder.RegisterExternalBuffer(State.ParticlePositions);
-	FRDGBufferRef PreviousParticles = GraphBuilder.RegisterExternalBuffer(State.PreviousParticlePositions);
+	FRDGBufferRef PreviousParticles = nullptr;
+#if !UE_BUILD_SHIPPING
+	const int32 ReadbackRequest = CVarValidateReadback.GetValueOnRenderThread();
+	const bool bValidateReadback = ReadbackRequest > 0 && ReadbackRequest != State.ValidationRequest && !State.PositionReadback;
+	if (bValidateReadback) PreviousParticles = GraphBuilder.CreateBuffer(Particles->Desc, TEXT("Chiffon.PreviousParticles"));
+#endif
 	FRDGExternalAccessQueue ExternalAccessQueue;
 	FRDGBufferRef OutputPosition = FSkeletalMeshDeformerHelpers::AllocateVertexFactoryPositionBuffer(
 		GraphBuilder, ExternalAccessQueue, Mesh, LODIndex, TEXT("Chiffon.Position"));
@@ -584,7 +589,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		State.Recording[Slot].Position && State.Recording[Slot].Tangent;
 #endif
 	FRHIShaderResourceView* Morph = FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, false);
-	FRHIShaderResourceView* PreviousMorph = FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, true);
+	FRHIShaderResourceView* PreviousMorph = PreviousParticles ? FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, true) : nullptr;
 	const bool bOff = !Work.Frame.bUseMorphTargets;
 	const FChiffonEarlyDecision Early(State, Work.Frame, Weights, Positions, bReset);
 	const auto& Job = Work.Frame.CpuJob;
@@ -619,6 +624,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	FRDGBufferRef PhysicsSkin = bSeparateSkin ? GraphBuilder.CreateBuffer(Particles->Desc, TEXT("Chiffon.UnmorphedSkin")) : Particles;
 	FChiffonSkinningCS::FPermutationDomain Permutation;
 	Permutation.Set<FChiffonSkinningCS::FSeparateSkin>(bSeparateSkin);
+	Permutation.Set<FChiffonSkinningCS::FPreviousSkin>(PreviousParticles != nullptr);
 	Permutation.Set<FChiffonSkinningCS::FUnlimited>(bUnlimited);
 	Permutation.Set<FChiffonSkinningCS::FIndex16>(Weights.bUse16BitBoneIndex);
 	Permutation.Set<FChiffonSkinningCS::FWeight16>(Weights.bUse16BitBoneWeight);
@@ -641,26 +647,29 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		Parameters->HasPreviousMorph = PreviousMorph ? 1 : 0;
 		Parameters->ResetHistory = bReset ? 1 : 0;
 		Parameters->BoneMatrices = Bones[SectionIndex];
-		Parameters->PreviousBoneMatrices = PreviousBones[SectionIndex];
+		if (PreviousParticles)
+		{
+			FRHIShaderResourceView* PreviousBones = FSkeletalMeshDeformerHelpers::GetBoneBufferForReading(Mesh, LODIndex, SectionIndex, true);
+			Parameters->PreviousBoneMatrices = PreviousBones ? PreviousBones : Bones[SectionIndex];
+			Parameters->PreviousMorphInput = PreviousMorph ? PreviousMorph : Positions;
+			Parameters->PreviousParticlePositions = GraphBuilder.CreateUAV(PreviousParticles);
+		}
 		Parameters->InputWeightStream = Weights.InputWeightStreamSRV;
 		Parameters->InputWeightLookupStream = bUnlimited ? Weights.InputWeightLookupStreamSRV : Weights.InputWeightStreamSRV;
 		Parameters->PositionInput = Positions;
 		Parameters->TangentInput = Tangents;
 		Parameters->MorphInput = Morph ? Morph : Positions;
-		Parameters->PreviousMorphInput = PreviousMorph ? PreviousMorph : Positions;
 		Parameters->OutputPositions = GraphBuilder.CreateUAV(OutputPosition, PF_R32_FLOAT);
 		Parameters->OutputTangents = GraphBuilder.CreateUAV(OutputTangent, PF_R16G16B16A16_SNORM);
 		Parameters->ParticlePositions = GraphBuilder.CreateUAV(Particles);
 		if (bSeparateSkin) Parameters->UnmorphedSkin = GraphBuilder.CreateUAV(PhysicsSkin);
-		Parameters->PreviousParticlePositions = GraphBuilder.CreateUAV(PreviousParticles);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.Section %d", SectionIndex), PassFlags,
 			Shader, Parameters, FIntVector(FMath::DivideAndRoundUp(Section.NumVertices, ThreadGroupSize), 1, 1));
 	}
 	#if !UE_BUILD_SHIPPING
-	const int32 Request = CVarValidateReadback.GetValueOnRenderThread();
-	if (Request > 0 && Request != State.ValidationRequest && !State.PositionReadback)
+	if (bValidateReadback)
 	{
-		State.ValidationRequest = Request;
+		State.ValidationRequest = ReadbackRequest;
 		State.ReadbackVertexCount = VertexCount;
 		State.PositionReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.ValidationCurrent"));
 		State.PreviousReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.ValidationPrevious"));
@@ -1096,7 +1105,7 @@ void EnqueueChiffonSkinning(FSceneInterface* Scene, FPrimitiveComponentId Compon
 	}
 	{
 		ENQUEUE_RENDER_COMMAND(ChiffonEnqueue)(
-			[Worker, ComponentId, State, DeltaSeconds, Frame = MoveTemp(Frame), Fallback = MoveTemp(Fallback)](FRHICommandListImmediate& RHICmdList)
+			[Worker, ComponentId, State, DeltaSeconds, Frame = MoveTemp(Frame), Fallback = MoveTemp(Fallback)](FRHICommandListImmediate& RHICmdList) mutable
 			{
 				if (State->bReleased)
 				{
@@ -1110,12 +1119,12 @@ void EnqueueChiffonSkinning(FSceneInterface* Scene, FPrimitiveComponentId Compon
 					{
 						Work.ComponentId = ComponentId;
 						Work.DeltaSeconds = DeltaSeconds;
-						Work.Frame = Frame;
-						Work.Fallback = Fallback;
+						Work.Frame = MoveTemp(Frame);
+						Work.Fallback = MoveTemp(Fallback);
 						return;
 					}
 				}
-				Worker->Pending.Add({ComponentId, DeltaSeconds, Frame, State, Fallback});
+				Worker->Pending.Add({ComponentId, DeltaSeconds, MoveTemp(Frame), State, MoveTemp(Fallback)});
 			});
 	}
 }

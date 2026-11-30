@@ -1,0 +1,482 @@
+#include "ChiffonSettingEditorPrivate.h"
+
+#define LOCTEXT_NAMESPACE "ChiffonSettingEditor"
+
+void FChiffonSettingEditor::SetView(EChiffonMaskView NewView)
+{
+	if (bStroking) EndStroke();
+	if (View != NewView) PerformanceHistory.Reset();
+	View = NewView;
+	ClearHover();
+	if (View == EChiffonMaskView::Layer)
+	{
+		// The layer's own value is computed on demand.
+		SoloLayer = SoloLayer == INDEX_NONE ? SelectedLayer : SoloLayer;
+		RefreshMask();
+		return;
+	}
+	UpdateMotionPreview(false);
+	RebuildOverlayColors();
+}
+
+void FChiffonSettingEditor::RebuildOverlayColors()
+{
+	if (PreviewComponent)
+	{
+		PreviewComponent->SetVisibility(View == EChiffonMaskView::Model || !bMeshValid || IsMotionPreview());
+	}
+	OverlayComponent->SetVisibility(bMeshValid && View != EChiffonMaskView::Model && !IsMotionPreview());
+	RedrawPreview();
+	// The model view hides the overlay; every switch to a mask view comes back here.
+	if (!bMeshValid || View == EChiffonMaskView::Model)
+	{
+		return;
+	}
+	const FLinearColor Unsimulated(0.18f, 0.18f, 0.18f);
+	const int32 NumVertices = CookMesh.Vertices.Num();
+	OverlayColors.SetNum(NumVertices);
+	for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
+	{
+		const bool bSelected = bPreviewValid && Preview.Selected[Vertex];
+		FLinearColor Color = Unsimulated;
+		switch (View)
+		{
+		case EChiffonMaskView::FinalMask:
+			Color = bSelected ? MaskColor(Preview.Final[Vertex]) : Unsimulated;
+			break;
+		case EChiffonMaskView::PresetMask:
+			Color = bSelected ? MaskColor(Preview.Preset[Vertex]) : Unsimulated;
+			break;
+		case EChiffonMaskView::Layer:
+		{
+			// A painted layer is read directly, so strokes show at once.
+			const FChiffonMaskLayer* Solo = Setting && Setting->MaskLayers.IsValidIndex(SoloLayer) ? &Setting->MaskLayers[SoloLayer] : nullptr;
+			float Value = bPreviewValid && Preview.Solo.IsValidIndex(Vertex) ? Preview.Solo[Vertex] : 1.0f;
+			if (Solo && Solo->Source == EChiffonMaskSource::VertexColor && Solo->PaintValues.Num() == NumVertices)
+			{
+				Value = Solo->bInvert ? 1.0f - Solo->PaintValues[Vertex] : Solo->PaintValues[Vertex];
+			}
+			Color = MaskColor(Value) * (bSelected ? 1.0f : 0.45f);
+			break;
+		}
+		case EChiffonMaskView::Selection:
+			Color = !bSelected ? Unsimulated : Preview.Unpinned[Vertex] ? FLinearColor(0.9f, 0.08f, 0.08f) : FLinearColor(1.0f, 0.55f, 0.1f);
+			break;
+		case EChiffonMaskView::SkinWeight:
+			Color = bPreviewValid && Preview.SkinWeight[Vertex] >= 0.0f ? MaskColor(Preview.SkinWeight[Vertex]) : Unsimulated;
+			break;
+		default:
+			break;
+		}
+		if (HighlightBone != INDEX_NONE)
+		{
+			float Weight = 0.0f;
+			for (const TPair<int32, float>& Pair : CookMesh.Vertices[Vertex].Weights)
+			{
+				if (Pair.Key == HighlightBone)
+				{
+					Weight += Pair.Value;
+				}
+			}
+			Color = FMath::Lerp(Color * 0.7f, FLinearColor(0.1f, 0.9f, 1.0f), Weight > 0.0f ? 0.35f + 0.65f * FMath::Min(Weight, 1.0f) : 0.0f);
+		}
+		OverlayColors[Vertex] = Color;
+		OverlayColors[Vertex].A = 1.0f;
+	}
+	const TArray<FVector2D> NoUV;
+	const TArray<FProcMeshTangent> NoTangents;
+	if (!bOverlayCreated)
+	{
+		TArray<int32> Indices;
+		Indices.Reserve(CookMesh.Triangles.Num() * 3);
+		for (const FIntVector& Triangle : CookMesh.Triangles)
+		{
+			Indices.Append({ Triangle.X, Triangle.Y, Triangle.Z });
+		}
+		OverlayComponent->CreateMeshSection_LinearColor(0, OverlayPositions, Indices, OverlayNormals, NoUV, OverlayColors, NoTangents, false, false);
+		bOverlayCreated = true;
+	}
+	else
+	{
+		OverlayComponent->UpdateMeshSection_LinearColor(0, OverlayPositions, OverlayNormals, NoUV, OverlayColors, NoTangents, false);
+	}
+}
+
+void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
+{
+	if (bPreviewValid && Setting && Setting->IsFollower() && View == EChiffonMaskView::Selection)
+	{
+		for (const auto& Binding : Preview.FollowBindings)
+		{
+			const auto& V = Binding.Vertices;
+			if (V.Y == INDEX_NONE)
+			{
+				PDI->DrawPoint(OverlayPositions[V.X], FLinearColor::Red, 4, SDPG_Foreground);
+				continue;
+			}
+			const FVector& A = OverlayPositions[V.Y];
+			const FVector& B = OverlayPositions[V.Z];
+			const FVector& C = OverlayPositions[V.W];
+			const FVector Closest = A + (B - A) * Binding.Coordinates.X + (C - A) * Binding.Coordinates.Y;
+			PDI->DrawLine(OverlayPositions[V.X], Closest, FLinearColor::Green, SDPG_Foreground);
+			PDI->DrawLine(A, B, FLinearColor::Yellow, SDPG_Foreground);
+			PDI->DrawLine(B, C, FLinearColor::Yellow, SDPG_Foreground);
+			PDI->DrawLine(C, A, FLinearColor::Yellow, SDPG_Foreground);
+		}
+	}
+	if (ActiveTab == 3 && bShowPhysicsAsset)
+	{
+		DrawCollisionShapes(PDI);
+	}
+	if (bHover && IsPaintEnabled())
+	{
+		FVector AxisX, AxisY;
+		HoverNormal.FindBestAxisVectors(AxisX, AxisY);
+		const FLinearColor Color = bStrokeInvert && bStroking ? MaskColor(1.0f - BrushValue) : MaskColor(BrushValue);
+		DrawCircle(PDI, HoverPoint, AxisX, AxisY, FLinearColor::White, BrushRadius, 48, SDPG_Foreground, 1.5f);
+		DrawCircle(PDI, HoverPoint, AxisX, AxisY, Color, BrushRadius * 0.5f, 32, SDPG_Foreground, 1.0f);
+	}
+}
+
+void FChiffonSettingEditor::RedrawPreview()
+{
+	if (const TSharedPtr<FChiffonSettingViewportClient> Client = Viewport ? Viewport->GetClient() : nullptr)
+	{
+		Client->Invalidate();
+	}
+}
+
+bool FChiffonSettingEditor::IsMotionPreview() const
+{
+	return View == EChiffonMaskView::Model &&
+		(ClothPreview != EChiffonClothPreview::Off || (!bReferencePose && PreviewAnimation != nullptr) || SwayAmplitude > 0.0f);
+}
+
+void FChiffonSettingEditor::SetMotionPreview(EChiffonClothPreview NewMode, UAnimationAsset* NewAnimation, float NewSwayAmplitude, float NewAnimationSpeed)
+{
+	AnimationSpeed = FMath::Clamp(NewAnimationSpeed, 0.05f, 3.0f);
+	ClothPreview = NewMode;
+	if (NewMode != EChiffonClothPreview::SideBySide)
+	{
+		bClothInNormalView = NewMode == EChiffonClothPreview::Simulated;
+	}
+	const bool bAnimationChanged = PreviewAnimation != NewAnimation;
+	PreviewAnimation = NewAnimation;
+	bReferencePose = NewAnimation == nullptr;
+	SwayAmplitude = FMath::Max(0.0f, NewSwayAmplitude);
+	if (bAnimationChanged) bAnimationPlaying = true;
+	SetView(EChiffonMaskView::Model);
+	if (bAnimationChanged) RestartPreviewAnimation();
+	else ResetCloth();
+}
+
+FVector FChiffonSettingEditor::GetScreenRight() const
+{
+	if (const TSharedPtr<FChiffonSettingViewportClient> Client = Viewport ? Viewport->GetClient() : nullptr)
+	{
+		return FRotationMatrix(FRotator(0.0, Client->GetViewRotation().Yaw, 0.0)).GetUnitAxis(EAxis::Y);
+	}
+	return FVector::RightVector;
+}
+
+void FChiffonSettingEditor::UpdateMotionPreview(bool bRebuildOverlay)
+{
+	if (!PreviewComponent || !CompareComponent || !Deformer)
+	{
+		return;
+	}
+	if (!PreviewComponent->GetSkinnedAsset())
+	{
+		CompareComponent->SetVisibility(false);
+		RedrawPreview();
+		return;
+	}
+
+	if (ClothPreview != EChiffonClothPreview::Off) PreviewGuardWarning = FText::GetEmpty();
+	PreviewGuard.Reset();
+	GuardSource.Reset();
+
+	// Animation: single-node playback of the chosen asset, or the reference pose.
+	UAnimSingleNodeInstance* Single = PreviewComponent->GetSingleNodeInstance();
+	if (!Single || Single->GetCurrentAsset() != PreviewAnimation)
+	{
+		PreviewComponent->PlayAnimation(PreviewAnimation, true);
+		Single = PreviewComponent->GetSingleNodeInstance();
+	}
+	UpdatePreviewPlayback();
+
+	// Cloth: the character's own deformer runs on the preview.
+	const bool bCanSimulate = Cache && Cache->Mesh == Mesh && Cache->LOD == LOD && !Cache->BuiltSettings.IsEmpty();
+	const bool bSimulate = View == EChiffonMaskView::Model && bCanSimulate && ClothPreview != EChiffonClothPreview::Off;
+	if (bSimulate)
+	{
+		if (DeformerState != 1 || DeformerMesh != Mesh)
+		{
+			PreviewComponent->SetMeshDeformer(Deformer);
+			DeformerState = 1;
+		}
+	}
+	else if (DeformerState != 0 || DeformerMesh != Mesh)
+	{
+		// Explicitly none, so a default deformer on the mesh asset does not run either.
+		PreviewComponent->SetMeshDeformer(nullptr);
+		CompareComponent->SetMeshDeformer(nullptr);
+		DeformerState = 0;
+	}
+	DeformerMesh = Mesh;
+	if (!bWasMotionPreview && IsMotionPreview()) ClearHover();
+	bWasMotionPreview = IsMotionPreview();
+
+	// Side by side: a plain copy following the same pose; simulated on the screen-right, plain on the screen-left.
+	const bool bCompare = View == EChiffonMaskView::Model && ClothPreview == EChiffonClothPreview::SideBySide;
+	CompareComponent->SetVisibility(bCompare);
+	CompareComponent->SetLeaderPoseComponent(bCompare ? PreviewComponent.Get() : nullptr);
+	CompareOffset = FVector::ZeroVector;
+	if (bCompare)
+	{
+		const FVector Right = GetScreenRight();
+		const FVector Extent = Mesh->GetBounds().BoxExtent;
+		const double Width = FMath::Abs(Right.X) * Extent.X + FMath::Abs(Right.Y) * Extent.Y;
+		CompareOffset = Right * FMath::Max(Width * 1.1, 20.0);
+	}
+	SwayAxis = CompareOffset.IsNearlyZero() ? GetScreenRight() : CompareOffset.GetSafeNormal();
+	PlaceComponents();
+	if (bRebuildOverlay) RebuildOverlayColors();
+}
+
+void FChiffonSettingEditor::PlaceComponents()
+{
+	if (!PreviewComponent || !CompareComponent)
+	{
+		return;
+	}
+	const FVector Sway = View == EChiffonMaskView::Model && SwayAmplitude > 0.0f
+		? SwayAxis * (SwayAmplitude * FMath::Sin(UE_TWO_PI * SwayTime / FMath::Max(SwayPeriod, 0.1f)))
+		: FVector::ZeroVector;
+	PreviewComponent->SetWorldLocation(Sway + CompareOffset);
+	CompareComponent->SetWorldLocation(Sway - CompareOffset);
+}
+
+void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
+{
+	if (UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance())
+	{
+		Instance->SetCollectPreviewPerformance((bShowPerformance || bAutoDisableHeavyCloth) && ClothPreview != EChiffonClothPreview::Off);
+	}
+	if (Viewport && Viewport->GetClient() && !Viewport->GetClient()->IsVisible())
+	{
+		PerformanceHistory.Reset();
+		if (Comparison.Active()) StopComparison(TEXT("Preview hidden. Run comparison again."), false);
+	}
+	AdvanceComparison();
+	UpdatePreviewGuard();
+	if (RebuildDueTime > 0.0 && FPlatformTime::Seconds() >= RebuildDueTime && !bStroking && !bStrengthSliding && !(GEditor && GEditor->IsTransactionActive()))
+	{
+		RebuildPreviewCache();
+	}
+	if (IsMotionPreview() != bWasMotionPreview)
+	{
+		// Sway was turned on or off from its spin box: switch between the mask overlay and the posed model.
+		UpdateMotionPreview();
+	}
+	if (View == EChiffonMaskView::Model && !Comparison.Active() && bAnimationPlaying && !bAnimationScrubbing && SwayAmplitude > 0.0f)
+	{
+		SwayTime += DeltaSeconds;
+	}
+	if (UAnimSingleNodeInstance* Single = PreviewAnimation && PreviewComponent ? PreviewComponent->GetSingleNodeInstance() : nullptr)
+	{
+		// Follows the speed spin box while it is dragged.
+		Single->SetPlayRate(AnimationSpeed);
+	}
+	PlaceComponents();
+}
+
+float FChiffonSettingEditor::GetPreviewFOV() const
+{
+	const auto Client = Viewport ? Viewport->GetClient() : nullptr;
+	return Client ? Client->ViewFOV : 45.0f;
+}
+
+void FChiffonSettingEditor::SetPreviewFOV(float Degrees)
+{
+	if (const auto Client = Viewport ? Viewport->GetClient() : nullptr)
+	{
+		Client->ViewFOV = Client->FOVAngle = Degrees;
+		Client->Invalidate();
+	}
+}
+
+void FChiffonSettingEditor::ResetCloth()
+{
+	if (PreviewComponent && DeformerState == 1)
+	{
+		// A new deformer instance starts again from the skinned pose.
+		PreviewComponent->SetMeshDeformer(Deformer);
+	}
+	RedrawPreview();
+}
+
+void FChiffonSettingEditor::DrawHud(FCanvas& Canvas)
+{
+	const UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
+	if (!Font)
+	{
+		return;
+	}
+	double Y = 36.0;
+	auto Line = [&](const FText& Text)
+	{
+		Canvas.DrawShadowedString(10.0, Y, Text.ToString(), Font, FLinearColor::White);
+		Y += 16.0;
+	};
+	if (bShowPerformance && View == EChiffonMaskView::Model)
+	{
+		UpdatePerformanceHistory();
+		TArray<FString> Lines;
+		GetPerformanceText().ToString().ParseIntoArrayLines(Lines);
+		for (const FString& Text : Lines) Line(FText::FromString(Text));
+		Y += DrawPerformanceGraph(Canvas, Y + 4.0, Font);
+		Y += DrawComparison(Canvas, Y + 6.0, Font);
+		Y += 8.0;
+	}
+	if (bPreviewValid && Setting && !Setting->IsFollower() && Preview.Selected.IsValidIndex(HoverVertex))
+	{
+		FNumberFormattingOptions Format;
+		Format.MinimumFractionalDigits = 2;
+		Format.MaximumFractionalDigits = 2;
+		const float Weight = Preview.SkinWeight[HoverVertex];
+		Line(FText::Format(LOCTEXT("HoverVertex", "Vertex {0}: {1}"), HoverVertex,
+			Preview.Selected[HoverVertex] ? LOCTEXT("Simulated", "simulated") : LOCTEXT("NotSimulated", "not simulated")));
+		Line(FText::Format(LOCTEXT("HoverMaskValues", "Final {0}   Presets {1}"),
+			FText::AsNumber(Preview.Final[HoverVertex], &Format), FText::AsNumber(Preview.Preset[HoverVertex], &Format)));
+		if (View == EChiffonMaskView::Layer && Preview.Solo.IsValidIndex(HoverVertex))
+		{
+			Line(FText::Format(LOCTEXT("HoverLayer", "Selected layer {0}"), FText::AsNumber(Preview.Solo[HoverVertex], &Format)));
+		}
+		if (Weight >= 0.0f)
+		{
+			Line(FText::Format(LOCTEXT("HoverWeight", "Skin weight {0} ({1})"), FText::AsNumber(Weight, &Format), FText::FromString(Preview.SkinWeightBones)));
+		}
+	}
+	if (IsBonePickEnabled())
+	{
+		if (CookMesh.BoneNames.IsValidIndex(HighlightBone))
+		{
+			const FName Bone = CookMesh.BoneNames[HighlightBone];
+			Line(FText::Format(Setting->SelectionBones.Contains(Bone) ? LOCTEXT("HudBoneListed", "Bone {0}: in the list (click removes it)") : LOCTEXT("HudBone", "Bone {0} (click adds it)"), FText::FromName(Bone)));
+		}
+		Line(LOCTEXT("PickHelp", "Click: add or remove the bone under the mouse   Shift: with the bones below it   Alt + drag / right drag: camera"));
+	}
+	if (View == EChiffonMaskView::Model && ClothPreview == EChiffonClothPreview::SideBySide)
+	{
+		Line(LOCTEXT("HudSideBySide", "Left: normal skinning   Right: simulated"));
+	}
+	if (IsPaintEnabled())
+	{
+		Line(LOCTEXT("PaintHelp", "Left drag: paint   Shift: opposite value   [ ]: brush size   Alt + drag / right drag: camera"));
+	}
+}
+
+void FChiffonSettingEditor::BuildHoverMesh()
+{
+	if (!CookMesh.Triangles.IsEmpty())
+	{
+		HoverMesh = MakeUnique<FHoverMesh>(OverlayPositions, CookMesh.Triangles);
+	}
+}
+
+void FChiffonSettingEditor::UpdateHover(const FVector& Origin, const FVector& Direction)
+{
+	ON_SCOPE_EXIT { UpdateBoneHighlight(); };
+	bHover = false;
+	HoverVertex = INDEX_NONE;
+	if (!HoverMesh || IsMotionPreview())
+	{
+		return;
+	}
+	const FRay3d Ray(Origin, Direction);
+	double Best;
+	int32 BestTriangle;
+	if (!HoverMesh->Tree.FindNearestHitTriangle(Ray, Best, BestTriangle))
+	{
+		return;
+	}
+	const FIntVector& Triangle = CookMesh.Triangles[BestTriangle];
+	HoverPoint = Ray.PointAt(Best);
+	const FVector3d A(CookMesh.Vertices[Triangle.X].Position), B(CookMesh.Vertices[Triangle.Y].Position), C(CookMesh.Vertices[Triangle.Z].Position);
+	HoverNormal = FVector::CrossProduct(B - A, C - A).GetSafeNormal();
+	if (FVector::DotProduct(HoverNormal, Direction) > 0.0)
+	{
+		HoverNormal = -HoverNormal;
+	}
+	double Nearest = TNumericLimits<double>::Max();
+	for (int32 Corner = 0; Corner < 3; ++Corner)
+	{
+		const double Distance = FVector::DistSquared(HoverPoint, FVector(CookMesh.Vertices[Triangle[Corner]].Position));
+		if (Distance < Nearest)
+		{
+			Nearest = Distance;
+			HoverVertex = Triangle[Corner];
+		}
+	}
+	bHover = true;
+}
+
+void FChiffonSettingEditor::ClearHover()
+{
+	bHover = false;
+	HoverVertex = INDEX_NONE;
+	UpdateBoneHighlight();
+}
+
+FText FChiffonSettingEditor::GetLegendText() const
+{
+	switch (View)
+	{
+	case EChiffonMaskView::Model:
+		return LOCTEXT("LegendModel", "The mesh with its own materials.");
+	case EChiffonMaskView::Selection:
+		if (Setting && Setting->IsFollower())
+			return LOCTEXT("FollowLegend", "Green lines connect the lining to its yellow target faces. Red points are unbound and follow the skin.");
+		return LOCTEXT("LegendSelection", "Orange: simulated. Red: simulated piece without a pinned vertex. Gray: not simulated.");
+	case EChiffonMaskView::SkinWeight:
+		return bPreviewValid && !Preview.SkinWeightBones.IsEmpty()
+			? FText::Format(LOCTEXT("LegendWeight", "Summed skin weight of {0}. Blue = 0, red = 1."), FText::FromString(Preview.SkinWeightBones))
+			: LOCTEXT("LegendWeightNone", "No bones to show. Add bones to a Skin Weight layer or to Only Vertices Weighted To.");
+	case EChiffonMaskView::Layer:
+		return LOCTEXT("LegendLayer", "One layer alone, before it is combined. Blue = pinned (0), red = free (1). Darker: not simulated.");
+	default:
+		return LOCTEXT("LegendMask", "Blue = pinned to the skin (0), red = free (1). Gray: not simulated.");
+	}
+}
+
+void FChiffonSettingEditor::DrawCollisionShapes(FPrimitiveDrawInterface* PDI) const
+{
+	const UPhysicsAsset* Asset = GetEffectivePhysicsAsset();
+	if (!Asset || !Setting || !PreviewComponent)
+	{
+		return;
+	}
+	const FLinearColor Color(0.2f, 0.9f, 1.0f);
+	for (const USkeletalBodySetup* BodySetup : Asset->SkeletalBodySetups)
+	{
+		const int32 Bone = BodySetup ? PreviewComponent->GetBoneIndex(BodySetup->BoneName) : INDEX_NONE;
+		if (Bone == INDEX_NONE || (!Setting->CollisionBones.IsEmpty() && !Setting->CollisionBones.Contains(BodySetup->BoneName)))
+		{
+			continue;
+		}
+		const FTransform BoneTransform = PreviewComponent->GetBoneTransform(Bone);
+		for (const FKSphylElem& Capsule : BodySetup->AggGeom.SphylElems)
+		{
+			const FTransform Shape = Capsule.GetTransform() * BoneTransform;
+			DrawWireCapsule(PDI, Shape.GetLocation(), Shape.GetUnitAxis(EAxis::X), Shape.GetUnitAxis(EAxis::Y), Shape.GetUnitAxis(EAxis::Z),
+				Color, Capsule.Radius, Capsule.Length * 0.5f + Capsule.Radius, 16, SDPG_Foreground, 0.5f);
+		}
+		for (const FKSphereElem& Sphere : BodySetup->AggGeom.SphereElems)
+		{
+			DrawWireSphere(PDI, BoneTransform.TransformPosition(Sphere.Center), Color, Sphere.Radius, 16, SDPG_Foreground, 0.5f);
+		}
+	}
+}
+
+#undef LOCTEXT_NAMESPACE

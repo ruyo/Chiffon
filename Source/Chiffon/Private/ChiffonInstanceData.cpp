@@ -9,7 +9,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogChiffonInstanceData, Log, All);
 
 namespace
 {
-uint32 PackClothFloat(float Value) { uint32 Bits; FMemory::Memcpy(&Bits, &Value, sizeof(Bits)); return Bits; }
 TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonDeformer& Deformer, const UChiffonCookCache& Cache)
 {
 	const FChiffonCookedData& Cook = Cache.Data;
@@ -76,9 +75,9 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 		if (!FMath::IsFinite(P.PinDistance) || P.PinDistance<0) return nullptr;
 		Out->PinDistances.Add(P.PinDistance);
 		Out->RestPositions.Add(P.Position);
-		Out->Particles.Add({uint32(P.RenderVertex), uint32(P.Group), PackClothFloat(P.Mask), PackClothFloat(P.PresetMask)});
+		Out->Particles.Add({uint32(P.RenderVertex), uint32(P.Group), FMath::AsUInt(P.Mask), FMath::AsUInt(P.PresetMask)});
 		if (P.TetherAnchor != INDEX_NONE && (!Cook.Particles.IsValidIndex(P.TetherAnchor) || Cook.Particles[P.TetherAnchor].Group != P.Group || !FMath::IsFinite(P.TetherLength))) return nullptr;
-		Out->Tethers.Emplace(P.TetherAnchor, int32(PackClothFloat(P.TetherLength)));
+		Out->Tethers.Emplace(P.TetherAnchor, int32(FMath::AsUInt(P.TetherLength)));
 	}
 	if (Cook.RenderUV.Num() != Cook.RenderToParticle.Num() && !Cook.RenderTriangles.IsEmpty()) return nullptr;
 	if (!Cook.HasRuntimeTopology(Deformer.Settings.Num()))
@@ -95,7 +94,7 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 		if (Cook.BodyWeightRanges.Num()!=Cook.BodyPositions.Num() || Cook.BodyWeights.Num()!=Cook.BodyBones.Num()) return nullptr;
 		Out->BodyRanges=Cook.BodyWeightRanges;
 		for (const auto& P : Cook.BodyPositions) Out->BodyRest.Emplace(P,1);
-		for (int32 I=0; I<Cook.BodyBones.Num(); ++I) Out->BodyWeights.Emplace(Cook.BodyBones[I],PackClothFloat(Cook.BodyWeights[I]));
+		for (int32 I=0; I<Cook.BodyBones.Num(); ++I) Out->BodyWeights.Emplace(Cook.BodyBones[I],FMath::AsUInt(Cook.BodyWeights[I]));
 	}
 	for (const auto& C : Cook.Distances) Out->Constraints.Add({{uint32(C.A), uint32(C.B), 0, 0}, FVector4f(C.RestLength, 0, 0, 0)});
 	for (const auto& C : Cook.Bends) Out->Constraints.Add({{uint32(C.A), uint32(C.B), uint32(C.C), uint32(C.D)}, FVector4f(C.RestAngle, 1, 0, 0)});

@@ -2,6 +2,8 @@
 /*
 !/.gitignore
 !/Chiffon.uplugin
+!/README.md
+!/LICENSE
 !/Config/
 !/Source/
 !/Shaders/

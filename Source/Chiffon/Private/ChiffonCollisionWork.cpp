@@ -53,9 +53,7 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 	Work.MovingFaces.Y = Work.Indices.Num() - Work.MovingFaces.X;
 	auto CanMove = [&](uint32 P)
 	{
-		float Mask;
-		FMemory::Memcpy(&Mask, &Data.Particles[P].Z, sizeof(Mask));
-		return Mask > 0 && (GroupModes[Data.Particles[P].Y] & 1u) != 0;
+		return FMath::AsFloat(Data.Particles[P].Z) > 0 && (GroupModes[Data.Particles[P].Y] & 1u) != 0;
 	};
 	Work.Particles.X = Work.Indices.Num();
 	for (int32 P = 0; P < Data.Particles.Num(); ++P)

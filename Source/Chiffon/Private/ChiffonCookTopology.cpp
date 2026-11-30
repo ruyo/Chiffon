@@ -1,4 +1,5 @@
 #include "ChiffonCookCache.h"
+#include "Async/ParallelFor.h"
 #include "Misc/Crc.h"
 
 namespace
@@ -24,16 +25,28 @@ void MeasureSurfacePaths(const FStretchGraph& Surface, FStretchGraph& Coarse)
 {
 	struct FVisit { int32 Particle; float Length; };
 	auto Nearer = [](const FVisit& A, const FVisit& B) { return A.Length < B.Length; };
-	TArray<int32> VisitSource;
-	TArray<float> Best;
-	TArray<FVisit> Queue;
-	VisitSource.Init(INDEX_NONE, Surface.Num());
-	Best.SetNumUninitialized(Surface.Num());
-	for (int32 Source = 0; Source < Coarse.Num(); ++Source)
+	struct FScratch
 	{
+		TArray<int32> VisitSource;
+		TArray<float> Best;
+		TArray<FVisit> Queue;
+	};
+	// Every source measures the pairs it is the lower end of, and writes only those existing entries,
+	// so the sources are independent and the result does not depend on the scheduling.
+	TArray<FScratch> Scratches;
+	ParallelForWithTaskContext(Scratches, Coarse.Num(), [&](FScratch& Scratch, int32 Source)
+	{
+		if (Scratch.VisitSource.IsEmpty())
+		{
+			Scratch.VisitSource.Init(INDEX_NONE, Surface.Num());
+			Scratch.Best.SetNumUninitialized(Surface.Num());
+		}
+		auto& VisitSource = Scratch.VisitSource;
+		auto& Best = Scratch.Best;
+		auto& Queue = Scratch.Queue;
 		int32 Remaining = 0;
 		for (const auto& Edge : Coarse[Source]) Remaining += Edge.Key > Source;
-		if (Remaining == 0) continue;
+		if (Remaining == 0) return;
 		VisitSource[Source] = Source;
 		Best[Source] = 0;
 		Queue.Reset();
@@ -49,7 +62,7 @@ void MeasureSurfacePaths(const FStretchGraph& Surface, FStretchGraph& Coarse)
 				if (float* Length = Coarse[Source].Find(I))
 				{
 					*Length = Visit.Length;
-					Coarse[I][Source] = Visit.Length;
+					*Coarse[I].Find(Source) = Visit.Length;
 					if (--Remaining == 0) break;
 				}
 			}
@@ -62,7 +75,7 @@ void MeasureSurfacePaths(const FStretchGraph& Surface, FStretchGraph& Coarse)
 				Queue.HeapPush({Step.Key, Next}, Nearer);
 			}
 		}
-	}
+	});
 }
 
 // Include straight runs on the coarse surface in the same Jacobi solve. Sparse
@@ -95,10 +108,8 @@ FStretchGraph StretchStencil(const FStretchGraph& Coarse, const TArray<FChiffonP
 
 void AppendWeightedIndex(TArray<uint32>& Stream, uint32 Index, float Value)
 {
-	uint32 Bits;
-	FMemory::Memcpy(&Bits, &Value, sizeof(Bits));
 	Stream.Add(Index);
-	Stream.Add(Bits);
+	Stream.Add(FMath::AsUInt(Value));
 }
 
 void BuildCoarseStretch(const FChiffonCookedData& Cook, FChiffonCookTopology& Tables)
@@ -454,10 +465,8 @@ void FChiffonCookTopology::PackDistanceNeighbors(TFunctionRef<bool(uint32, uint3
 			uint32 Other;
 			float Rest;
 			if (!GetDistance(Entry, Other, Rest)) continue;
-			uint32 RestBits;
-			FMemory::Memcpy(&RestBits, &Rest, sizeof(Rest));
 			Adjacency.Add(Other * 2 + Entry % 4);
-			Adjacency.Add(RestBits);
+			Adjacency.Add(FMath::AsUInt(Rest));
 		}
 		Range.W = (Adjacency.Num() - Range.Z) / 2;
 		const int32 Start = Adjacency.Num();

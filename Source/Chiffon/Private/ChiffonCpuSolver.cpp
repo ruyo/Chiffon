@@ -58,8 +58,6 @@ TSharedPtr<const FChiffonCpuSkinData> ReadChiffonSkinData(const FSkeletalMeshLOD
 
 namespace
 {
-float Decode(uint32 Bits) { float Value; FMemory::Memcpy(&Value, &Bits, sizeof(Value)); return Value; }
-
 // Copy immutable deltas once, while morph UObjects and component weights are on the game thread.
 bool CaptureMorphs(FChiffonCpuContext& Context, const USkinnedMeshComponent& Component, int32 LOD, FChiffonFrame& Frame)
 {
@@ -410,7 +408,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 			{
 				const auto W=Data.BodyWeights[Range.X+J];
 				if (uint32(W.X)>=uint32(Frame.BoneRows.Num()/3)) return nullptr;
-				Surface[VCount+I] += TransformPoint(Frame.BoneRows,W.X,FVector3f(Data.BodyRest[I]))*Decode(W.Y);
+				Surface[VCount+I] += TransformPoint(Frame.BoneRows,W.X,FVector3f(Data.BodyRest[I]))*FMath::AsFloat(uint32(W.Y));
 			}
 		}
 	}
@@ -419,8 +417,8 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 	for (const auto& P : Data.Particles)
 	{
 		const int32 I = R.FrameTargets.Add(ParticleSkin(R.FrameTargets.Num()));
-		Radius[I] = Decode(P.Z)*Frame.SolverGroups[2*P.Y+1].Z;
-		Mass[I] = Radius[I]>0 && Frame.SkinStrength(P.Y, Decode(P.Z))<1 ? 1.f : 0.f;
+		Radius[I] = FMath::AsFloat(P.Z)*Frame.SolverGroups[2*P.Y+1].Z;
+		Mass[I] = Radius[I]>0 && Frame.SkinStrength(P.Y, FMath::AsFloat(P.Z))<1 ? 1.f : 0.f;
 	}
 	TArray<FVector3f>& X=R.Positions;
 	if (R.bReset)
@@ -437,6 +435,8 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 		{
 			const FVector3f D=Shift*Frame.MotionGroups[Data.Particles[I].Y].X;
 			X[I]-=D; R.Previous[I]-=D;
+			// Without a tick this frame, both ends of the render interpolation must have moved (as on the GPU).
+			R.PreviousOffsets[I]-=D;
 		}
 	}
 	const FChiffonStepPlan Plan = Frame.AdvanceClock(R.Clock, bSimulate && !R.bReset ? Delta : 0.f);
@@ -532,7 +532,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 				{
 					const uint32 G=Data.Particles[I].Y;
 					if (!Mass[I] || Sub>=Frame.SolverGroups[2*G+1].W) continue;
-					const float Shape=Frame.SkinStrength(G, Decode(Data.Particles[I].Z));
+					const float Shape=Frame.SkinStrength(G, FMath::AsFloat(Data.Particles[I].Z));
 					const float Dt=Step/Frame.SolverGroups[2*G+1].W;
 					if (Shape>0 && SpringIndex < SpringCounts[G].Y)
 					{
@@ -548,7 +548,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 					if (Iter < 0) continue;
 					const auto T=Data.Tethers[I];
 					if (T.X>=0 && Frame.TetherSlack[G]>=0)
-						X[I]=X[T.X]+(X[I]-X[T.X]).GetClampedToMaxSize(Decode(T.Y)*(1+Frame.TetherSlack[G]));
+						X[I]=X[T.X]+(X[I]-X[T.X]).GetClampedToMaxSize(FMath::AsFloat(uint32(T.Y))*(1+Frame.TetherSlack[G]));
 					if (bCollide && Frame.CapsulePushOutIterations < 0) PushCapsules(I,G);
 					X[I]=Anchor[I]+(X[I]-Anchor[I]).GetClampedToMaxSize(Radius[I]);
 				}
@@ -592,7 +592,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 								const uint32 Other = Data.CoarseAdjacency[Entry];
 								const FVector3f Segment = X[Other] - X[I];
 								const float Length = Segment.Size();
-								const float Rest = Decode(Data.CoarseAdjacency[Entry+1]);
+								const float Rest = FMath::AsFloat(Data.CoarseAdjacency[Entry+1]);
 								const float Limit = Rest * (1.f + Frame.TetherSlack[G]);
 								if (Length <= Limit || Length <= UE_SMALL_NUMBER) continue;
 								const float Strain = (Length - Limit) / FMath::Max(Rest, 1.e-6f);
@@ -610,7 +610,7 @@ TSharedPtr<const FChiffonCpuResult> Solve(const FChiffonSimulationData& Data, co
 							for (uint32 K = 0; K < Range.Y; ++K)
 							{
 								const uint32 Entry = Range.X + 2*K;
-								Correction += Decode(Data.CoarseAdjacency[Entry+1]) * CoarseDisplacement[Data.CoarseAdjacency[Entry]];
+								Correction += FMath::AsFloat(Data.CoarseAdjacency[Entry+1]) * CoarseDisplacement[Data.CoarseAdjacency[Entry]];
 							}
 							if (Correction == FVector3f::ZeroVector) continue;
 							X[I] += Correction;

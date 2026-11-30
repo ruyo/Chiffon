@@ -158,7 +158,8 @@ private:
 	TSharedRef<SWidget> BuildAddLayerMenu();
 	TSharedRef<SWidget> BuildBrushPanel();
 	void OnObjectPropertyChanged(UObject* Object, struct FPropertyChangedEvent& Event);
-	void UpdateMotionPreview();
+	/** bRebuildOverlay = false: the caller rebuilds the overlay colors itself afterwards. */
+	void UpdateMotionPreview(bool bRebuildOverlay = true);
 	void RedrawPreview();
 	FVector GetScreenRight() const;
 	void RestartPreviewAnimation();

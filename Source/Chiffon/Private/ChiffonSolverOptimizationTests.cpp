@@ -590,4 +590,55 @@ bool FChiffonFusedPassesBenchmark::RunTest(const FString& Parameters)
 	}
 	return TestTrue(TEXT("Benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonInactiveCardsTest, "Chiffon.Solver.InactiveCards", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonInactiveCardsTest::RunTest(const FString& Parameters)
+{
+	auto* Mesh = NewObject<USkeletalMeshComponent>();
+	auto* Owner = NewObject<UChiffonDeformer>();
+	auto* Skirt = NewObject<UChiffonSetting>(Owner);
+	auto* Ribbon = NewObject<UChiffonSetting>(Owner);
+	Owner->Settings = { Skirt, Ribbon };
+	Owner->bLightweightMode = false;
+	Skirt->bSelfCollision = false;
+	Skirt->Substeps = 1;
+	Skirt->CollisionGroups.Add(1);
+	Ribbon->Substeps = 16;
+	Ribbon->bSelfCollision = Ribbon->bEdgeCollision = true;
+	FChiffonFrameBindings Bindings;
+	const FChiffonFrame On = Bindings.Capture(*Mesh, *Owner);
+	TestEqual(TEXT("An enabled card uses its substeps"), On.SolverGroups[3].W, 16.f);
+	TestTrue(TEXT("An enabled card collides"), On.bTriangleCollision);
+	Ribbon->bEnabled = false;
+	const FChiffonFrame Off = Bindings.Capture(*Mesh, *Owner);
+	TestEqual(TEXT("Groups keep their indices"), Off.MotionGroups.Num(), 2);
+	TestEqual(TEXT("A card that is off does not raise the substeps"), Off.SolverGroups[3].W, 1.f);
+	TestFalse(TEXT("A card that is off needs no contact passes, as receiver or as target"), Off.bTriangleCollision);
+	TestFalse(TEXT("A card that is off needs no edge contacts"), Off.EdgeContacts.Contains(1u) || Off.EdgeContacts.Contains(2u));
+	TestEqual(TEXT("Vertices of a card that is off follow the skin until the next cook"), Off.SkinStrength(1, 1.f), 1.f);
+	Ribbon->bEnabled = true;
+	TestTrue(TEXT("Turning it back on restores its contacts"), Bindings.Capture(*Mesh, *Owner).CollisionRules == On.CollisionRules);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonRejectedFrameTest, "Chiffon.Solver.RejectedFrame", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonRejectedFrameTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
+	const TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data = MakeOptimizationMesh(3);
+	bool bHistory = true;
+	ENQUEUE_RENDER_COMMAND(ChiffonRejectedFrame)([&](FRHICommandListImmediate& Cmd)
+	{
+		FRDGBuilder Graph(Cmd);
+		FChiffonSimulationState State;
+		// The groups of the frame do not match the cooked groups: nothing may be allocated, or the next frame would
+		// treat a history that no pass has written as valid.
+		AddChiffonSimulationPasses(Graph, GMaxRHIFeatureLevel, State, Data, nullptr, nullptr, nullptr, nullptr, 1.f / 60, false, FChiffonFrame());
+		bHistory = State.Positions.IsValid() || State.Data.IsValid();
+		Graph.Execute();
+	});
+	FlushRenderingCommands();
+	TestFalse(TEXT("A rejected frame leaves no history"), bHistory);
+	return !HasAnyErrors();
+}
 #endif

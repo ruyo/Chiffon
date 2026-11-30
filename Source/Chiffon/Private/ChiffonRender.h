@@ -31,7 +31,6 @@ struct FChiffonRenderState
 	uint64 LastEarlyAttempt = MAX_uint64;
 	FName EarlyReason;
 	TRefCountPtr<FRDGPooledBuffer> ParticlePositions;
-	TRefCountPtr<FRDGPooledBuffer> PreviousParticlePositions;
 	uint32 VertexCount = 0;
 	int32 LODIndex = INDEX_NONE;
 	const void* MeshIdentity = nullptr;

@@ -120,7 +120,14 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 			for (int32 Axis=0; Axis<3; ++Axis) Key|=Spread(uint32(FMath::Clamp((Center[Axis]-Low[Axis])/FMath::Max(High[Axis]-Low[Axis],1.e-6f)*1023.f,0.f,1023.f)))<<Axis;
 			return Key;
 		};
-		EdgeLeaves.Sort([&](const FChiffonUInt4& A,const FChiffonUInt4& B) { const uint32 KA=Morton(A),KB=Morton(B); return KA!=KB ? KA<KB : (A.X!=B.X ? A.X<B.X : A.Y<B.Y); });
+		TArray<TPair<uint32, FChiffonUInt4>> Keyed;
+		Keyed.Reserve(EdgeLeaves.Num());
+		for (const auto& E : EdgeLeaves) Keyed.Emplace(Morton(E), E);
+		Keyed.Sort([](const auto& A, const auto& B)
+		{
+			return A.Key != B.Key ? A.Key < B.Key : (A.Value.X != B.Value.X ? A.Value.X < B.Value.X : A.Value.Y < B.Value.Y);
+		});
+		for (int32 Index = 0; Index < Keyed.Num(); ++Index) EdgeLeaves[Index] = Keyed[Index].Value;
 		Buffers->EdgeLeafCount=EdgeLeaves.Num();
 		Buffers->EdgeLeafBase=FMath::RoundUpToPowerOfTwo(FMath::Max(1u,Buffers->EdgeLeafCount));
 		Buffers->EdgeLeaves=Upload(EdgeLeaves,TEXT("Chiffon.EdgeLeaves"));
