@@ -20,7 +20,7 @@ PhysicsAssetのカプセルや球と衝突できます。
 使用モデル: [ドラゴニュート・シアノス](https://booth.pm/ja/items/3224415)（rokota）<br>
 画像に写るモデルの権利は作者に帰属し、MITライセンスの対象外です。
 
-## 導入方法
+## とにかく使ってみる
 
 AIエージェント（Claude Code、Codexなど）に丸投げしてください。
 
@@ -28,7 +28,7 @@ AIエージェント（Claude Code、Codexなど）に丸投げしてくださ�
 https://github.com/ruyo/Chiffon と https://github.com/ruyo/VRM4U 導入して、モデルをインポート、Chiffonで揺れを設定して
 ```
 
-## 導入方法 段階的
+## 導入方法
 
 1. UnrealEngine5.8以降（5.8で確認）をインストールする
 2. AIエージェントに依頼して、対象プロジェクトに導入してもらう
@@ -43,7 +43,7 @@ VRM4Uは必須ではありませんが、導入すればVRMモデルを利用し
 https://github.com/ruyo/VRM4U 導入して
 ```
 
-## 利用方法 段階的
+## 利用方法（AIエージェント利用）
 
 1. Epic公式の[UnrealEngineのSkill](https://github.com/EpicGames/unreal-engine-skills-for-claude-code-plugin)を、AIエージェントに依頼して、導入してもらう。
     アドレスを渡せば、多くのエージェントでいい感じにしてくれます。
@@ -56,7 +56,7 @@ https://github.com/ruyo/VRM4U 導入して
 D:\VRM\MyAvatar.vrm をインポートして、Chiffonでスカートと髪の揺れを設定して。
 ```
 
-## 利用方法 手動
+## 利用方法（手動）
 
 1. スケルタルメッシュを右クリックし、Create → Chiffon Cloth から揺れの種類（スカートなど）を選ぶ
 2. メッシュに設定するか聞かれるので「はい」を選ぶ

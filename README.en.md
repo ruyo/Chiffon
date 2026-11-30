@@ -20,7 +20,7 @@ Cloth collides with the capsules and spheres of a PhysicsAsset.
 Model: [Dragonewt Cyanos (ドラゴニュート・シアノス)](https://booth.pm/ja/items/3224415) by rokota<br>
 Rights to the model shown in the images belong to its creator. It is not covered by the MIT License.
 
-## Installation
+## Just try it
 
 Just leave it to an AI agent (Claude Code, Codex, etc.).
 
@@ -28,7 +28,7 @@ Just leave it to an AI agent (Claude Code, Codex, etc.).
 Install https://github.com/ruyo/Chiffon and https://github.com/ruyo/VRM4U, import a model, and set up its cloth motion with Chiffon.
 ```
 
-## Installation, step by step
+## Installation
 
 1. Install UnrealEngine 5.8 or later (tested with 5.8)
 2. Ask an AI agent to install Chiffon in your project
@@ -43,7 +43,7 @@ VRM4U is not required, but it lets you use VRM models to set up a test environme
 Install https://github.com/ruyo/VRM4U
 ```
 
-## Usage, step by step
+## Usage (with an AI agent)
 
 1. Ask an AI agent to install Epic's official [UnrealEngine Skill](https://github.com/EpicGames/unreal-engine-skills-for-claude-code-plugin).
     Give it the URL, and most agents will take care of the rest.
@@ -56,7 +56,7 @@ Install https://github.com/ruyo/VRM4U
 Import D:\VRM\MyAvatar.vrm and set up the skirt and hair motion with Chiffon.
 ```
 
-## Usage, by hand
+## Usage (manual)
 
 1. Right-click a skeletal mesh and choose a swing type (such as Skirt) from Create → Chiffon Cloth
 2. When asked whether to set it on the mesh, choose Yes
