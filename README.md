@@ -1,6 +1,22 @@
 # Chiffon（シフォン）- GPU Cloth for UnrealEngine
 
-UnrealEngineでGPUクロスシミュレーションするプラグインです。スキンメッシュの服や髪を揺らす用途に使います。
+UnrealEngineでGPUクロスシミュレーションするプラグイン。スキンメッシュの服や髪を揺らします。
+
+<picture>
+  <source srcset="Images/demo.webp" type="image/webp">
+  <img src="Images/demo.gif" alt="左：揺れなし　右：Chiffon">
+</picture>
+
+固定する部分（青）と自由に揺れる部分（赤）を、塗り分けて設定します。プリセットで下地を作れます。
+
+![左：ジャケット　右：髪](Images/pin.png)
+
+PhysicsAssetのカプセルや球と衝突できます。
+
+![PhysicsAssetとの衝突　左：ジャケット　右：髪](Images/physics.png)
+
+使用モデル: [ドラゴニュート・シアノス](https://booth.pm/ja/items/3224415)（rokota）<br>
+画像に写るモデルの権利は作者に帰属し、MITライセンスの対象外です。
 
 ## 導入方法
 
@@ -37,6 +53,18 @@ https://github.com/ruyo/VRM4U 導入して
 ```
 D:\VRM\MyAvatar.vrm をインポートして、Chiffonでスカートと髪の揺れを設定して。
 ```
+
+## 利用方法 手動
+
+1. スケルタルメッシュを右クリックし、Create → Chiffon Cloth から揺れの種類（スカートなど）を選ぶ
+2. メッシュに設定するか聞かれるので「はい」を選ぶ
+3. 開いたエディタで、左の一覧から揺れの部位を選び、右の4つのタブを順に設定する
+    - Range: 揺らす範囲
+    - Pin: 固定する部分
+    - Motion: 揺れ方
+    - Collision: 衝突
+4. 左上のAddで部位を追加し、揺らす部位の数だけ3を繰り返す
+5. 保存して完了
 
 ## 負荷
 
