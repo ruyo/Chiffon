@@ -20,7 +20,7 @@ PhysicsAssetのカプセルや球と衝突できます。
 
 ## 導入方法
 
-AIエージェント（Claude、ChatGPTなど）に丸投げしてください。
+AIエージェント（Claude Code、Codexなど）に丸投げしてください。
 
 ```
 https://github.com/ruyo/Chiffon と https://github.com/ruyo/VRM4U 導入して、モデルをインポート、Chiffonで揺れを設定して
@@ -28,7 +28,7 @@ https://github.com/ruyo/Chiffon と https://github.com/ruyo/VRM4U 導入して�
 
 ## 導入方法 段階的
 
-1. UnrealEngine5.8以降をインストールする
+1. UnrealEngine5.8以降（5.8で確認）をインストールする
 2. AIエージェントに依頼して、対象プロジェクトに導入してもらう
 
 ```
@@ -44,7 +44,7 @@ https://github.com/ruyo/VRM4U 導入して
 ## 利用方法 段階的
 
 1. Epic公式の[UnrealEngineのSkill](https://github.com/EpicGames/unreal-engine-skills-for-claude-code-plugin)を、AIエージェントに依頼して、導入してもらう。
-    アドレスを渡せば、どのエージェントでもいい感じにしてくれます。
+    アドレスを渡せば、多くのエージェントでいい感じにしてくれます。
 2. プロジェクトのプラグイン設定で、MCPプラグイン（Unreal MCP と All Toolsets）を有効にする
 3. VRMファイルを用意し、AIエージェントに依頼して、インポートしてもらう（フルパスを伝える）
 4. AIエージェントに依頼して、Chiffonで揺れを設定してもらう
@@ -86,6 +86,10 @@ D:\VRM\MyAvatar.vrm をインポートして、Chiffonでスカートと髪の�
 
 - [設定項目](Manual/Settings.md)
 - [仕組み](Manual/HowItWorks.md)
+
+## 開発について
+
+このプラグインは、AIコーディングエージェントを使って開発しています。
 
 ## ライセンス
 
