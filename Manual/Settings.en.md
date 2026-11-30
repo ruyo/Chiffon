@@ -1,0 +1,56 @@
+# Settings
+
+[日本語](Settings.md) | English
+
+This page lists only the commonly used settings.
+
+## Structure
+
+Create one deformer asset per character. Add as many "swings" (skirt, hair, and so on) to it as you need.
+
+When a vertex belongs to several swings, the one higher in the list takes priority.
+
+## Mask
+
+The mask sets how freely each vertex moves, from 0 to 1.
+
+- 0: pinned (follows the skin)
+- 1: swings freely
+
+Build it by stacking layers such as height, distance from bones, and hand painting.
+
+## Motion (per swing)
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| Max Swing Distance | 50 cm | How far it may move from the skinned position |
+| Stretch Stiffness | 1.0 | Higher values stretch less |
+| Allowed Stretch | 0 | 0.05 allows up to 5% stretch |
+| Bend Stiffness | 1.0 | Higher values fold less. Standard mode only |
+| Shape Stiffness | 0.6 | Higher values keep the original shape more |
+| Skin Position Stiffness | 0 | Higher values follow the animation more closely |
+| Damping | 0.2 | Higher values settle faster |
+| Gravity | 0 | Use a negative Z to pull downward |
+| Movement Inertia | 1.0 | How much it lags behind character movement. 0 = no lag |
+| Reduction | On | Reduces the number of simulated vertices |
+| Method | Collapse Edges | Choose Collapse Edges or Remesh |
+| Simulation Reduction | 25 % | Target share of simulated vertices to remove |
+
+## Collision (per swing)
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| Collide With Physics Asset | On | Collides with capsules and spheres |
+| Thickness | 0.5 cm | Gap kept from collision surfaces |
+| Self Collision | On | Collides with itself. Standard mode only |
+| Self Collision in Lightweight Mode | Off | Also collides with itself in Lightweight Mode |
+| Collide With Groups | None | Collides with other swings. Standard mode only |
+
+## Solver (whole character)
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| Lightweight Mode | On | Skips bend constraints and some collisions to reduce cost |
+| Substeps | 2 | Higher values are more stable but cost more |
+| Iterations | 2 | Higher values are stiffer but cost more |
+| Teleport Distance | 100 cm | Resets the cloth when the character moves farther than this in one frame |

@@ -1,5 +1,7 @@
 # 仕組み
 
+日本語 | [English](HowItWorks.en.md)
+
 Mesh Deformerとして動き、布の頂点をCompute Shaderで計算します。計算方式はXPBDです。
 
 ## 事前処理

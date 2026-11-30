@@ -1,5 +1,7 @@
 # Chiffon（シフォン）- GPU Cloth for UnrealEngine
 
+日本語 | [English](README.en.md)
+
 UnrealEngineでGPUクロスシミュレーションするプラグイン。スキンメッシュの服や髪を揺らします。
 
 <picture>
