@@ -54,6 +54,11 @@ D:\VRM\MyAvatar.vrm をインポートして、Chiffonでスカートと髪の�
 - 条件: キャラクター1体の歩行、60Hz、既定の設定
 
 
+## 詳しい情報
+
+- [設定項目](Manual/Settings.md)
+- [仕組み](Manual/HowItWorks.md)
+
 ## ライセンス
 
 [MIT](LICENSE)
