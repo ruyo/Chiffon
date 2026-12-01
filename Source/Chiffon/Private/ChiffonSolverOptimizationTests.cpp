@@ -3,6 +3,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "ChiffonDeformer.h"
 #include "ChiffonSetting.h"
+#include "ChiffonCookCache.h"
+#include "ChiffonCpuSolver.h"
 #include "ChiffonFrameBindings.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "HAL/IConsoleManager.h"
@@ -410,6 +412,97 @@ bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
 	const FChiffonFrame Standard = Bindings.Capture(*Mesh, *Owner);
 	TestTrue(TEXT("Standard mode restores per-card edge contacts and CCD"), Standard.EdgeContacts == TArray<uint32>({1,1}) && Standard.ContinuousContacts == Standard.EdgeContacts);
 	TestTrue(TEXT("Standard mode restores body and other-card rules"), Standard.CollisionRules == TArray<uint32>({1,1,1,0, 1,1,1,0}));
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCpuParallelTest, "Chiffon.Solver.CpuLightweightParallel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FChiffonCpuParallelTest::RunTest(const FString& Parameters)
+{
+	const bool bBenchmark = FParse::Param(FCommandLine::Get(), TEXT("ChiffonCpuBenchmark"));
+	for (int32 Side : {16, 70})
+	{
+		const auto Data = MakeOptimizationMesh(Side);
+		FChiffonCpuSkinData Skin;
+		Skin.Positions = Data->RestPositions;
+		Skin.Positions.Add(Data->RestPositions[Side + 1]); // The render seam duplicate.
+		for (int32 V = 0; V < Skin.Positions.Num(); ++V)
+		{
+			Skin.Ranges.Emplace(V, 1);
+			Skin.Influences.Add(65535);
+		}
+
+		FChiffonFrame Pose;
+		Pose.bLightweightMode = true;
+		Pose.Iterations = 3;
+		Pose.MaxStretchIterations = 1;
+		Pose.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
+		Pose.SolverGroups = {FVector4f(0,0,-980,.05f), FVector4f(.9f,0,30,2),
+			FVector4f(0,0,-980,.05f), FVector4f(.7f,0,30,1)};
+		Pose.MotionGroups = {FVector4f(1,0,0,1), FVector4f(1,0,1,1)};
+		Pose.Capsules = {FVector4f(2,0,-3,1), FVector4f(2,0,-4,0), FVector4f(102,0,-3,1), FVector4f(102,0,-4,0)};
+		Pose.ShapeStiffness = {.6f, .35f};
+		Pose.SkinPositionRanges = {FVector2f(.5f,.1f), FVector2f(.3f,.05f)};
+		Pose.TetherSlack = {.05f, -1.f};
+		// Check both immovable anchors and the serial dependency on a partially pinned anchor.
+		for (int32 I = 2 * Side; I < Side * Side; ++I)
+			Data->Tethers[I] = FIntPoint(I % Side, FMath::AsUInt(.5f * (I / Side)));
+
+		auto Step = [&](int32 Index, const FChiffonCpuResult* Previous, bool bParallel)
+		{
+			Pose.BoneRows[1].W = 2.f * FMath::Sin(Index * .12f);
+			return SolveChiffonCpu(*Data, Skin, {}, Pose, 1.f / 60.f, Previous, true, true, bParallel);
+		};
+		TSharedPtr<const FChiffonCpuResult> Serial, Parallel;
+		for (int32 I = 0; I < 12; ++I)
+		{
+			if (I == 6) Data->Tethers[2 * Side].X = Side;
+			Serial = Step(I, Serial.Get(), false);
+			Parallel = Step(I, Parallel.Get(), true);
+			if (!TestTrue(TEXT("Finite results from both solvers"), Serial && Parallel)) return false;
+			if (!TestTrue(TEXT("Identical particle state and render offsets after every pose"),
+				Serial->Positions == Parallel->Positions && Serial->Previous == Parallel->Previous &&
+				Serial->ParticleOffsets == Parallel->ParticleOffsets && Serial->Targets == Parallel->Targets)) return false;
+		}
+		TestTrue(TEXT("The cloth moved relative to its targets"), Serial->Positions != Serial->FrameTargets);
+		if (!bBenchmark) continue;
+		Data->Tethers[2 * Side].X = 0;
+		const int32 Samples = Side == 16 ? 240 : 64;
+		TArray<double> Times[2];
+		double ProcessMs[2] = {};
+		// Alternate block order. Every block starts at the same pose and history.
+		for (int32 Mode : {0, 1, 1, 0, 0, 1, 1, 0})
+		{
+			TSharedPtr<const FChiffonCpuResult> History;
+			for (int32 I = 0; I < 12; ++I) History = Step(I, History.Get(), Mode != 0);
+#if PLATFORM_WINDOWS
+			FPlatformTime::UpdateCPUTime(0);
+#endif
+			auto Job = UE::Tasks::Launch(UE_SOURCE_LOCATION, [&]()
+			{
+				for (int32 I = 0; I < Samples; ++I)
+				{
+					const uint64 Start = FPlatformTime::Cycles64();
+					History = Step(I + 12, History.Get(), Mode != 0);
+					Times[Mode].Add(FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - Start));
+				}
+			});
+			Job.Wait();
+#if PLATFORM_WINDOWS
+			FPlatformTime::UpdateCPUTime(0);
+			ProcessMs[Mode] += 1000. * FPlatformTime::GetLastIntervalCPUTimeInSeconds();
+#endif
+			if (!TestTrue(TEXT("Benchmark produced cloth output"), History.IsValid())) return false;
+		}
+		for (int32 Mode : {0, 1})
+		{
+			auto& T = Times[Mode];
+			T.Sort();
+			AddInfo(FString::Printf(TEXT("CPU lightweight particles=%d parallel=%d frames=%d median=%.4f ms p95=%.4f ms processCPU=%.4f ms/frame"),
+				Data->Particles.Num(), Mode, T.Num(), T[T.Num()/2], T[FMath::CeilToInt(.95 * T.Num()) - 1], ProcessMs[Mode] / T.Num()));
+		}
+	}
 	return !HasAnyErrors();
 }
 

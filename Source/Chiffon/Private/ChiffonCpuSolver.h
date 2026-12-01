@@ -33,3 +33,7 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B);
 class FSkeletalMeshLODRenderData;
 class FSkinWeightVertexBuffer;
 TSharedPtr<const FChiffonCpuSkinData> ReadChiffonSkinData(const FSkeletalMeshLODRenderData& LOD, const FSkinWeightVertexBuffer& Weights, const FChiffonSimulationData& Data);
+
+TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData& Data, const FChiffonCpuSkinData& Source,
+	const TArray<uint32>& Border, const FChiffonFrame& Frame, float Delta, const FChiffonCpuResult* Last,
+	bool bSimulate, bool bCollide, bool bAllowParallel);

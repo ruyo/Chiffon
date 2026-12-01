@@ -40,6 +40,8 @@ On by default. It skips the following:
 - Collision with other swings
 - Collision with the body mesh
 
+Set **Solver Mode** to **CPU Async** on the deformer to run Lightweight Mode on the CPU. With 1,024 or more particles, workers share particle updates and distance constraints with disjoint endpoints. Small cloths run on one worker. To compare both paths, play the same animation and watch **CPU solver** in the performance view while switching between `chiffon.CpuParallel 0` (serial) and `chiffon.CpuParallel 1` (allow parallel work, default).
+
 ## When it runs
 
 With the default GPU Auto mode, cloth is simulated after the bones are finalized and before the cloth is drawn. When possible, it uses Async Compute to run alongside other rendering work.

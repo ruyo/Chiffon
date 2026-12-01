@@ -20,6 +20,11 @@ Cloth collides with the capsules and spheres of a PhysicsAsset.
 Model: [Dragonewt Cyanos (ドラゴニュート・シアノス)](https://booth.pm/ja/items/3224415) by rokota<br>
 Rights to the model shown in the images belong to its creator. It is not covered by the MIT License.
 
+## Differences from UE's built-in cloth (Chaos Cloth)
+
+- **Chiffon:** super easy to set up, and it just sways well enough. It sways softly while keeping its original shape (standard, gravity-driven cloth motion is also possible). Runs on the GPU
+- **Chaos Cloth:** lets you author realistic cloth in detail. Runs on the CPU
+
 ## Just try it
 
 Just leave it to an AI agent (Claude Code, Codex, etc.).
