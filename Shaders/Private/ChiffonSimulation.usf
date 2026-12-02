@@ -1237,3 +1237,32 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	FrameSkin[I] = I < NumVertices ? SkinPositions[I] : BodySkinned[I - NumVertices];
 #endif
 }
+
+#if CJ_PREVIEW_GRAB
+uint PreviewGrabParticle;
+float3 PreviewGrabTarget;
+uint PreviewGrabDisplay;
+
+[numthreads(1, 1, 1)]
+void PreviewGrabCS()
+{
+	uint P = PreviewGrabParticle;
+	if (InvMass(P) == 0 || (PreviewGrabDisplay == 0 && !Active(P))) return;
+	float3 X;
+	if (PreviewGrabDisplay != 0)
+	{
+		// The output interpolates offsets relative to the skin. Make both ends agree under the cursor,
+		// even on a render frame with no physics tick or a new animation pose.
+		float3 Center = Targets[P].xyz;
+		float3 Offset = ProjectPin(P, PreviewGrabTarget, Center) - Center;
+		PreviousOffsets[P] = float4(Offset, 0);
+		X = LastTargets[P].xyz + Offset;
+	}
+	else
+	{
+		X = ProjectPin(P, PreviewGrabTarget, Anchor(P));
+	}
+	Positions[P] = float4(X, 1);
+	PreviousPositions[P] = float4(X, 1); // Releasing the handle does not inject a Verlet impulse.
+}
+#endif

@@ -56,6 +56,7 @@ void UChiffonDeformerInstance::OnBonesFinalized()
 	Frame.PoseFrame = GFrameCounter;
 	Frame.PoseSerial = ++EarlyPoseSerial;
 #if WITH_EDITOR
+	CapturePreviewGrab(Frame);
 	Frame.NotificationQpc = ValidationPoseQpc;
 	Frame.bCollectPreviewPerformance = bCollectPreviewPerformance;
 #endif
@@ -105,6 +106,49 @@ UChiffonDeformer* UChiffonDeformerInstance::GetSourceDeformer() const
 }
 
 #if WITH_EDITOR
+void UChiffonDeformerInstance::SetPreviewGrabPickingEnabled(bool bEnabled)
+{
+	if (bEnabled == PreviewGrabSurface.IsValid()) return;
+	if (bEnabled)
+	{
+		PreviewGrabSurface = MakeShared<FChiffonPreviewGrabSurface>();
+	}
+	else
+	{
+		PreviewGrabSurface.Reset();
+		SetPreviewGrab(INDEX_NONE, FVector3f::ZeroVector);
+	}
+}
+
+bool UChiffonDeformerInstance::GetPreviewGrabPositions(int32 LOD, TArray<FVector3f>& OutComponentRenderPositions) const
+{
+	if (!PreviewGrabSurface) return false;
+	FScopeLock Lock(&PreviewGrabSurface->Mutex);
+	if (LOD != PreviewGrabSurface->LOD || PreviewGrabSurface->Positions.IsEmpty()) return false;
+	OutComponentRenderPositions = PreviewGrabSurface->Positions;
+	return true;
+}
+
+void UChiffonDeformerInstance::SetPreviewGrab(int32 ParticleIndex, const FVector3f& ComponentTarget)
+{
+	GrabParticle = PreviewGrabSurface && !ComponentTarget.ContainsNaN() ? ParticleIndex : INDEX_NONE;
+	GrabTarget = GrabParticle != INDEX_NONE ? ComponentTarget : FVector3f::ZeroVector;
+}
+
+void UChiffonDeformerInstance::CapturePreviewGrab(FChiffonFrame& Frame)
+{
+	// Early solve and final publication must consume the same input even if a mouse event falls between them.
+	if (GrabSnapshotFrame != GFrameCounter)
+	{
+		GrabSnapshotFrame = GFrameCounter;
+		SnapshotGrabParticle = GrabParticle;
+		SnapshotGrabTarget = GrabTarget;
+	}
+	Frame.PreviewGrabParticle = SnapshotGrabParticle;
+	Frame.PreviewGrabTarget = SnapshotGrabTarget;
+	Frame.PreviewGrabSurface = PreviewGrabSurface;
+}
+
 void UChiffonDeformerInstance::TakePreviewFrames(TArray<FChiffonPreviewFrame>& Out)
 {
 	if (!RenderState) return;
@@ -173,6 +217,7 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 			Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get());
 		}
 #if WITH_EDITOR
+		CapturePreviewGrab(Frame);
 		if (ComparisonFrame == GFrameCounter)
 		{
 			Frame.ComparisonStep = ComparisonStep;

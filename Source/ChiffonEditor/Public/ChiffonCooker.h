@@ -107,6 +107,8 @@ public:
 	static UChiffonCookCache* FindCache(const UChiffonDeformer* Deformer, int32 LOD);
 	/** Creates and removes cache objects so that there is one per simulated LOD, and copies the build inputs into them. */
 	static void SyncCaches(UChiffonDeformer* Deformer);
+	/** Target of UChiffonDeformer::OnCookCaches: rebuilds what is out of date while a game is packaged. Returns what is wrong (empty = fine). */
+	static FString CookDeformer(UChiffonDeformer* Deformer);
 	/** Target of UChiffonDeformer::OnCheckCaches: what is wrong with the cooked data (empty = fine); bBuild rebuilds what is out of date first. */
 	static FString CheckDeformer(UChiffonDeformer* Deformer, bool bBuild);
 	/** Forget which deformers were checked; call after any edit of a mesh, a swing or a deformer. */

@@ -134,6 +134,13 @@ public:
 	DECLARE_DELEGATE_RetVal_TwoParams(FString, FOnCheckCaches, UChiffonDeformer*, bool);
 	static FOnCheckCaches OnCheckCaches;
 
+	/** Set by the editor module. Brings the cooked data up to date for a packaged game. Returns what is wrong, or an empty string. */
+	DECLARE_DELEGATE_RetVal_OneParam(FString, FOnCookCaches, UChiffonDeformer*);
+	static FOnCookCaches OnCookCaches;
+
+	virtual void BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform) override;
+	virtual void OnCookEvent(UE::Cook::ECookEvent CookEvent, UE::Cook::FCookEventContext& CookContext) override;
+
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
 #endif
 };

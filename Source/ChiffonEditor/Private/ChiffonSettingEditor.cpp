@@ -30,6 +30,8 @@ void FChiffonSettingEditor::OnClose()
 
 void FChiffonSettingEditor::ReleaseEditorHooks()
 {
+	bGrabToolEnabled = false;
+	UpdateGrabSource();
 	if (bStroking && GEditor)
 	{
 		GEditor->EndTransaction();

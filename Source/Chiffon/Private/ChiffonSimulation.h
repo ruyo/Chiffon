@@ -102,6 +102,9 @@ struct FChiffonFrame
 	FChiffonPassTiming* PassTiming = nullptr;
 #endif
 #if WITH_EDITOR
+	int32 PreviewGrabParticle = INDEX_NONE;
+	FVector3f PreviewGrabTarget = FVector3f::ZeroVector;
+	TSharedPtr<struct FChiffonPreviewGrabSurface> PreviewGrabSurface;
 	uint64 ComparisonRun = 0;
 	int32 ComparisonStep = INDEX_NONE;
 	bool bCollectPreviewPerformance = false;

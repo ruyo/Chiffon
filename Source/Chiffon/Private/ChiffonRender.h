@@ -13,6 +13,15 @@ class FSceneInterface;
 void AddChiffonFollowPass(FRDGBuilder& Graph, ERHIFeatureLevel::Type Level, ERDGPassFlags Flags, int32 Count,
 	FRDGBufferRef Bindings, FRDGBufferRef Skin, FRDGBufferRef Positions, FRDGBufferRef Tangents);
 
+#if WITH_EDITOR
+struct FChiffonPreviewGrabSurface
+{
+	FCriticalSection Mutex;
+	int32 LOD = INDEX_NONE;
+	TArray<FVector3f> Positions;
+};
+#endif
+
 // Owned by one deformer instance. Render commands retain it until their work completes.
 // All fields below are accessed only on the render thread.
 struct FChiffonRenderState
@@ -45,7 +54,12 @@ struct FChiffonRenderState
 		bool bAsync = false;
 	} Execution;
 #if WITH_EDITOR
-	// Only this mailbox crosses threads; render resources below stay render-thread owned.
+	// A single outstanding asynchronous copy, owned and polled on the render thread.
+	TUniquePtr<FRHIGPUBufferReadback> GrabReadback;
+	TSharedPtr<FChiffonPreviewGrabSurface> PendingGrabSurface;
+	int32 GrabReadbackLOD = INDEX_NONE;
+	int32 GrabReadbackVertexCount = 0;
+	// Performance mailbox shared with the editor; render resources below stay render-thread owned.
 	mutable FCriticalSection PreviewPerformanceMutex;
 	FChiffonPreviewPerformance PreviewPerformance;
 	TArray<FChiffonPreviewFrame> ReadyFrames;

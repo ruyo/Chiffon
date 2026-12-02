@@ -3,12 +3,63 @@
 #include "ChiffonSetting.h"
 #include "Serialization/CustomVersion.h"
 #include "Components/SkinnedMeshComponent.h"
+#include "ChiffonCookCache.h"
+#include "Engine/SkeletalMesh.h"
 #if WITH_EDITOR
+#include "Cooker/CookDependency.h"
+#include "Cooker/CookDependencyContext.h"
+#include "Cooker/CookEvents.h"
 #include "Misc/DataValidation.h"
 #endif
 
+DEFINE_LOG_CATEGORY_STATIC(LogChiffonDeformer, Log, All);
+
 #if WITH_EDITOR
 UChiffonDeformer::FOnCheckCaches UChiffonDeformer::OnCheckCaches;
+UChiffonDeformer::FOnCookCaches UChiffonDeformer::OnCookCaches;
+
+namespace
+{
+void HashChiffonCacheFormat(FCbFieldViewIterator Args, UE::Cook::FCookDependencyContext& Context)
+{
+	const int32 Version = UChiffonCookCache::CurrentFormatVersion;
+	Context.Update(&Version, sizeof(Version));
+}
+UE_COOK_DEPENDENCY_FUNCTION(ChiffonCacheFormat, HashChiffonCacheFormat);
+}
+
+void UChiffonDeformer::BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform)
+{
+	Super::BeginCacheForCookedPlatformData(TargetPlatform);
+	if (HasAnyFlags(RF_ClassDefaultObject))
+	{
+		return;
+	}
+	// Packaged games cannot build caches: one from an older plugin or mesh would leave the cloth rigid.
+	const FString Problem = OnCookCaches.IsBound() ? OnCookCaches.Execute(this) : FString(TEXT("The ChiffonEditor module is not loaded."));
+	if (!Problem.IsEmpty())
+	{
+		UE_LOG(LogChiffonDeformer, Error, TEXT("%s: the cloth cannot be packaged. %s"), *GetPathName(), *Problem);
+	}
+}
+
+void UChiffonDeformer::OnCookEvent(UE::Cook::ECookEvent CookEvent, UE::Cook::FCookEventContext& CookContext)
+{
+	Super::OnCookEvent(CookEvent, CookContext);
+	if (CookEvent != UE::Cook::ECookEvent::PlatformCookDependencies || !CookContext.IsCooking() || HasAnyFlags(RF_ClassDefaultObject))
+	{
+		return;
+	}
+	// Incremental cooks skip this package unless one of the inputs of the cache changed.
+	CookContext.AddSaveBuildDependency(UE::Cook::FCookDependency::Function(UE_COOK_DEPENDENCY_FUNCTION_CALL(ChiffonCacheFormat), FCbFieldIterator()));
+	for (const USkeletalMesh* Input : { Mesh.Get(), BodyMesh.Get() })
+	{
+		if (Input)
+		{
+			CookContext.AddSaveBuildDependency(UE::Cook::FCookDependency::TransitiveBuild(Input->GetPackage()->GetFName()));
+		}
+	}
+}
 #endif
 
 namespace

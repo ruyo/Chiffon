@@ -1590,6 +1590,19 @@ bool UChiffonCookLibrary::BuildDeformer(UChiffonDeformer* Deformer, bool bOnlyIf
 	return bAll;
 }
 
+FString UChiffonCookLibrary::CookDeformer(UChiffonDeformer* Deformer)
+{
+	if (!Deformer || !Deformer->Mesh || Deformer->Settings.IsEmpty()) return FString();
+	TGuardValue<bool> Guard(bCheckingDeformer, true);
+	// The rebuilt data goes into the package being cooked; the source asset stays as the user saved it.
+	UPackage* Package = Deformer->GetPackage();
+	const bool bWasDirty = Package->IsDirty();
+	FString Error;
+	const bool bBuilt = BuildDeformer(Deformer, true, Error);
+	Package->SetDirtyFlag(bWasDirty);
+	return bBuilt ? FString() : Error;
+}
+
 FString UChiffonCookLibrary::CheckDeformer(UChiffonDeformer* Deformer, bool bBuild)
 {
 	if (!Deformer || !Deformer->Mesh || Deformer->Settings.IsEmpty() || bCheckingDeformer || Deformer->HasAnyFlags(RF_ClassDefaultObject)) return FString();

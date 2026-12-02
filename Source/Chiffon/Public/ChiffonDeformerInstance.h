@@ -57,6 +57,11 @@ class CHIFFON_API UChiffonDeformerInstance : public UMeshDeformerInstance
 public:
 	void Initialize(USkinnedMeshComponent* Component, UChiffonDeformer* Deformer);
 #if WITH_EDITOR
+	/** Opt in to asynchronous snapshots of the displayed vertices for viewport hit testing. */
+	void SetPreviewGrabPickingEnabled(bool bEnabled);
+	bool GetPreviewGrabPositions(int32 LOD, TArray<FVector3f>& OutComponentRenderPositions) const;
+	/** The transient grab is local to this preview instance. INDEX_NONE releases it. */
+	void SetPreviewGrab(int32 ParticleIndex, const FVector3f& ComponentTarget);
 	void SetCollectPreviewPerformance(bool bEnabled) { bCollectPreviewPerformance = bEnabled; }
 	FChiffonPreviewPerformance GetPreviewPerformance() const;
 	void TakePreviewFrames(TArray<FChiffonPreviewFrame>& Out);
@@ -82,6 +87,13 @@ public:
 
 private:
 #if WITH_EDITOR
+	TSharedPtr<struct FChiffonPreviewGrabSurface> PreviewGrabSurface;
+	int32 GrabParticle = INDEX_NONE;
+	FVector3f GrabTarget = FVector3f::ZeroVector;
+	uint64 GrabSnapshotFrame = MAX_uint64;
+	int32 SnapshotGrabParticle = INDEX_NONE;
+	FVector3f SnapshotGrabTarget = FVector3f::ZeroVector;
+	void CapturePreviewGrab(struct FChiffonFrame& Frame);
 	uint64 ComparisonRun = 0, ComparisonFrame = MAX_uint64;
 	int32 ComparisonStep = INDEX_NONE;
 	bool bCollectPreviewPerformance = false;

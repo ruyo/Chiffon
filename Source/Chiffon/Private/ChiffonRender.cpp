@@ -352,6 +352,9 @@ TSharedPtr<FChiffonEarlySkin> CacheEarlySkin(FRDGBuilder& Graph, const FSkeletal
 
 bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 {
+#if WITH_EDITOR
+	if (A.PreviewGrabParticle != B.PreviewGrabParticle || A.PreviewGrabTarget != B.PreviewGrabTarget) return false;
+#endif
 	return A.bUseMorphTargets == B.bUseMorphTargets && A.CpuMorphs == B.CpuMorphs && A.SolverMode == B.SolverMode && A.AsyncCompute == B.AsyncCompute && A.PoseFrame == B.PoseFrame && A.PoseSerial == B.PoseSerial && A.Transform.Equals(B.Transform)
 		&& A.BoneRows == B.BoneRows && A.SolverGroups == B.SolverGroups && A.MotionGroups == B.MotionGroups
 		&& A.Capsules == B.Capsules && A.CapsuleAssets == B.CapsuleAssets && A.CollisionRules == B.CollisionRules && A.ShapeStiffness == B.ShapeStiffness && A.SkinPositionRanges == B.SkinPositionRanges && A.SpringIterations == B.SpringIterations
@@ -363,6 +366,44 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 
 namespace
 {
+#if WITH_EDITOR
+void UpdatePreviewGrabSurface(FRDGBuilder& Graph, FChiffonRenderState& State,
+	const TSharedPtr<FChiffonPreviewGrabSurface>& Surface, FRDGBufferRef Positions, int32 LOD, int32 VertexCount)
+{
+	if (State.PendingGrabSurface)
+	{
+		if (!State.GrabReadback->IsReady()) return;
+		if (Surface && Surface == State.PendingGrabSurface && LOD == State.GrabReadbackLOD && VertexCount == State.GrabReadbackVertexCount)
+		{
+			const uint32 Bytes = VertexCount * sizeof(FVector3f);
+			TArray<FVector3f> Snapshot;
+			if (const void* Data = State.GrabReadback->Lock(Bytes))
+			{
+				Snapshot.SetNumUninitialized(VertexCount);
+				FMemory::Memcpy(Snapshot.GetData(), Data, Bytes);
+				State.GrabReadback->Unlock();
+				FScopeLock Lock(&Surface->Mutex);
+				Swap(Surface->Positions, Snapshot);
+				Surface->LOD = LOD;
+			}
+		}
+		State.PendingGrabSurface.Reset();
+	}
+	if (!Surface)
+	{
+		State.GrabReadback.Reset();
+		return;
+	}
+	if (!State.GrabReadback)
+		State.GrabReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.PreviewGrab"));
+	State.GrabReadback->ResetReady();
+	State.PendingGrabSurface = Surface;
+	State.GrabReadbackLOD = LOD;
+	State.GrabReadbackVertexCount = VertexCount;
+	AddEnqueueCopyPass(Graph, State.GrabReadback.Get(), Positions, VertexCount * sizeof(FVector3f));
+}
+#endif
+
 /** Select against final render inputs before consuming any speculative result. */
 struct FChiffonEarlyDecision
 {
@@ -793,6 +834,8 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		AddCopyBufferPass(GraphBuilder, FactoryPosition, GraphBuilder.RegisterExternalBuffer(Geometry.Position));
 		AddCopyBufferPass(GraphBuilder, FactoryTangent, GraphBuilder.RegisterExternalBuffer(Geometry.Tangent));
 	}
+	if (Work.Frame.PreviewGrabSurface || State.GrabReadback)
+		UpdatePreviewGrabSurface(GraphBuilder, State, Work.Frame.PreviewGrabSurface, FactoryPosition, LODIndex, VertexCount);
 	State.bWasReplaying = bPreviewReplay;
 #endif
 	if (!Early.bRequested) State.EarlySkin.Reset();
@@ -961,6 +1004,8 @@ void EnqueueChiffonEarlySolver(TSharedPtr<FChiffonRenderState> State, int32 LOD,
 #if WITH_EDITOR
 		// This probe reads per-pass RDG timestamps and contact counters from the early graph.
 		bUseQueue &= !Frame.bValidateEarly;
+		// The viewport grab constraint is an editor RDG shader, outside the dedicated queue's baked shaders.
+		bUseQueue &= Frame.PreviewGrabParticle == INDEX_NONE;
 #endif
 #if !UE_BUILD_SHIPPING
 		bUseQueue &= !State->ProfilePool.IsValid() && !NeedsChiffonEdgeProfile(State->Simulation);

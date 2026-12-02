@@ -424,6 +424,19 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 			})
 			[SNew(STextBlock).Text(LOCTEXT("ClothOn", "With Cloth"))]
 		]
+		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
+		[
+			SNew(SCheckBox)
+			.ToolTipText(LOCTEXT("GrabClothTip", "Left-drag a movable part of the simulated cloth to pull it. Release to let go. Alt-drag or right-drag to move the camera."))
+			.IsEnabled_Lambda([this]() { return View == EChiffonMaskView::Model && GetPreviewDeformerInstance() && !Comparison.Active(); })
+			.IsChecked_Lambda([this]() { return IsGrabToolActive() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+			{
+				bGrabToolEnabled = State == ECheckBoxState::Checked;
+				UpdateGrabSource();
+			})
+			[SNew(STextBlock).Text(LOCTEXT("GrabCloth", "Grab Cloth"))]
+		]
 		+ SWrapBox::Slot().Padding(FMargin(0, 2)).VAlign(VAlign_Center)
 		[
 			SNew(SSegmentedControl<bool>)

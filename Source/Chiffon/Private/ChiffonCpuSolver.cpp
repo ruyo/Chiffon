@@ -473,6 +473,11 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		Radius[I] = FMath::AsFloat(P.Z)*Frame.SolverGroups[2*P.Y+1].Z;
 		Mass[I] = Radius[I]>0 && Frame.SkinStrength(P.Y, FMath::AsFloat(P.Z))<1 ? 1.f : 0.f;
 	});
+#if WITH_EDITOR
+	const int32 Grab = Frame.PreviewGrabParticle;
+	const bool bGrab = bSimulate && Mass.IsValidIndex(Grab) && Mass[Grab] > 0 && !Frame.PreviewGrabTarget.ContainsNaN();
+	if (bGrab) Mass[Grab] = 0; // Constraints move the neighbors around this kinematic particle.
+#endif
 	// A partially pinned tether anchor can move in the very pass that reads it.
 	bool bIndependentTethers = bParallel;
 	if (bIndependentTethers)
@@ -579,6 +584,12 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 				X[I]=Mass[I] ? Old+V+FVector3f(Motion)*(Dt*Dt) : Anchor[I];
 				R.Previous[I]=Old;
 			});
+#if WITH_EDITOR
+			if (bGrab)
+			{
+				X[Grab] = Anchor[Grab] + (Frame.PreviewGrabTarget - Anchor[Grab]).GetClampedToMaxSize(Radius[Grab]);
+			}
+#endif
 			Lambdas.Init(0.f,ConstraintCount);
 			PoseLambdas.Init(FVector3f::ZeroVector, N);
 			EdgeLambdas.Init(FVector3f::ZeroVector, ConstraintCount);
@@ -744,6 +755,18 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		}
 		R.Targets=Anchor;
 	}
+#if WITH_EDITOR
+	if (bGrab)
+	{
+		// Keep the grabbed point under the cursor even on frames between fixed ticks.
+		// Match both interpolation endpoints and the Verlet history so release has no artificial kick.
+		const FVector3f Offset = (Frame.PreviewGrabTarget - R.FrameTargets[Grab]).GetClampedToMaxSize(Radius[Grab]);
+		R.PreviousOffsets[Grab] = Offset;
+		X[Grab] = R.Targets[Grab] + Offset;
+		R.Previous[Grab] = X[Grab];
+		Mass[Grab] = 1;
+	}
+#endif
 	R.ParticleOffsets.SetNumUninitialized(N);
 	std::atomic<bool> bInvalidOffset{false};
 	ForCpuItems(bParallel, N, [&](int32 I)

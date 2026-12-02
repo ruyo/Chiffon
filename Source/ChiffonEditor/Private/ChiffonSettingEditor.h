@@ -126,12 +126,18 @@ public:
 	void TickPreview(float DeltaSeconds);
 	/** True only in Model view when animation, cloth or sway is active. Mask views always edit the reference pose. */
 	bool IsMotionPreview() const;
+	bool IsGrabToolActive() const;
+	bool IsGrabbingCloth() const { return GrabParticle != INDEX_NONE; }
+	bool BeginClothGrab(const FVector& Origin, const FVector& Direction, const FVector& ViewNormal);
+	void DragCloth(const FVector& Origin, const FVector& Direction);
+	void EndClothGrab();
 
 private:
 	friend class UChiffonEditorTestLibrary;
 	friend class UChiffonAutomationLibrary;
 	friend class FChiffonPhysicsAssetTest;
 	friend class FChiffonAnimationScrubTest;
+	friend class FChiffonPreviewDragTest;
 	friend class FChiffonMaskEditingPreviewTest;
 	friend class FChiffonEditorModule;
 	void ReleaseEditorHooks();
@@ -165,6 +171,7 @@ private:
 	void RestartPreviewAnimation();
 	void SetPostProcessEnabled(bool bEnabled);
 	void ResetCloth();
+	void UpdateGrabSource();
 	float GetPreviewFOV() const;
 	void SetPreviewFOV(float Degrees);
 	void SetReferencePose(bool bEnabled);
@@ -374,6 +381,13 @@ private:
 	bool bReferencePose = false;
 	bool bPostProcessNotificationDismissed = false;
 	bool bAnimationScrubbing = false;
+	bool bGrabToolEnabled = true;
+	TWeakObjectPtr<UChiffonDeformerInstance> GrabSource;
+	int32 GrabParticle = INDEX_NONE;
+	FVector GrabPlaneOrigin = FVector::ZeroVector;
+	FVector GrabPlaneNormal = FVector::ForwardVector;
+	FVector GrabOffset = FVector::ZeroVector;
+	FVector GrabWorldTarget = FVector::ZeroVector;
 	float SwayAmplitude = 0.0f;
 	float SwayPeriod = 1.2f;
 	/** Animation play rate in the motion preview. The cloth itself always simulates in real time. */

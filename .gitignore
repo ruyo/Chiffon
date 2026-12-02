@@ -17,3 +17,8 @@
 !/Content/Python/
 /Content/Python/**/__pycache__/
 /Content/Python/**/*.pyc
+
+# Asset samples of every saved format; Chiffon.Compat loads them.
+!/Tests/
+/Tests/*
+!/Tests/Compat/

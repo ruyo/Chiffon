@@ -121,7 +121,8 @@ enum class ELightweightTest { Standard, Lightweight, SwitchMode, SwitchReference
 
 FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
 	int32 Mode, bool bColored, int32 Scenario, int32 Frames, bool bReadback, int32 Fuse = 0, bool bTethers = false, bool bPerturb = false,
-	const TArray<FIntPoint>& SpringIterations = {}, ELightweightTest Lightweight = ELightweightTest::Standard) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
+	const TArray<FIntPoint>& SpringIterations = {}, ELightweightTest Lightweight = ELightweightTest::Standard,
+	TFunction<void(int32, FChiffonFrame&, float&)> ConfigureFrame = {}) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
 {
 	TGuardConsoleVariable<int32> FusePasses(TEXT("chiffon.FusePasses"), Fuse != 0 ? 1 : 0, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> FuseMask(TEXT("chiffon.FuseMask"), Fuse != 0 ? Fuse : 15, ECVF_SetByConsole);
@@ -208,11 +209,12 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 			FRHIRenderQuery* Begin = Queries[2 * Tick].GetQuery(); FRHIRenderQuery* End = Queries[2 * Tick + 1].GetQuery();
 			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.Begin"), ERDGPassFlags::None, [Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
 			State.LastFrame = MAX_uint64;
-			const float Dt = Scenario == 2 && Tick % 8 < 2 ? 1.f / 120.f : Scenario == 2 && Tick % 8 == 2 ? 1.f / 30.f : 1.f / 60.f;
+			float Dt = Scenario == 2 && Tick % 8 < 2 ? 1.f / 120.f : Scenario == 2 && Tick % 8 == 2 ? 1.f / 30.f : 1.f / 60.f;
 			Frame.SkinPositionRanges.Reset();
 			for (float Shape : Frame.ShapeStiffness) Frame.SkinPositionRanges.Emplace(Shape, Shape);
 			const TArray<float> Shapes = Frame.ShapeStiffness;
 			if (bPerturb) for (float& Shape : Frame.ShapeStiffness) if (Shape > 0 && Shape < 1) Shape = std::nextafter(Shape, 1.f);
+			if (ConfigureFrame) ConfigureFrame(Tick, Frame, Dt);
 			AddChiffonSimulationPasses(GraphBuilder, ERHIFeatureLevel::SM6, State, Data, Targets, Output, Tangents, nullptr, Dt, Tick == 0, Frame);
 			Frame.ShapeStiffness = Shapes;
 			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.End"), ERDGPassFlags::None, [End](FRHICommandList& Cmd) { Cmd.EndRenderQuery(End); });
@@ -506,6 +508,63 @@ bool FChiffonCpuParallelTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+#if WITH_EDITOR
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCpuPreviewGrabTest, "Chiffon.Preview.CpuGrab",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonCpuPreviewGrabTest::RunTest(const FString& Parameters)
+{
+	const auto Data = MakeOptimizationMesh(3);
+	FChiffonCpuSkinData Skin;
+	Skin.Positions = Data->RestPositions;
+	Skin.Positions.Add(Data->RestPositions[4]); // Render seam duplicate.
+	for (int32 V = 0; V < Skin.Positions.Num(); ++V)
+	{
+		Skin.Ranges.Emplace(V, 1);
+		Skin.Influences.Add(65535);
+	}
+	FChiffonFrame Frame;
+	Frame.bLightweightMode = true;
+	Frame.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
+	Frame.SolverGroups = {FVector4f(0,0,0,0), FVector4f(1,0,4,2),
+		FVector4f(0,0,0,0), FVector4f(0,0,0,1)};
+	Frame.MotionGroups.Init(FVector4f(0,0,0,0), 2);
+	Frame.ShapeStiffness.Init(0.f, 2);
+	Frame.TetherSlack.Init(-1.f, 2);
+	TSharedPtr<const FChiffonCpuResult> History;
+	auto Step = [&](float Dt)
+	{
+		History = SolveChiffonCpu(*Data, Skin, {}, Frame, Dt, History.Get(), true, false, false);
+		return TestTrue(TEXT("Valid CPU result"), History.IsValid());
+	};
+	constexpr float Dt = 1.f / 60.f;
+	constexpr int32 Tip = 7;
+	if (!Step(Dt)) return false;
+	Frame.PreviewGrabParticle = Tip;
+	Frame.PreviewGrabTarget = Skin.Positions[Tip] + FVector3f(0,3,0);
+	if (!Step(Dt)) return false;
+	TestTrue(TEXT("The point stays under the cursor"), History->Positions[Tip].Equals(Frame.PreviewGrabTarget));
+	TestTrue(TEXT("The connected free neighbor responds while held"), History->Positions[Tip-1].Y > 0.f);
+	TestTrue(TEXT("A pinned vertex stays in place"), History->Positions[1].Equals(Skin.Positions[1]));
+	const FVector3f Neighbor = History->Positions[Tip-1];
+	if (!Step(Dt)) return false;
+	TestFalse(TEXT("Simulation continues while the cursor is still"), History->Positions[Tip-1].Equals(Neighbor));
+	Frame.PreviewGrabTarget.Y = 20.f;
+	if (!Step(Dt * .25f)) return false;
+	TestEqual(TEXT("Zero-tick frames publish the new grab within the pin radius"), History->ParticleOffsets[Tip].Y, 4.f);
+	TestTrue(TEXT("A held point has no artificial release velocity"), History->Previous[Tip] == History->Positions[Tip]);
+	Frame.PreviewGrabParticle = INDEX_NONE;
+	if (!Step(Dt)) return false;
+	TestTrue(TEXT("After release the constraints move the tip again"), History->Positions[Tip].Y < 4.f);
+	for (const int32 Immovable : {1, Tip + 9})
+	{
+		Frame.PreviewGrabParticle = Immovable; // Pinned in the first group, disabled in the second.
+		if (!Step(Dt)) return false;
+		TestTrue(TEXT("A fixed particle cannot be grabbed"), History->Positions[Immovable].Equals(Skin.Positions[Immovable]));
+	}
+	return !HasAnyErrors();
+}
+#endif
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonLightweightModeTest, "Chiffon.Solver.LightweightMode", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonLightweightModeTest::RunTest(const FString& Parameters)
 {
@@ -683,6 +742,37 @@ bool FChiffonFusedPassesBenchmark::RunTest(const FString& Parameters)
 	}
 	return TestTrue(TEXT("Benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));
 }
+
+#if WITH_EDITOR
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonGpuPreviewGrabTest, "Chiffon.Solver.GpuPreviewGrab",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonGpuPreviewGrabTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
+	const auto Data = MakeOptimizationMesh(5);
+	const int32 Particle = 21, Neighbor = 22, Frames = 12;
+	auto Target = [](int32 Tick) { return FVector3f(1, -3 - Tick * 0.3f, -2); };
+	auto Run = [&](bool bHold)
+	{
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Lightweight,
+			[&](int32 Tick, FChiffonFrame& Frame, float& Dt)
+			{
+				Dt = 1.f / 120; // Alternates frames with and without a solver tick.
+				Frame.PreviewGrabParticle = !bHold || Tick >= 8 ? INDEX_NONE : Tick < 2 ? 0 : Particle;
+				Frame.PreviewGrabTarget = Target(Tick);
+			});
+	};
+	const FOptimizationRun Idle = Run(false);
+	const FOptimizationRun Drag = Run(true);
+	if (!TestTrue(TEXT("GPU readbacks completed"), Drag.bOK && Idle.bOK && Drag.Render.Num() == Frames && Idle.Render.Num() == Frames)) return false;
+	TestTrue(TEXT("Fixed particle ignores the handle"), Drag.Render[1][0].Equals(Idle.Render[1][0], 1.e-4f));
+	for (int32 Tick = 2; Tick < 8; ++Tick)
+		TestTrue(TEXT("Held particle tracks the target even between solver ticks"), Drag.Render[Tick][Particle].Equals(Target(Tick), 1.e-3f));
+	TestFalse(TEXT("A free neighbor responds to the handle"), Drag.Render[7][Neighbor].Equals(Idle.Render[7][Neighbor], 1.e-3f));
+	TestTrue(TEXT("Released particle returns to simulation"), !Drag.Render.Last()[Particle].ContainsNaN() && !Drag.Render.Last()[Particle].Equals(Target(7), 1.e-3f));
+	return !HasAnyErrors();
+}
+#endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonInactiveCardsTest, "Chiffon.Solver.InactiveCards", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonInactiveCardsTest::RunTest(const FString& Parameters)

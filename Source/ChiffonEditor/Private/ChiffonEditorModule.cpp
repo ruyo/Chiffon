@@ -49,6 +49,7 @@ public:
 		Properties.RegisterCustomClassLayout(TEXT("ChiffonSetting"), FOnGetDetailCustomizationInstance::CreateStatic(&FChiffonSettingDetails::MakeInstance));
 		// Characters in levels keep their cooked cloth data up to date by themselves.
 		UChiffonDeformer::OnCheckCaches.BindStatic(&UChiffonCookLibrary::CheckDeformer);
+		UChiffonDeformer::OnCookCaches.BindStatic(&UChiffonCookLibrary::CookDeformer);
 		PropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddLambda([](UObject* Object, FPropertyChangedEvent&)
 		{
 			if (Object && (Object->IsA<USkeletalMesh>() || Object->IsA<UChiffonDeformer>() || Object->IsA<UChiffonSetting>()))
@@ -66,6 +67,7 @@ public:
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
 		UChiffonDeformer::OnCheckCaches.Unbind();
+		UChiffonDeformer::OnCookCaches.Unbind();
 		FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(PropertyChangedHandle);
 		if (auto* Properties = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
 		{

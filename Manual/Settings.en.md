@@ -10,6 +10,10 @@ Create one deformer asset per character. Add as many "swings" (skirt, hair, and 
 
 When a vertex belongs to several swings, the one higher in the list takes priority.
 
+## Grab cloth in the preview
+
+**Grab Cloth** is on by default. In the **With Cloth** preview, left-drag a movable part of the cloth. The surrounding cloth continues to simulate while you hold it. Release the mouse button to let go.
+
 ## Mask
 
 The mask sets how freely each vertex moves, from 0 to 1.

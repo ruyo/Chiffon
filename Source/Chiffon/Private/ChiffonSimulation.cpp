@@ -231,6 +231,11 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, ShapeLambdas)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, Corrections)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float>, OutputPositions)
+#if WITH_EDITOR
+		SHADER_PARAMETER(uint32, PreviewGrabParticle)
+		SHADER_PARAMETER(FVector3f, PreviewGrabTarget)
+		SHADER_PARAMETER(uint32, PreviewGrabDisplay)
+#endif
 	END_SHADER_PARAMETER_STRUCT()
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
 	{
@@ -254,6 +259,28 @@ public:
 	}
 };
 IMPLEMENT_GLOBAL_SHADER(FChiffonSimulationCS, "/Plugin/Chiffon/Private/ChiffonSimulation.usf", "MainCS", SF_Compute);
+
+#if WITH_EDITOR
+// Own entry point so normal solver passes have no grab checks on the GPU.
+class FChiffonPreviewGrabCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FChiffonPreviewGrabCS);
+	SHADER_USE_PARAMETER_STRUCT(FChiffonPreviewGrabCS, FGlobalShader);
+public:
+	using FParameters = FChiffonSimulationCS::FParameters;
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return SupportsChiffonShaders(Parameters.Platform);
+	}
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& Environment)
+	{
+		FChiffonSimulationCS::ModifyCompilationEnvironment(Parameters, Environment);
+		Environment.SetDefine(TEXT("CJ_PREVIEW_GRAB"), 1);
+	}
+};
+IMPLEMENT_GLOBAL_SHADER(FChiffonPreviewGrabCS, "/Plugin/Chiffon/Private/ChiffonSimulation.usf", "PreviewGrabCS", SF_Compute);
+#endif
 
 ERDGPassFlags ResolveChiffonQueue(const FRDGBuilder& Graph, EChiffonAsyncCompute Setting, bool bEarly, FName& Reason)
 {
@@ -948,6 +975,19 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.Ranges = FineRanges;
 		Common.Adjacency = FineAdjacency;
 	};
+#if WITH_EDITOR
+	const bool bGrab = bEnabled && Data->Particles.IsValidIndex(Frame.PreviewGrabParticle) && !Frame.PreviewGrabTarget.ContainsNaN();
+	auto ApplyGrab = [&](bool bDisplay)
+	{
+		auto* Params = GraphBuilder.AllocParameters<FChiffonPreviewGrabCS::FParameters>();
+		*Params = Common;
+		Params->PreviewGrabParticle = Frame.PreviewGrabParticle;
+		Params->PreviewGrabTarget = Frame.PreviewGrabTarget;
+		Params->PreviewGrabDisplay = bDisplay;
+		TShaderMapRef<FChiffonPreviewGrabCS> GrabShader(GetGlobalShaderMap(FeatureLevel));
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.PreviewGrab"), PassFlags, GrabShader, Params, FIntVector(1, 1, 1));
+	};
+#endif
 	auto ApplyInertia = [&](float FrameFraction)
 	{
 		Common.ComponentDelta = FrameShift * FrameFraction;
@@ -982,6 +1022,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			else Pass(ChiffonPass::Verlet, ParticleCount);
 			if (SkinStages && Tick == 0 && Sub == 0) SkinStages->CompleteRenderSkin();
 			if (!bFuseVerlet) Pass(ChiffonPass::ResetLambda, ConstraintCount);
+#if WITH_EDITOR
+			if (bGrab) ApplyGrab(false);
+#endif
 			// Rebuild the triangle hash every tick: skinned surfaces are interpolated to the tick's time.
 			if (bTriangles && !bStableContacts && (bMovingSurfaces || Sub == 0))
 			{
@@ -1087,7 +1130,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				}
 				if (Frame.CapsulePushOutIterations > 0 && bCollisionEnabled && !Frame.Capsules.IsEmpty())
 					Pass(ChiffonPass::CapsulePushOut, ParticleCount);
-
+#if WITH_EDITOR
+				if (bGrab) ApplyGrab(false);
+#endif
 			}
 		}
 	}
@@ -1125,6 +1170,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.TickEndFrac = (Common.ResetState || Ticks == 0) ? 1.0f : Plan.PoseFraction(Ticks);
 		Pass(ChiffonPass::StoreTargets, ParticleCount);
 	}
+#if WITH_EDITOR
+	if (bGrab) ApplyGrab(true);
+#endif
 	Pass(ChiffonPass::StoreFrameTargets, ParticleCount);
 	if (bTriangles) Pass(ChiffonPass::StoreFrameSkin, SurfaceVertexCount);
 	Pass(ChiffonPass::Output, Data->RenderToParticle.Num());

@@ -5837,3 +5837,17 @@ msgctxt "UObjectToolTips,ChiffonSetting:MaxFollowDistance"
 msgid "Maximum reference-pose distance to the target surface. 0 searches the entire target. Unbound vertices follow their skin."
 msgstr "Maximum reference-pose distance to the target surface. 0 searches the entire target. Unbound vertices follow their skin."
 
+#. Key:	GrabClothTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
+msgctxt "ChiffonSettingEditor,GrabClothTip"
+msgid "Left-drag a movable part of the simulated cloth to pull it. Release to let go. Alt-drag or right-drag to move the camera."
+msgstr "Left-drag a movable part of the simulated cloth to pull it. Release to let go. Alt-drag or right-drag to move the camera."
+
+#. Key:	GrabCloth
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(438)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(438)
+msgctxt "ChiffonSettingEditor,GrabCloth"
+msgid "Grab Cloth"
+msgstr "Grab Cloth"
+

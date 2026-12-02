@@ -150,6 +150,27 @@ public:
 	virtual bool InputKey(const FInputKeyEventArgs& EventArgs) override
 	{
 		const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin();
+		if (Pinned && Pinned->IsGrabbingCloth())
+		{
+			const bool bReleased = EventArgs.Key == EKeys::LeftMouseButton && EventArgs.Event == IE_Released;
+			const bool bEscape = EventArgs.Key == EKeys::Escape && EventArgs.Event == IE_Pressed;
+			if (bReleased || bEscape || IsAltPressed() || EventArgs.Key == EKeys::RightMouseButton)
+			{
+				Pinned->EndClothGrab();
+				if (bReleased || bEscape) return true;
+			}
+		}
+		if (Pinned && Pinned->IsGrabToolActive() && EventArgs.Key == EKeys::LeftMouseButton && EventArgs.Event == IE_Pressed &&
+			!IsAltPressed() && !IsCtrlPressed() && !IsShiftPressed() && !Viewport->KeyState(EKeys::RightMouseButton))
+		{
+			FVector Origin, Direction, ViewNormal;
+			if (GetMouseRay(Viewport->GetMouseX(), Viewport->GetMouseY(), Origin, Direction, ViewNormal) &&
+				Pinned->BeginClothGrab(Origin, Direction, ViewNormal))
+			{
+				Viewport->CaptureMouse(true);
+				return true;
+			}
+		}
 		if (Pinned && Pinned->IsBonePickEnabled() && EventArgs.Key == EKeys::LeftMouseButton && EventArgs.Event == IE_Pressed && !IsAltPressed())
 		{
 			// A click beside the mesh still moves the camera.
@@ -195,6 +216,8 @@ public:
 	// queries GPU hit proxies and may synchronously read back the viewport.
 	virtual EMouseCursor::Type GetCursor(FViewport* InViewport, int32 X, int32 Y) override
 	{
+		const auto Pinned = Editor.Pin();
+		if (Pinned && Pinned->IsGrabbingCloth()) return EMouseCursor::GrabHandClosed;
 		if (!IsTracking() && !InViewport->HasMouseCapture() && InViewport->IsCursorVisible())
 		{
 			return EMouseCursor::Default;
@@ -204,6 +227,7 @@ public:
 
 	virtual void MouseMove(FViewport* InViewport, int32 X, int32 Y) override
 	{
+		if (UpdateClothDrag(X, Y)) return;
 		FEditorViewportClient::MouseMove(InViewport, X, Y);
 		const auto Pinned = Editor.Pin();
 		if (Pinned && !Pinned->IsMotionPreview()) PendingHover = FIntPoint(X, Y);
@@ -212,6 +236,7 @@ public:
 	virtual void CapturedMouseMove(FViewport* InViewport, int32 X, int32 Y) override
 	{
 		const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin();
+		if (UpdateClothDrag(X, Y)) return;
 		if (Pinned && Pinned->IsStroking())
 		{
 			UpdateHover(X, Y);
@@ -222,12 +247,26 @@ public:
 		FEditorViewportClient::CapturedMouseMove(InViewport, X, Y);
 	}
 
+	virtual bool InputAxis(const FInputKeyEventArgs& Args) override
+	{
+		const auto Pinned = Editor.Pin();
+		if (Pinned && Pinned->IsGrabbingCloth() && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY)) return true;
+		return FEditorViewportClient::InputAxis(Args);
+	}
+
+	virtual void LostFocus(FViewport* InViewport) override
+	{
+		if (const auto Pinned = Editor.Pin()) Pinned->EndClothGrab();
+		FEditorViewportClient::LostFocus(InViewport);
+	}
+
 	virtual void MouseLeave(FViewport* InViewport) override
 	{
 		PendingHover.Reset();
 		FEditorViewportClient::MouseLeave(InViewport);
 		if (const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin())
 		{
+			if (!InViewport->HasMouseCapture()) Pinned->EndClothGrab();
 			Pinned->ClearHover();
 		}
 		if (!IsRealtime()) Invalidate(false, false);
@@ -235,6 +274,28 @@ public:
 
 private:
 	TOptional<FIntPoint> PendingHover;
+
+	bool UpdateClothDrag(int32 X, int32 Y)
+	{
+		const auto Pinned = Editor.Pin();
+		if (!Pinned || !Pinned->IsGrabbingCloth()) return false;
+		FVector Origin, Direction, ViewNormal;
+		if (GetMouseRay(X, Y, Origin, Direction, ViewNormal)) Pinned->DragCloth(Origin, Direction);
+		return true;
+	}
+
+	bool GetMouseRay(int32 X, int32 Y, FVector& Origin, FVector& Direction, FVector& ViewNormal)
+	{
+		if (!Viewport) return false;
+		FSceneViewFamilyContext ViewFamily(FSceneViewFamily::ConstructionValues(Viewport, GetScene(), EngineShowFlags).SetRealtimeUpdate(IsRealtime()));
+		const FSceneView* View = CalcSceneView(&ViewFamily);
+		if (!View) return false;
+		const FViewportCursorLocation Cursor(View, this, X, Y);
+		Origin = Cursor.GetOrigin();
+		Direction = Cursor.GetDirection();
+		ViewNormal = View->GetViewDirection();
+		return true;
+	}
 
 	void UpdateHover(int32 X, int32 Y)
 	{
@@ -244,11 +305,8 @@ private:
 		{
 			return;
 		}
-		// Same as GetCursorWorldLocationFromMousePos, but with the coordinates of the event (also valid while captured).
-		FSceneViewFamilyContext ViewFamily(FSceneViewFamily::ConstructionValues(Viewport, GetScene(), EngineShowFlags).SetRealtimeUpdate(IsRealtime()));
-		FSceneView* View = CalcSceneView(&ViewFamily);
-		const FViewportCursorLocation Cursor(View, this, X, Y);
-		Pinned->UpdateHover(Cursor.GetOrigin(), Cursor.GetDirection());
+		FVector Origin, Direction, ViewNormal;
+		if (GetMouseRay(X, Y, Origin, Direction, ViewNormal)) Pinned->UpdateHover(Origin, Direction);
 		if (!IsRealtime()) Invalidate(false, false);
 	}
 

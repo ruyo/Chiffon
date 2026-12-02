@@ -5,6 +5,7 @@
 void FChiffonSettingEditor::SetView(EChiffonMaskView NewView)
 {
 	if (bStroking) EndStroke();
+	if (View != NewView) EndClothGrab();
 	if (View != NewView) PerformanceHistory.Reset();
 	View = NewView;
 	ClearHover();
@@ -127,6 +128,10 @@ void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 	if (ActiveTab == 3 && bShowPhysicsAsset)
 	{
 		DrawCollisionShapes(PDI);
+	}
+	if (IsGrabbingCloth())
+	{
+		PDI->DrawPoint(GrabWorldTarget, FLinearColor::Yellow, 6.0f, SDPG_Foreground);
 	}
 	if (bHover && IsPaintEnabled())
 	{
@@ -289,6 +294,12 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 		Single->SetPlayRate(AnimationSpeed);
 	}
 	PlaceComponents();
+	UpdateGrabSource();
+	if (IsGrabbingCloth() && GrabSource.IsValid())
+	{
+		// The component can move (for example Sway) while the cursor is held still.
+		GrabSource->SetPreviewGrab(GrabParticle, FVector3f(PreviewComponent->GetComponentTransform().InverseTransformPosition(GrabWorldTarget)));
+	}
 }
 
 float FChiffonSettingEditor::GetPreviewFOV() const
@@ -308,6 +319,7 @@ void FChiffonSettingEditor::SetPreviewFOV(float Degrees)
 
 void FChiffonSettingEditor::ResetCloth()
 {
+	EndClothGrab();
 	if (PreviewComponent && DeformerState == 1)
 	{
 		// A new deformer instance starts again from the skinned pose.
