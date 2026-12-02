@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Animation/MeshDeformerInstance.h"
 #include "PrimitiveComponentId.h"
+#include "ChiffonPreviewGrabPoint.h"
 #include "ChiffonDeformerInstance.generated.h"
 
 /** Most recent half-second window of this preview character's complete Chiffon GPU work. */
@@ -61,7 +62,8 @@ public:
 	void SetPreviewGrabPickingEnabled(bool bEnabled);
 	bool GetPreviewGrabPositions(int32 LOD, TArray<FVector3f>& OutComponentRenderPositions) const;
 	/** The transient grab is local to this preview instance. INDEX_NONE releases it. */
-	void SetPreviewGrab(int32 ParticleIndex, const FVector3f& ComponentTarget);
+	void SetPreviewGrab(int32 ParticleIndex, const FVector3f& ComponentTarget,
+		TSharedPtr<const TArray<FChiffonPreviewGrabPoint>> Neighbors = nullptr);
 	void SetCollectPreviewPerformance(bool bEnabled) { bCollectPreviewPerformance = bEnabled; }
 	FChiffonPreviewPerformance GetPreviewPerformance() const;
 	void TakePreviewFrames(TArray<FChiffonPreviewFrame>& Out);
@@ -90,6 +92,7 @@ private:
 	TSharedPtr<struct FChiffonPreviewGrabSurface> PreviewGrabSurface;
 	int32 GrabParticle = INDEX_NONE;
 	FVector3f GrabTarget = FVector3f::ZeroVector;
+	TSharedPtr<const TArray<FChiffonPreviewGrabPoint>> GrabNeighbors, SnapshotGrabNeighbors;
 	uint64 GrabSnapshotFrame = MAX_uint64;
 	int32 SnapshotGrabParticle = INDEX_NONE;
 	FVector3f SnapshotGrabTarget = FVector3f::ZeroVector;

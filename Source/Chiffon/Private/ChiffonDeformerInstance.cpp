@@ -129,9 +129,11 @@ bool UChiffonDeformerInstance::GetPreviewGrabPositions(int32 LOD, TArray<FVector
 	return true;
 }
 
-void UChiffonDeformerInstance::SetPreviewGrab(int32 ParticleIndex, const FVector3f& ComponentTarget)
+void UChiffonDeformerInstance::SetPreviewGrab(int32 ParticleIndex, const FVector3f& ComponentTarget,
+	TSharedPtr<const TArray<FChiffonPreviewGrabPoint>> Neighbors)
 {
 	GrabParticle = PreviewGrabSurface && !ComponentTarget.ContainsNaN() ? ParticleIndex : INDEX_NONE;
+	GrabNeighbors = GrabParticle != INDEX_NONE ? MoveTemp(Neighbors) : nullptr;
 	GrabTarget = GrabParticle != INDEX_NONE ? ComponentTarget : FVector3f::ZeroVector;
 }
 
@@ -143,9 +145,11 @@ void UChiffonDeformerInstance::CapturePreviewGrab(FChiffonFrame& Frame)
 		GrabSnapshotFrame = GFrameCounter;
 		SnapshotGrabParticle = GrabParticle;
 		SnapshotGrabTarget = GrabTarget;
+		SnapshotGrabNeighbors = GrabNeighbors;
 	}
 	Frame.PreviewGrabParticle = SnapshotGrabParticle;
 	Frame.PreviewGrabTarget = SnapshotGrabTarget;
+	Frame.PreviewGrabNeighbors = SnapshotGrabNeighbors;
 	Frame.PreviewGrabSurface = PreviewGrabSurface;
 }
 

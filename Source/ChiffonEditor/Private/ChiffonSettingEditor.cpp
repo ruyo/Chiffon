@@ -460,6 +460,7 @@ void FChiffonSettingEditor::ScheduleCacheRebuild()
 
 void FChiffonSettingEditor::RebuildPreviewCache()
 {
+	EndClothGrab();
 	RebuildDueTime = 0.0;
 	bCacheProblem = false;
 	CacheStatus = FText::GetEmpty();

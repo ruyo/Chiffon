@@ -353,7 +353,8 @@ TSharedPtr<FChiffonEarlySkin> CacheEarlySkin(FRDGBuilder& Graph, const FSkeletal
 bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 {
 #if WITH_EDITOR
-	if (A.PreviewGrabParticle != B.PreviewGrabParticle || A.PreviewGrabTarget != B.PreviewGrabTarget) return false;
+	if (A.PreviewGrabParticle != B.PreviewGrabParticle || A.PreviewGrabTarget != B.PreviewGrabTarget ||
+		A.PreviewGrabNeighbors != B.PreviewGrabNeighbors) return false;
 #endif
 	return A.bUseMorphTargets == B.bUseMorphTargets && A.CpuMorphs == B.CpuMorphs && A.SolverMode == B.SolverMode && A.AsyncCompute == B.AsyncCompute && A.PoseFrame == B.PoseFrame && A.PoseSerial == B.PoseSerial && A.Transform.Equals(B.Transform)
 		&& A.BoneRows == B.BoneRows && A.SolverGroups == B.SolverGroups && A.MotionGroups == B.MotionGroups

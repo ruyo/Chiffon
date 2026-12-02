@@ -5841,8 +5841,36 @@ msgstr "Maximum reference-pose distance to the target surface. 0 searches the en
 #. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
 #: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
 msgctxt "ChiffonSettingEditor,GrabClothTip"
-msgid "Left-drag a movable part of the simulated cloth to pull it. Release to let go. Alt-drag or right-drag to move the camera."
-msgstr "Left-drag a movable part of the simulated cloth to pull it. Release to let go. Alt-drag or right-drag to move the camera."
+msgid "Left-drag the cloth to pull it. While holding, scroll up to widen the grab or down to narrow it. Release to let go. Alt-drag or right-drag to move the camera."
+msgstr "Left-drag the cloth to pull it. While holding, scroll up to widen the grab or down to narrow it. Release to let go. Alt-drag or right-drag to move the camera."
+
+#. Key:	GrabRadiusLabel
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(442)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(442)
+msgctxt "ChiffonSettingEditor,GrabRadiusLabel"
+msgid "Radius (cm)"
+msgstr "Radius (cm)"
+
+#. Key:	GrabRadiusTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(442)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(442)
+msgctxt "ChiffonSettingEditor,GrabRadiusTip"
+msgid "Surface radius of the grab. Zero grabs a single point."
+msgstr "Surface radius of the grab. Zero grabs a single point."
+
+#. Key:	GrabRadiusReadout
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(342)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(342)
+msgctxt "ChiffonSettingEditor,GrabRadiusReadout"
+msgid "Radius {0} cm"
+msgstr "Radius {0} cm"
+
+#. Key:	GrabWheelHint
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(343)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(343)
+msgctxt "ChiffonSettingEditor,GrabWheelHint"
+msgid "Scroll to change the grab radius"
+msgstr "Scroll to change the grab radius"
 
 #. Key:	GrabCloth
 #. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(438)

@@ -588,6 +588,18 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 			if (bGrab)
 			{
 				X[Grab] = Anchor[Grab] + (Frame.PreviewGrabTarget - Anchor[Grab]).GetClampedToMaxSize(Radius[Grab]);
+				if (Frame.PreviewGrabNeighbors)
+				{
+					for (const FChiffonPreviewGrabPoint& Point : *Frame.PreviewGrabNeighbors)
+					{
+						const int32 I = Point.Particle;
+						if (!Mass.IsValidIndex(I) || Mass[I] == 0 || Sub >= Frame.SolverGroups[2*Data.Particles[I].Y+1].W) continue;
+						const FVector3f Target = Anchor[I] + (Frame.PreviewGrabTarget + Point.Offset - Anchor[I]).GetClampedToMaxSize(Radius[I]);
+						const FVector3f Correction = (Target - X[I]) * Point.Weight;
+						X[I] += Correction;
+						R.Previous[I] += Correction;
+					}
+				}
 			}
 #endif
 			Lambdas.Init(0.f,ConstraintCount);

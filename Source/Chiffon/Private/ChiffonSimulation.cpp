@@ -235,6 +235,8 @@ public:
 		SHADER_PARAMETER(uint32, PreviewGrabParticle)
 		SHADER_PARAMETER(FVector3f, PreviewGrabTarget)
 		SHADER_PARAMETER(uint32, PreviewGrabDisplay)
+		SHADER_PARAMETER(uint32, PreviewGrabNeighborCount)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FGrabPoint>, PreviewGrabNeighbors)
 #endif
 	END_SHADER_PARAMETER_STRUCT()
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
@@ -977,15 +979,26 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	};
 #if WITH_EDITOR
 	const bool bGrab = bEnabled && Data->Particles.IsValidIndex(Frame.PreviewGrabParticle) && !Frame.PreviewGrabTarget.ContainsNaN();
-	auto ApplyGrab = [&](bool bDisplay)
+	const int32 NeighborCount = Frame.PreviewGrabNeighbors ? Frame.PreviewGrabNeighbors->Num() : 0;
+	FRDGBufferSRVRef GrabNeighbors = nullptr;
+	if (bGrab)
+	{
+		const TArray<FChiffonPreviewGrabPoint> Empty;
+		GrabNeighbors = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.GrabNeighbors"),
+			NeighborCount ? *Frame.PreviewGrabNeighbors : Empty));
+	}
+	auto ApplyGrab = [&](bool bDisplay, bool bIncludeNeighbors = false)
 	{
 		auto* Params = GraphBuilder.AllocParameters<FChiffonPreviewGrabCS::FParameters>();
 		*Params = Common;
 		Params->PreviewGrabParticle = Frame.PreviewGrabParticle;
 		Params->PreviewGrabTarget = Frame.PreviewGrabTarget;
 		Params->PreviewGrabDisplay = bDisplay;
+		Params->PreviewGrabNeighbors = GrabNeighbors;
+		Params->PreviewGrabNeighborCount = bIncludeNeighbors ? NeighborCount : 0;
 		TShaderMapRef<FChiffonPreviewGrabCS> GrabShader(GetGlobalShaderMap(FeatureLevel));
-		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.PreviewGrab"), PassFlags, GrabShader, Params, FIntVector(1, 1, 1));
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.PreviewGrab"), PassFlags, GrabShader, Params,
+			FComputeShaderUtils::GetGroupCount(1 + Params->PreviewGrabNeighborCount, ThreadGroupSize));
 	};
 #endif
 	auto ApplyInertia = [&](float FrameFraction)
@@ -1023,7 +1036,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			if (SkinStages && Tick == 0 && Sub == 0) SkinStages->CompleteRenderSkin();
 			if (!bFuseVerlet) Pass(ChiffonPass::ResetLambda, ConstraintCount);
 #if WITH_EDITOR
-			if (bGrab) ApplyGrab(false);
+			if (bGrab) ApplyGrab(false, true);
 #endif
 			// Rebuild the triangle hash every tick: skinned surfaces are interpolated to the tick's time.
 			if (bTriangles && !bStableContacts && (bMovingSurfaces || Sub == 0))

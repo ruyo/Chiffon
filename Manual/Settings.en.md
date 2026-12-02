@@ -14,6 +14,8 @@ When a vertex belongs to several swings, the one higher in the list takes priori
 
 **Grab Cloth** is on by default. In the **With Cloth** preview, left-drag a movable part of the cloth. The surrounding cloth continues to simulate while you hold it. Release the mouse button to let go.
 
+While holding the cloth, scroll up to widen the grab or down to narrow it. The default radius of 0 cm grabs a single point. You can also enter a value in **Radius (cm)**. A hint appears beside the cursor on your first grab in the project. The radius briefly appears there when you scroll.
+
 ## Mask
 
 The mask sets how freely each vertex moves, from 0 to 1.

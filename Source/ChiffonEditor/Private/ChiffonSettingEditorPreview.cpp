@@ -131,7 +131,7 @@ void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 	}
 	if (IsGrabbingCloth())
 	{
-		PDI->DrawPoint(GrabWorldTarget, FLinearColor::Yellow, 6.0f, SDPG_Foreground);
+		DrawGrabOverlay(PDI);
 	}
 	if (bHover && IsPaintEnabled())
 	{
@@ -298,7 +298,7 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 	if (IsGrabbingCloth() && GrabSource.IsValid())
 	{
 		// The component can move (for example Sway) while the cursor is held still.
-		GrabSource->SetPreviewGrab(GrabParticle, FVector3f(PreviewComponent->GetComponentTransform().InverseTransformPosition(GrabWorldTarget)));
+		UpdateGrabTarget();
 	}
 }
 
@@ -328,12 +328,30 @@ void FChiffonSettingEditor::ResetCloth()
 	RedrawPreview();
 }
 
-void FChiffonSettingEditor::DrawHud(FCanvas& Canvas)
+void FChiffonSettingEditor::DrawHud(FCanvas& Canvas, FViewport& InViewport)
 {
 	const UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
 	if (!Font)
 	{
 		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (IsGrabbingCloth() && (Now < GrabHintUntil || Now < GrabRadiusUntil))
+	{
+		const FString Message = (Now < GrabRadiusUntil
+			? FText::Format(LOCTEXT("GrabRadiusReadout", "Radius {0} cm"), FText::AsNumber(GrabRadius))
+			: LOCTEXT("GrabWheelHint", "Scroll to change the grab radius")).ToString();
+		int32 Height, Width;
+		Font->GetStringHeightAndWidth(Message, Height, Width);
+		const float Scale = Canvas.GetDPIScale();
+		const FVector2D Size = FVector2D(InViewport.GetSizeXY()) / Scale;
+		const FVector2D Mouse = FVector2D(InViewport.GetMouseX(), InViewport.GetMouseY()) / Scale;
+		const auto Place = [](double Cursor, double Extent, double Available)
+		{
+			const double After = Cursor + 14.0;
+			return FMath::Clamp(After + Extent <= Available ? After : Cursor - Extent - 14.0, 0.0, FMath::Max(0.0, Available - Extent));
+		};
+		Canvas.DrawShadowedString(Place(Mouse.X, Width, Size.X), Place(Mouse.Y, Height, Size.Y), Message, Font, FLinearColor::White);
 	}
 	double Y = 36.0;
 	auto Line = [&](const FText& Text)

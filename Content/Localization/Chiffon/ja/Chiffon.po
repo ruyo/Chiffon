@@ -5841,8 +5841,36 @@ msgstr "基準ポーズで追従先の面を探す最大距離。0 は距離制�
 #. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
 #: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
 msgctxt "ChiffonSettingEditor,GrabClothTip"
-msgid "Left-drag a movable part of the simulated cloth to pull it. Release to let go. Alt-drag or right-drag to move the camera."
-msgstr "動かしたい布を左ドラッグで引っ張り、ボタンを離すと手放します。Alt＋ドラッグまたは右ドラッグでカメラを操作します。"
+msgid "Left-drag the cloth to pull it. While holding, scroll up to widen the grab or down to narrow it. Release to let go. Alt-drag or right-drag to move the camera."
+msgstr "布を左ドラッグでつかみます。つかんだままホイールを上に回すと範囲が広がり、下に回すと狭まります。左ボタンを離すと手放します。Alt＋ドラッグまたは右ドラッグでカメラを操作します。"
+
+#. Key:	GrabRadiusLabel
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(442)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(442)
+msgctxt "ChiffonSettingEditor,GrabRadiusLabel"
+msgid "Radius (cm)"
+msgstr "半径 (cm)"
+
+#. Key:	GrabRadiusTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(442)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(442)
+msgctxt "ChiffonSettingEditor,GrabRadiusTip"
+msgid "Surface radius of the grab. Zero grabs a single point."
+msgstr "布の表面に沿ったつかみ半径です。0 cm で1点だけつかみます。"
+
+#. Key:	GrabRadiusReadout
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(342)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(342)
+msgctxt "ChiffonSettingEditor,GrabRadiusReadout"
+msgid "Radius {0} cm"
+msgstr "半径 {0} cm"
+
+#. Key:	GrabWheelHint
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(343)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(343)
+msgctxt "ChiffonSettingEditor,GrabWheelHint"
+msgid "Scroll to change the grab radius"
+msgstr "ホイールでつかむ範囲を調整"
 
 #. Key:	GrabCloth
 #. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(438)

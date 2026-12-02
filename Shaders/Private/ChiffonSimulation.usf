@@ -1243,9 +1243,26 @@ uint PreviewGrabParticle;
 float3 PreviewGrabTarget;
 uint PreviewGrabDisplay;
 
-[numthreads(1, 1, 1)]
-void PreviewGrabCS()
+struct FGrabPoint { float3 Offset; int Particle; float Weight; };
+StructuredBuffer<FGrabPoint> PreviewGrabNeighbors;
+uint PreviewGrabNeighborCount;
+
+[numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
+void PreviewGrabCS(uint3 ThreadId : SV_DispatchThreadID)
 {
+	uint Index = ThreadId.x;
+	if (Index > PreviewGrabNeighborCount) return;
+	if (Index > 0)
+	{
+		FGrabPoint Point = PreviewGrabNeighbors[Index - 1];
+		uint Neighbor = Point.Particle;
+		if (InvMass(Neighbor) == 0 || !Active(Neighbor)) return;
+		float3 Goal = ProjectPin(Neighbor, PreviewGrabTarget + Point.Offset, Anchor(Neighbor));
+		float3 Correction = (Goal - Positions[Neighbor].xyz) * Point.Weight;
+		Positions[Neighbor].xyz += Correction;
+		PreviousPositions[Neighbor].xyz += Correction;
+		return;
+	}
 	uint P = PreviewGrabParticle;
 	if (InvMass(P) == 0 || (PreviewGrabDisplay == 0 && !Active(P))) return;
 	float3 X;

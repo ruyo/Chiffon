@@ -541,6 +541,22 @@ bool FChiffonCpuPreviewGrabTest::RunTest(const FString& Parameters)
 	if (!Step(Dt)) return false;
 	Frame.PreviewGrabParticle = Tip;
 	Frame.PreviewGrabTarget = Skin.Positions[Tip] + FVector3f(0,3,0);
+	const auto BeforeGrab = History;
+	// Isolate the radial pull from the distance solver for this measurement.
+	const int32 OriginalIterations = Frame.Iterations;
+	Frame.Iterations = 0;
+	auto Neighbors = MakeShared<TArray<FChiffonPreviewGrabPoint>>();
+	Neighbors->Add({Skin.Positions[Tip-1] - Skin.Positions[Tip], Tip-1, 0.8f});
+	Neighbors->Add({Skin.Positions[1] - Skin.Positions[Tip], 1, 1.f});
+	Frame.PreviewGrabNeighbors = Neighbors;
+	if (!Step(Dt)) return false;
+	// Two substeps, each closing 80% of the remaining 3 cm gap.
+	TestTrue(TEXT("A free neighbor follows the weighted grip"),
+		FMath::IsNearlyEqual(History->Positions[Tip-1].Y, 3.f * (1.f - .2f * .2f), .001f));
+	TestTrue(TEXT("Wide grab respects pinned neighbors"), History->Positions[1].Equals(Skin.Positions[1]));
+	Frame.PreviewGrabNeighbors.Reset();
+	History = BeforeGrab;
+	Frame.Iterations = OriginalIterations;
 	if (!Step(Dt)) return false;
 	TestTrue(TEXT("The point stays under the cursor"), History->Positions[Tip].Equals(Frame.PreviewGrabTarget));
 	TestTrue(TEXT("The connected free neighbor responds while held"), History->Positions[Tip-1].Y > 0.f);
@@ -752,7 +768,7 @@ bool FChiffonGpuPreviewGrabTest::RunTest(const FString& Parameters)
 	const auto Data = MakeOptimizationMesh(5);
 	const int32 Particle = 21, Neighbor = 22, Frames = 12;
 	auto Target = [](int32 Tick) { return FVector3f(1, -3 - Tick * 0.3f, -2); };
-	auto Run = [&](bool bHold)
+	auto Run = [&](bool bHold, bool bWide = false)
 	{
 		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Lightweight,
 			[&](int32 Tick, FChiffonFrame& Frame, float& Dt)
@@ -760,14 +776,23 @@ bool FChiffonGpuPreviewGrabTest::RunTest(const FString& Parameters)
 				Dt = 1.f / 120; // Alternates frames with and without a solver tick.
 				Frame.PreviewGrabParticle = !bHold || Tick >= 8 ? INDEX_NONE : Tick < 2 ? 0 : Particle;
 				Frame.PreviewGrabTarget = Target(Tick);
+				if (bWide && Tick >= 2 && Tick < 8)
+				{
+					auto Points = MakeShared<TArray<FChiffonPreviewGrabPoint>>();
+					Points->Add({Data->RestPositions[Neighbor] - Data->RestPositions[Particle], Neighbor, .8f});
+					Frame.PreviewGrabNeighbors = MoveTemp(Points);
+				}
 			});
 	};
 	const FOptimizationRun Idle = Run(false);
 	const FOptimizationRun Drag = Run(true);
+	const FOptimizationRun Wide = Run(true, true);
+	if (!TestTrue(TEXT("Wide grab GPU readback completed"), Wide.bOK && Wide.Render.Num() == Frames)) return false;
 	if (!TestTrue(TEXT("GPU readbacks completed"), Drag.bOK && Idle.bOK && Drag.Render.Num() == Frames && Idle.Render.Num() == Frames)) return false;
 	TestTrue(TEXT("Fixed particle ignores the handle"), Drag.Render[1][0].Equals(Idle.Render[1][0], 1.e-4f));
 	for (int32 Tick = 2; Tick < 8; ++Tick)
 		TestTrue(TEXT("Held particle tracks the target even between solver ticks"), Drag.Render[Tick][Particle].Equals(Target(Tick), 1.e-3f));
+	TestFalse(TEXT("Changing radius affects the neighboring particle"), Wide.Render[7][Neighbor].Equals(Drag.Render[7][Neighbor], 1.e-3f));
 	TestFalse(TEXT("A free neighbor responds to the handle"), Drag.Render[7][Neighbor].Equals(Idle.Render[7][Neighbor], 1.e-3f));
 	TestTrue(TEXT("Released particle returns to simulation"), !Drag.Render.Last()[Particle].ContainsNaN() && !Drag.Render.Last()[Particle].Equals(Target(7), 1.e-3f));
 	return !HasAnyErrors();

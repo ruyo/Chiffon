@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "RenderGraphResources.h"
 #include "ChiffonExecution.h"
+#include "ChiffonPreviewGrabPoint.h"
 #include "ChiffonCookCache.h"
 #include "ChiffonStepClock.h"
 #include "RHIGPUReadback.h"
@@ -102,6 +103,7 @@ struct FChiffonFrame
 	FChiffonPassTiming* PassTiming = nullptr;
 #endif
 #if WITH_EDITOR
+	TSharedPtr<const TArray<FChiffonPreviewGrabPoint>> PreviewGrabNeighbors;
 	int32 PreviewGrabParticle = INDEX_NONE;
 	FVector3f PreviewGrabTarget = FVector3f::ZeroVector;
 	TSharedPtr<struct FChiffonPreviewGrabSurface> PreviewGrabSurface;

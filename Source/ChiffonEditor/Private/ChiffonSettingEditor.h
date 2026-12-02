@@ -8,6 +8,7 @@
 #include "ChiffonCooker.h"
 #include "ChiffonSetting.h"
 #include "ChiffonPreviewGuard.h"
+#include "ChiffonPreviewGrabPoint.h"
 #include "ChiffonFrameGraph.h"
 
 class FAdvancedPreviewScene;
@@ -92,7 +93,7 @@ public:
 
 	// Viewport interface
 	void DrawOverlay(FPrimitiveDrawInterface* PDI);
-	void DrawHud(FCanvas& Canvas);
+	void DrawHud(FCanvas& Canvas, FViewport& InViewport);
 	FReply ToggleSolverComparison();
 	void UpdateHover(const FVector& Origin, const FVector& Direction);
 	void ClearHover();
@@ -131,6 +132,7 @@ public:
 	bool BeginClothGrab(const FVector& Origin, const FVector& Direction, const FVector& ViewNormal);
 	void DragCloth(const FVector& Origin, const FVector& Direction);
 	void EndClothGrab();
+	void AdjustGrabRadius(float DeltaCm);
 
 private:
 	friend class UChiffonEditorTestLibrary;
@@ -172,6 +174,9 @@ private:
 	void SetPostProcessEnabled(bool bEnabled);
 	void ResetCloth();
 	void UpdateGrabSource();
+	void RebuildGrabNeighbors(const TArray<FVector3f>& Positions);
+	void UpdateGrabTarget();
+	void DrawGrabOverlay(FPrimitiveDrawInterface* PDI) const;
 	float GetPreviewFOV() const;
 	void SetPreviewFOV(float Degrees);
 	void SetReferencePose(bool bEnabled);
@@ -381,6 +386,12 @@ private:
 	bool bReferencePose = false;
 	bool bPostProcessNotificationDismissed = false;
 	bool bAnimationScrubbing = false;
+	static constexpr float MaxGrabRadius = 100.f;
+	float GrabRadius = 0.f;
+	double GrabHintUntil = 0.0;
+	double GrabRadiusUntil = 0.0;
+	TArray<float> GrabSurfaceDistances;
+	TSharedPtr<const TArray<FChiffonPreviewGrabPoint>> GrabNeighbors;
 	bool bGrabToolEnabled = true;
 	TWeakObjectPtr<UChiffonDeformerInstance> GrabSource;
 	int32 GrabParticle = INDEX_NONE;

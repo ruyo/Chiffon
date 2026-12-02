@@ -1,5 +1,64 @@
 #include "ChiffonSettingEditorPrivate.h"
 #include "Intersection/IntrRay3Triangle3.h"
+#include "Misc/ConfigCacheIni.h"
+
+namespace
+{
+FVector3f DisplayedParticle(const FChiffonCookedData& Data, int32 Particle, const TArray<FVector3f>& Positions)
+{
+	if (Data.ParticleSkinVertices.IsValidIndex(Particle) && Data.ParticleSkinWeights.IsValidIndex(Particle))
+	{
+		const FIntVector& V = Data.ParticleSkinVertices[Particle];
+		const FVector3f& W = Data.ParticleSkinWeights[Particle];
+		return Positions[V.X] * W.X + Positions[V.Y] * W.Y + Positions[V.Z] * W.Z;
+	}
+	return Positions[Data.Particles[Particle].RenderVertex];
+}
+
+bool CanPullMask(float Mask, const UChiffonSetting& Swing, int32 SkinIterations)
+{
+	const float Strength = FMath::Clamp(Swing.SkinPositionStiffness, 0.f, 1.f);
+	const float TipStrength = Strength * FMath::Clamp(Swing.SkinPositionTipMultiplier, 0.f, 1.f);
+	return Mask > 0.f && (SkinIterations == 0 || FMath::Lerp(Strength, TipStrength, Mask) < 1.f);
+}
+
+// Measure along triangle edges so overlapping cards cannot be grabbed through the air.
+void MeasureGrabSurface(const FChiffonCookedData& Data, int32 Center, float Limit, TArray<float>& Distances)
+{
+	TArray<TArray<int32>> Edges;
+	Edges.SetNum(Data.Particles.Num());
+	const int32 Group = Data.Particles[Center].Group;
+	for (const FIntVector& Face : Data.Triangles)
+	{
+		for (int32 K = 0; K < 3; ++K)
+		{
+			const int32 A = Face[K], B = Face[(K + 1) % 3];
+			if (Data.Particles[A].Group != Group || Data.Particles[B].Group != Group) continue;
+			Edges[A].Add(B);
+			Edges[B].Add(A);
+		}
+	}
+	Distances.Init(TNumericLimits<float>::Max(), Data.Particles.Num());
+	Distances[Center] = 0.f;
+	using FStep = TPair<float, int32>;
+	TArray<FStep> Queue;
+	const auto Nearest = [](const FStep& A, const FStep& B) { return A.Key < B.Key; };
+	Queue.HeapPush(FStep(0.f, Center), Nearest);
+	while (!Queue.IsEmpty())
+	{
+		FStep Step;
+		Queue.HeapPop(Step, Nearest, EAllowShrinking::No);
+		if (Step.Key > Distances[Step.Value]) continue;
+		for (const int32 Next : Edges[Step.Value])
+		{
+			const float Distance = Step.Key + FVector3f::Distance(Data.Particles[Step.Value].Position, Data.Particles[Next].Position);
+			if (Distance >= Limit || Distance >= Distances[Next]) continue;
+			Distances[Next] = Distance;
+			Queue.HeapPush(FStep(Distance, Next), Nearest);
+		}
+	}
+}
+}
 
 bool FChiffonSettingEditor::IsGrabToolActive() const
 {
@@ -76,27 +135,30 @@ bool FChiffonSettingEditor::BeginClothGrab(const FVector& Origin, const FVector&
 		const FChiffonParticle& P = Data.Particles[Entry.Key];
 		const UChiffonSetting* Swing = Deformer->Settings.IsValidIndex(P.Group) ? Deformer->Settings[P.Group].Get() : nullptr;
 		if (!Swing || !Swing->IsSimulated() || Swing->MaxDistance <= 0 || P.Mask <= 0 || !Positions.IsValidIndex(P.RenderVertex)) continue;
-		const float SkinStrength = FMath::Clamp(Swing->SkinPositionStiffness, 0.f, 1.f);
-		const float TipStrength = SkinStrength * FMath::Clamp(Swing->SkinPositionTipMultiplier, 0.f, 1.f);
-		if (FMath::Lerp(SkinStrength, TipStrength, P.Mask) >= 1.f && Deformer->ResolveSolverCounts(*Swing).SkinPositionIterations > 0) continue;
+		if (!CanPullMask(P.Mask, *Swing, Deformer->ResolveSolverCounts(*Swing).SkinPositionIterations)) continue;
 		BestWeight = Entry.Value;
 		BestParticle = Entry.Key;
 	}
 	if (BestParticle == INDEX_NONE) return false;
-	FVector3f Start = Positions[Data.Particles[BestParticle].RenderVertex];
-	if (Data.ParticleSkinVertices.IsValidIndex(BestParticle) && Data.ParticleSkinWeights.IsValidIndex(BestParticle))
-	{
-		// A remeshed particle can be anywhere inside its source face, away from its representative vertex.
-		const FIntVector& V = Data.ParticleSkinVertices[BestParticle];
-		const FVector3f& W = Data.ParticleSkinWeights[BestParticle];
-		Start = Positions[V.X] * W.X + Positions[V.Y] * W.Y + Positions[V.Z] * W.Z;
-	}
+	const FVector3f Start = DisplayedParticle(Data, BestParticle, Positions);
 	GrabPlaneOrigin = Transform.TransformPosition(Ray.PointAt(Nearest));
 	GrabPlaneNormal = ViewNormal;
 	GrabWorldTarget = Transform.TransformPosition(FVector(Start));
 	GrabOffset = GrabWorldTarget - GrabPlaneOrigin;
 	GrabParticle = BestParticle;
-	GrabSource->SetPreviewGrab(GrabParticle, Start);
+	RebuildGrabNeighbors(Positions);
+	UpdateGrabTarget();
+	if (Viewport && !GIsAutomationTesting)
+	{
+		bool bSeen = false;
+		GConfig->GetBool(TEXT("Chiffon.Preview"), TEXT("GrabWheelHintSeen"), bSeen, GEditorPerProjectIni);
+		if (!bSeen)
+		{
+			GrabHintUntil = FPlatformTime::Seconds() + 2.0;
+			GConfig->SetBool(TEXT("Chiffon.Preview"), TEXT("GrabWheelHintSeen"), true, GEditorPerProjectIni);
+			GConfig->Flush(false, GEditorPerProjectIni);
+		}
+	}
 	RedrawPreview();
 	return true;
 }
@@ -109,7 +171,71 @@ void FChiffonSettingEditor::DragCloth(const FVector& Origin, const FVector& Dire
 	const double Distance = FVector::DotProduct(GrabPlaneOrigin - Origin, GrabPlaneNormal) / Denominator;
 	if (Distance < 0) return;
 	GrabWorldTarget = Origin + Distance * Direction + GrabOffset;
-	GrabSource->SetPreviewGrab(GrabParticle, FVector3f(PreviewComponent->GetComponentTransform().InverseTransformPosition(GrabWorldTarget)));
+	UpdateGrabTarget();
+	RedrawPreview();
+}
+
+void FChiffonSettingEditor::UpdateGrabTarget()
+{
+	GrabSource->SetPreviewGrab(GrabParticle, FVector3f(PreviewComponent->GetComponentTransform().InverseTransformPosition(GrabWorldTarget)), GrabNeighbors);
+}
+
+void FChiffonSettingEditor::RebuildGrabNeighbors(const TArray<FVector3f>& Positions)
+{
+	if (GrabRadius <= 0.f)
+	{
+		GrabNeighbors.Reset();
+		return;
+	}
+	const FChiffonCookedData& Data = Cache->Data;
+	if (GrabSurfaceDistances.IsEmpty()) MeasureGrabSurface(Data, GrabParticle, MaxGrabRadius, GrabSurfaceDistances);
+	const FVector3f Center(PreviewComponent->GetComponentTransform().InverseTransformPosition(GrabWorldTarget));
+	auto Points = MakeShared<TArray<FChiffonPreviewGrabPoint>>();
+	const UChiffonSetting& Swing = *Deformer->Settings[Data.Particles[GrabParticle].Group];
+	const int32 SkinIterations = Deformer->ResolveSolverCounts(Swing).SkinPositionIterations;
+	int32 OldIndex = 0;
+	for (int32 I = 0; I < GrabSurfaceDistances.Num(); ++I)
+	{
+		const float Distance = GrabSurfaceDistances[I];
+		if (I == GrabParticle || Distance >= GrabRadius || !CanPullMask(Data.Particles[I].Mask, Swing, SkinIterations)) continue;
+		// Keep existing attachments. New particles take their offsets from the displayed pose at the moment of joining.
+		while (GrabNeighbors && OldIndex < GrabNeighbors->Num() && (*GrabNeighbors)[OldIndex].Particle < I) ++OldIndex;
+		const bool bRetained = GrabNeighbors && GrabNeighbors->IsValidIndex(OldIndex) && (*GrabNeighbors)[OldIndex].Particle == I;
+		const FVector3f Offset = bRetained ? (*GrabNeighbors)[OldIndex].Offset : DisplayedParticle(Data, I, Positions) - Center;
+		const float T = 1.f - Distance / GrabRadius;
+		Points->Add({Offset, I, T * T * (3.f - 2.f * T)});
+	}
+	GrabNeighbors = MoveTemp(Points);
+}
+
+void FChiffonSettingEditor::DrawGrabOverlay(FPrimitiveDrawInterface* PDI) const
+{
+	PDI->DrawPoint(GrabWorldTarget, FLinearColor::Yellow, 6.f, SDPG_Foreground);
+	if (!GrabNeighbors || GrabNeighbors->IsEmpty() || FPlatformTime::Seconds() >= GrabRadiusUntil || !GrabSource.IsValid()) return;
+	TArray<FVector3f> Positions;
+	if (!GrabSource->GetPreviewGrabPositions(LOD, Positions) || Positions.Num() != Cache->Data.RenderToParticle.Num()) return;
+	for (const FChiffonPreviewGrabPoint& Point : *GrabNeighbors)
+	{
+		const FVector Position(DisplayedParticle(Cache->Data, Point.Particle, Positions));
+		PDI->DrawPoint(PreviewComponent->GetComponentTransform().TransformPosition(Position),
+			FMath::Lerp(FLinearColor::White, FLinearColor::Yellow, Point.Weight), 3.f, SDPG_World);
+	}
+}
+
+void FChiffonSettingEditor::AdjustGrabRadius(float DeltaCm)
+{
+	if (!IsGrabbingCloth() || !GrabSource.IsValid()) return;
+	const float NewRadius = FMath::Clamp(GrabRadius + DeltaCm, 0.f, MaxGrabRadius);
+	if (NewRadius != GrabRadius)
+	{
+		TArray<FVector3f> Positions;
+		if (!GrabSource->GetPreviewGrabPositions(LOD, Positions) || Positions.Num() != Cache->Data.RenderToParticle.Num()) return;
+		GrabRadius = NewRadius;
+		RebuildGrabNeighbors(Positions);
+		UpdateGrabTarget();
+	}
+	GrabHintUntil = 0.0;
+	GrabRadiusUntil = FPlatformTime::Seconds() + 1.0;
 	RedrawPreview();
 }
 
@@ -117,4 +243,7 @@ void FChiffonSettingEditor::EndClothGrab()
 {
 	if (IsGrabbingCloth() && GrabSource.IsValid()) GrabSource->SetPreviewGrab(INDEX_NONE, FVector3f::ZeroVector);
 	GrabParticle = INDEX_NONE;
+	GrabSurfaceDistances.Reset();
+	GrabNeighbors.Reset();
+	GrabHintUntil = GrabRadiusUntil = 0.0;
 }

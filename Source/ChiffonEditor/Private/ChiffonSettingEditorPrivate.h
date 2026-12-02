@@ -143,7 +143,7 @@ public:
 		FEditorViewportClient::DrawCanvas(InViewport, View, Canvas);
 		if (const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin())
 		{
-			Pinned->DrawHud(Canvas);
+			Pinned->DrawHud(Canvas, InViewport);
 		}
 	}
 
@@ -152,6 +152,11 @@ public:
 		const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin();
 		if (Pinned && Pinned->IsGrabbingCloth())
 		{
+			if (!IsAltPressed() && (EventArgs.Key == EKeys::MouseScrollUp || EventArgs.Key == EKeys::MouseScrollDown))
+			{
+				if (EventArgs.Event == IE_Pressed) Pinned->AdjustGrabRadius(EventArgs.Key == EKeys::MouseScrollUp ? 1.f : -1.f);
+				return true;
+			}
 			const bool bReleased = EventArgs.Key == EKeys::LeftMouseButton && EventArgs.Event == IE_Released;
 			const bool bEscape = EventArgs.Key == EKeys::Escape && EventArgs.Event == IE_Pressed;
 			if (bReleased || bEscape || IsAltPressed() || EventArgs.Key == EKeys::RightMouseButton)
@@ -250,7 +255,7 @@ public:
 	virtual bool InputAxis(const FInputKeyEventArgs& Args) override
 	{
 		const auto Pinned = Editor.Pin();
-		if (Pinned && Pinned->IsGrabbingCloth() && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY)) return true;
+		if (Pinned && Pinned->IsGrabbingCloth() && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY || Args.Key == EKeys::MouseWheelAxis)) return true;
 		return FEditorViewportClient::InputAxis(Args);
 	}
 

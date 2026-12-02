@@ -97,6 +97,13 @@ bool FChiffonPreviewDragTest::RunTest(const FString& Parameters)
 			const FVector Normal = ((B - A) ^ (C - A)).GetSafeNormal();
 			const FVector RayOrigin = 0.8 * A + 0.1 * (B + C) + Normal;
 			if (!TestTrue(TEXT("Click on the displayed triangle starts a grab"), Editor->BeginClothGrab(RayOrigin, -Normal, Normal))) return true;
+			TestEqual(TEXT("Default grab is a single point"), Editor->GrabRadius, 0.f);
+			Editor->AdjustGrabRadius(1.f);
+			TestEqual(TEXT("Scroll up widens the grab"), Editor->GrabRadius, 1.f);
+			TestTrue(TEXT("Wheel shows transient radius feedback"), Editor->GrabRadiusUntil > FPlatformTime::Seconds());
+			Editor->AdjustGrabRadius(-2.f);
+			TestEqual(TEXT("Scroll down stops at a point"), Editor->GrabRadius, 0.f);
+			TestFalse(TEXT("Zero radius releases the neighbors"), Editor->GrabNeighbors.IsValid());
 			Run->Rest = MoveTemp(Points);
 			Run->GrabVertex = Editor->Cache->Data.Particles[Editor->GrabParticle].RenderVertex;
 			Run->Pull = FVector3f((B - A).GetSafeNormal() * 8.0);
@@ -114,6 +121,7 @@ bool FChiffonPreviewDragTest::RunTest(const FString& Parameters)
 				if (Editor->Cache->Data.RenderToParticle[V] == Editor->GrabParticle || Points[V].Equals(Run->Rest[V], 0.02f)) continue;
 				TestTrue(TEXT("Solver moved a neighbor before release"), Editor->IsGrabbingCloth());
 				Editor->EndClothGrab();
+				TestEqual(TEXT("Release clears cursor feedback"), Editor->GrabRadiusUntil, 0.0);
 				Run->bReleased = true;
 				break;
 			}
