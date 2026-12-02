@@ -1425,6 +1425,7 @@ void UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting& Setting, const FChi
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping), Setting.Damping, FMath::Clamp(Preset.Damping, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), Setting.Substeps, FMath::Clamp(Preset.Substeps, 0, 16));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity), Setting.Gravity, Preset.Gravity);
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, WindResponse), Setting.WindResponse, Preset.WindResponse);
 }
 
 bool UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting* Setting, const FString& Name)
@@ -1455,6 +1456,7 @@ static FChiffonTuningPreset ReadCardTuning(const UChiffonSetting& Setting)
 	Values.Damping = Setting.Damping;
 	Values.Substeps = Setting.Substeps;
 	Values.Gravity = Setting.Gravity;
+	Values.WindResponse = Setting.WindResponse;
 	return Values;
 }
 
@@ -1503,6 +1505,7 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 			&& Preset.SkinPositionIterations == Current.SkinPositionIterations
 			&& FMath::IsNearlyEqual(Preset.SkinPositionTipMultiplier, Current.SkinPositionTipMultiplier, 1.e-4f)
 			&& Preset.Substeps == Current.Substeps
+			&& FMath::IsNearlyEqual(Preset.WindResponse, Current.WindResponse, 1.e-4f)
 			&& Preset.Gravity.Equals(Current.Gravity, 1.e-4);
 	};
 	// Preset assets that are loaded (the Preset menu loads them all).

@@ -14,6 +14,7 @@ FText FChiffonSettingEditor::GetSwingName(int32 Index) const
 
 void FChiffonSettingEditor::SelectSwing(int32 Index, bool bForce)
 {
+	if (IsPickingRange() && Index != SelectedSwing) CancelRangePick();
 	UChiffonSetting* NewSetting = Deformer && Deformer->Settings.IsValidIndex(Index) ? Deformer->Settings[Index].Get() : nullptr;
 	if (bStroking)
 	{
@@ -92,6 +93,7 @@ void FChiffonSettingEditor::ApplySwingOrder(const TArray<UChiffonSetting*>& NewS
 
 void FChiffonSettingEditor::SwingsChanged()
 {
+	CancelRangePick();
 	UChiffonCookLibrary::InvalidateChecks();
 	ResolveTarget();
 	RefreshSwingList();
@@ -277,6 +279,9 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildAddSwingMenu()
 		Menu.AddMenuEntry(Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateSP(this, &FChiffonSettingEditor::AddSwing, Template)));
 	};
 	Menu.BeginSection(NAME_None, LOCTEXT("AddSwingSection", "New Swing"));
+	Menu.AddMenuEntry(LOCTEXT("PickRangeMenu", "Select on Model"), LOCTEXT("PickRangeMenuTip", "Click a part in the preview to create a swing from it."), FSlateIcon(),
+		FUIAction(FExecuteAction::CreateSP(this, &FChiffonSettingEditor::BeginRangePick),
+			FCanExecuteAction::CreateLambda([this]() { return bMeshValid && !Comparison.Active() && !IsPickingRange(); })));
 	Add(LOCTEXT("TemplateSkirt", "Skirt"), LOCTEXT("TemplateSkirtTip", "Pinned at the top of the simulated part, free from 60% of its height down."), int32(EChiffonMaskTemplate::Skirt));
 	Add(LOCTEXT("TemplateLong", "Cape / Long Cloth"), LOCTEXT("TemplateLongTip", "Pinned only near the top, free from 25% of the height down."), int32(EChiffonMaskTemplate::LongCloth));
 	Add(LOCTEXT("TemplateEdges", "Frills / Free Edges"), LOCTEXT("TemplateEdgesTip", "Open edges are free; 3 cm or more inside the edge is pinned."), int32(EChiffonMaskTemplate::FreeEdges));

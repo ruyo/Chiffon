@@ -171,6 +171,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &FChiffonCardSolverCounts::Substeps, 1, 16);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, WindResponse));
 	// Reduction: one group whose header is the on/off switch, so the full and reduced mesh can be compared at a click.
 	// Off greys out the values below and keeps them.
 	{

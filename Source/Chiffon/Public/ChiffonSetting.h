@@ -176,6 +176,9 @@ struct FChiffonTuningPreset
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Gravity (cm/s^2)"))
 	FVector Gravity = FVector(0, 0, -980);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Wind Response", ClampMin="0", UIMax="4", ToolTip="Scales wind on this swing. 0 ignores wind, 1 uses normal strength."))
+	float WindResponse = 1.f;
 };
 
 /**
@@ -300,6 +303,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Gravity (cm/s^2)", ToolTip="Acceleration in component space."))
 	FVector Gravity = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Wind Response", ClampMin="0", UIMax="4", ToolTip="Scales wind on this swing. 0 ignores wind, 1 uses normal strength."))
+	float WindResponse = 1.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Movement Inertia", ClampMin="0",
 		ToolTip="How much the cloth lags behind when the character moves. 0 = moves with the character, 1 = full world inertia."))

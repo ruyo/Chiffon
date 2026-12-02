@@ -7,6 +7,8 @@ void FChiffonSettingEditor::SetView(EChiffonMaskView NewView)
 	if (bStroking) EndStroke();
 	if (View != NewView) EndClothGrab();
 	if (View != NewView) PerformanceHistory.Reset();
+	if (IsPickingRange() && NewView != View) Pick = {};
+	if (View != NewView) bAdjustWindDirection = false;
 	View = NewView;
 	ClearHover();
 	if (View == EChiffonMaskView::Layer)
@@ -38,6 +40,13 @@ void FChiffonSettingEditor::RebuildOverlayColors()
 	OverlayColors.SetNum(NumVertices);
 	for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
 	{
+		if (IsPickingRange())
+		{
+			const bool bPicked = Pick.Selected.IsValidIndex(Vertex) && Pick.Selected[Vertex];
+			const bool bClaimed = Pick.Claimed.IsValidIndex(Vertex) && Pick.Claimed[Vertex];
+			OverlayColors[Vertex] = bPicked ? (bClaimed ? FLinearColor(1.f, 0.35f, 0.f) : FLinearColor(0.f, 0.8f, 0.85f)) : Unsimulated;
+			continue;
+		}
 		const bool bSelected = bPreviewValid && Preview.Selected[Vertex];
 		FLinearColor Color = Unsimulated;
 		switch (View)
@@ -103,8 +112,36 @@ void FChiffonSettingEditor::RebuildOverlayColors()
 	}
 }
 
+void FChiffonSettingEditor::DragWindDirection(const FVector& RayOrigin, const FVector& RayDirection, float DeltaX)
+{
+	if (!bAdjustWindDirection || !PreviewComponent) return;
+	const FVector Pivot = PreviewComponent->Bounds.Origin;
+	const FVector Up = PreviewComponent->GetUpVector();
+	const double Denominator = FVector::DotProduct(RayDirection, Up);
+	const double Distance = FMath::Abs(Denominator) > 0.04 ? FVector::DotProduct(Pivot - RayOrigin, Up) / Denominator : -1.0;
+	if (Distance > 0)
+	{
+		const FVector Offset = PreviewComponent->GetComponentQuat().UnrotateVector(RayOrigin + Distance * RayDirection - Pivot);
+		if (Offset.SizeSquared2D() > 1.0) WindDirection = FVector(Offset.X, Offset.Y, 0).GetSafeNormal();
+	}
+	else
+	{
+		// When the camera is level with the arrow, the cursor ray cannot intersect its plane reliably.
+		WindDirection = WindDirection.RotateAngleAxis(DeltaX * 0.75f, FVector::UpVector);
+	}
+	RedrawPreview();
+}
+
 void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 {
+	if ((bWindMenuOpen || bAdjustWindDirection) && View == EChiffonMaskView::Model && PreviewComponent)
+	{
+		const auto& Bounds = PreviewComponent->Bounds;
+		const double Length = FMath::Max(10.0, Bounds.SphereRadius * 0.7);
+		const FVector Direction = PreviewComponent->GetComponentQuat().RotateVector(WindDirection);
+		const FTransform Arrow(Direction.Rotation(), Bounds.Origin);
+		DrawDirectionalArrow(PDI, Arrow.ToMatrixNoScale(), FLinearColor(0.1f, 0.8f, 1.f), Length, Length * 0.2, SDPG_Foreground, 2.f);
+	}
 	if (bPreviewValid && Setting && Setting->IsFollower() && View == EChiffonMaskView::Selection)
 	{
 		for (const auto& Binding : Preview.FollowBindings)
@@ -133,11 +170,11 @@ void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 	{
 		DrawGrabOverlay(PDI);
 	}
-	if (bHover && IsPaintEnabled())
+	if (bHover && (IsPaintEnabled() || IsExcludingRange()))
 	{
 		FVector AxisX, AxisY;
 		HoverNormal.FindBestAxisVectors(AxisX, AxisY);
-		const FLinearColor Color = bStrokeInvert && bStroking ? MaskColor(1.0f - BrushValue) : MaskColor(BrushValue);
+		const FLinearColor Color = IsExcludingRange() ? FLinearColor::Red : bStrokeInvert && bStroking ? MaskColor(1.0f - BrushValue) : MaskColor(BrushValue);
 		DrawCircle(PDI, HoverPoint, AxisX, AxisY, FLinearColor::White, BrushRadius, 48, SDPG_Foreground, 1.5f);
 		DrawCircle(PDI, HoverPoint, AxisX, AxisY, Color, BrushRadius * 0.5f, 32, SDPG_Foreground, 1.0f);
 	}
@@ -262,10 +299,32 @@ void FChiffonSettingEditor::PlaceComponents()
 	CompareComponent->SetWorldLocation(Sway - CompareOffset);
 }
 
+FVector FChiffonSettingEditor::AdvancePreviewWind(float DeltaSeconds)
+{
+	if (View != EChiffonMaskView::Model || ClothPreview == EChiffonClothPreview::Off || !PreviewComponent)
+	{
+		WindTime = 0.0;
+		GustRemaining = 0.f;
+		return FVector::ZeroVector;
+	}
+	GustRemaining = FMath::Max(0.f, GustRemaining - DeltaSeconds);
+	WindTime = bPreviewWind ? WindTime + DeltaSeconds : 0.0;
+	if (!bPreviewWind && GustRemaining == 0.f) return FVector::ZeroVector;
+	const float Pulse = 0.5f * (1.f - FMath::Cos(UE_TWO_PI * GustRemaining));
+	const FVector Direction = PreviewComponent->GetComponentQuat().RotateVector(WindDirection);
+	// Overlapping slow rhythms vary the pressure smoothly without changing the chosen direction.
+	const double Breeze = bPreviewWind ? 1.0 + 0.22 * FMath::Sin(1.7 * WindTime) + 0.08 * FMath::Sin(4.1 * WindTime) : 0.0;
+	return Direction * (WindSpeed * (Breeze + Pulse));
+}
+
 void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 {
-	if (UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance())
+	const FVector PreviewWind = AdvancePreviewWind(DeltaSeconds);
+	UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance();
+	if (!Instance || Comparison.Active()) bAdjustWindDirection = false;
+	if (Instance)
 	{
+		Instance->SetWindVelocity(PreviewWind);
 		Instance->SetCollectPreviewPerformance((bShowPerformance || bAutoDisableHeavyCloth) && ClothPreview != EChiffonClothPreview::Off);
 	}
 	if (Viewport && Viewport->GetClient() && !Viewport->GetClient()->IsVisible())
@@ -369,7 +428,7 @@ void FChiffonSettingEditor::DrawHud(FCanvas& Canvas, FViewport& InViewport)
 		Y += DrawComparison(Canvas, Y + 6.0, Font);
 		Y += 8.0;
 	}
-	if (bPreviewValid && Setting && !Setting->IsFollower() && Preview.Selected.IsValidIndex(HoverVertex))
+	if (!IsPickingRange() && bPreviewValid && Setting && !Setting->IsFollower() && Preview.Selected.IsValidIndex(HoverVertex))
 	{
 		FNumberFormattingOptions Format;
 		Format.MinimumFractionalDigits = 2;
@@ -463,6 +522,8 @@ FText FChiffonSettingEditor::GetLegendText() const
 {
 	switch (View)
 	{
+	case EChiffonMaskView::PickRange:
+		return LOCTEXT("PickRangeColors", "Cyan: selected. Orange: already assigned to a swing.");
 	case EChiffonMaskView::Model:
 		return LOCTEXT("LegendModel", "The mesh with its own materials.");
 	case EChiffonMaskView::Selection:

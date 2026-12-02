@@ -49,7 +49,7 @@ private:
 
 bool FChiffonSettingEditor::IsPaintEnabled() const
 {
-	return bPaintMode && ActiveTab == 1 && bMeshValid && !IsMotionPreview() && IsPaintLayerSelected();
+	return !IsPickingRange() && bPaintMode && ActiveTab == 1 && bMeshValid && !IsMotionPreview() && IsPaintLayerSelected();
 }
 
 bool FChiffonSettingEditor::BeginStroke(bool bInvert)

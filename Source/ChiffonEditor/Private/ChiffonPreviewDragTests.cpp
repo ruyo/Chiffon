@@ -16,6 +16,48 @@
 #include "RHI.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonPreviewWindTest, "Chiffon.Editor.PreviewWind",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FChiffonPreviewWindTest::RunTest(const FString& Parameters)
+{
+	FChiffonSettingEditor Editor;
+	Editor.Deformer = NewObject<UChiffonDeformer>();
+	GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->NotifyAssetOpened(Editor.Deformer, &Editor);
+	Editor.PreviewComponent = NewObject<USkeletalMeshComponent>();
+	Editor.View = EChiffonMaskView::Model;
+	Editor.ClothPreview = EChiffonClothPreview::Simulated;
+	TestTrue(TEXT("New preview is calm"), Editor.AdvancePreviewWind(0).IsZero());
+	Editor.GustRemaining = 1.f;
+	TestTrue(TEXT("One-shot gust peaks at selected speed"), Editor.AdvancePreviewWind(0.5f).Equals(FVector(-3,0,0)));
+	TestTrue(TEXT("One-shot gust leaves still air"), Editor.AdvancePreviewWind(0.5f).IsZero());
+	Editor.bPreviewWind = true;
+	Editor.bAdjustWindDirection = true;
+	const FVector Pivot = Editor.PreviewComponent->Bounds.Origin;
+	Editor.DragWindDirection(Pivot + FVector(0,20,10), -FVector::UpVector, 0);
+	Editor.FinishWindDirection();
+	TestTrue(TEXT("Dragging the arrow aims airflow at the cursor"), Editor.AdvancePreviewWind(0).Equals(FVector(0,3,0)));
+	double Low = Editor.WindSpeed, High = Editor.WindSpeed;
+	for (int32 Frame = 0; Frame < 480; ++Frame)
+	{
+		const double Speed = Editor.AdvancePreviewWind(1.f / 60.f).Y;
+		Low = FMath::Min(Low, Speed);
+		High = FMath::Max(High, Speed);
+	}
+	TestTrue(TEXT("Breeze strengthens and weakens around the selected speed"), Low < 2.6 && High > 3.4);
+	TestTrue(TEXT("Breeze stays within its range"), Low >= 2.1 - 1.e-6 && High <= 3.9 + 1.e-6);
+	const double BeforeGust = Editor.WindTime;
+	const FVector BreezeAtPeak = Editor.AdvancePreviewWind(0.5f);
+	const FVector BreezeAfterGust = Editor.AdvancePreviewWind(0.5f);
+	Editor.WindTime = BeforeGust;
+	Editor.GustRemaining = 1.f;
+	TestTrue(TEXT("Gust adds to the current breeze"), Editor.AdvancePreviewWind(0.5f).Equals(BreezeAtPeak + FVector(0,3,0)));
+	TestTrue(TEXT("Breeze continues after the gust"), Editor.AdvancePreviewWind(0.5f).Equals(BreezeAfterGust));
+	Editor.ClothPreview = EChiffonClothPreview::Off;
+	TestTrue(TEXT("Plain mesh preview is calm"), Editor.AdvancePreviewWind(0).IsZero());
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FChiffonPreviewDragTest, "Chiffon.Editor.PreviewDrag",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
 

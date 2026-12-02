@@ -150,6 +150,60 @@ public:
 	virtual bool InputKey(const FInputKeyEventArgs& EventArgs) override
 	{
 		const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin();
+		if (Pinned && Pinned->IsRangeStrokeActive())
+		{
+			if (EventArgs.Key == EKeys::LeftMouseButton && EventArgs.Event == IE_Released)
+			{
+				TraceRangeStroke(Viewport->GetMouseX(), Viewport->GetMouseY());
+				Pinned->EndRangeStroke();
+				return true;
+			}
+			if (IsAltPressed() || EventArgs.Key == EKeys::RightMouseButton) Pinned->EndRangeStroke();
+		}
+		if (Pinned && Pinned->IsAdjustingWind())
+		{
+			if (EventArgs.Event == IE_Pressed && EventArgs.Key == EKeys::Escape)
+			{
+				if (WindDragX.IsSet()) Viewport->CaptureMouse(false);
+				WindDragX.Reset();
+				Pinned->FinishWindDirection();
+				return true;
+			}
+			if (EventArgs.Key == EKeys::LeftMouseButton && !IsAltPressed() && !Viewport->KeyState(EKeys::RightMouseButton))
+			{
+				if (EventArgs.Event == IE_Pressed)
+				{
+					WindDragX = Viewport->GetMouseX();
+					Viewport->CaptureMouse(true);
+				}
+				else if (EventArgs.Event == IE_Released)
+				{
+					UpdateWindDrag(Viewport->GetMouseX(), Viewport->GetMouseY());
+					WindDragX.Reset();
+					Viewport->CaptureMouse(false);
+					Pinned->FinishWindDirection();
+				}
+				return true;
+			}
+		}
+		if (Pinned && Pinned->IsPickingRange())
+		{
+			if (EventArgs.Key == EKeys::Escape && EventArgs.Event == IE_Pressed)
+			{
+				Pinned->CancelRangePick();
+				return true;
+			}
+			if (EventArgs.Key == EKeys::LeftMouseButton && !IsAltPressed() && !Viewport->KeyState(EKeys::RightMouseButton))
+			{
+				if (EventArgs.Event == IE_Pressed)
+				{
+					const FIntPoint Pixel(Viewport->GetMouseX(), Viewport->GetMouseY());
+					Pinned->BeginRangeStroke(Pixel, IsShiftPressed());
+					TraceRangeStroke(Pixel.X, Pixel.Y);
+				}
+				return true;
+			}
+		}
 		if (Pinned && Pinned->IsGrabbingCloth())
 		{
 			if (!IsAltPressed() && (EventArgs.Key == EKeys::MouseScrollUp || EventArgs.Key == EKeys::MouseScrollDown))
@@ -232,6 +286,8 @@ public:
 
 	virtual void MouseMove(FViewport* InViewport, int32 X, int32 Y) override
 	{
+		if (UpdateWindDrag(X, Y)) return;
+		if (TraceRangeStroke(X, Y)) return;
 		if (UpdateClothDrag(X, Y)) return;
 		FEditorViewportClient::MouseMove(InViewport, X, Y);
 		const auto Pinned = Editor.Pin();
@@ -241,6 +297,8 @@ public:
 	virtual void CapturedMouseMove(FViewport* InViewport, int32 X, int32 Y) override
 	{
 		const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin();
+		if (UpdateWindDrag(X, Y)) return;
+		if (TraceRangeStroke(X, Y)) return;
 		if (UpdateClothDrag(X, Y)) return;
 		if (Pinned && Pinned->IsStroking())
 		{
@@ -255,13 +313,21 @@ public:
 	virtual bool InputAxis(const FInputKeyEventArgs& Args) override
 	{
 		const auto Pinned = Editor.Pin();
+		if (WindDragX.IsSet() && Pinned && Pinned->IsAdjustingWind() && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY)) return true;
 		if (Pinned && Pinned->IsGrabbingCloth() && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY || Args.Key == EKeys::MouseWheelAxis)) return true;
+		if (Pinned && Pinned->IsPickingRange() && !IsAltPressed() && Viewport->KeyState(EKeys::LeftMouseButton) &&
+			!Viewport->KeyState(EKeys::RightMouseButton) && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY)) return true;
 		return FEditorViewportClient::InputAxis(Args);
 	}
 
 	virtual void LostFocus(FViewport* InViewport) override
 	{
-		if (const auto Pinned = Editor.Pin()) Pinned->EndClothGrab();
+		WindDragX.Reset();
+		if (const auto Pinned = Editor.Pin())
+		{
+			Pinned->EndRangeStroke();
+			Pinned->EndClothGrab();
+		}
 		FEditorViewportClient::LostFocus(InViewport);
 	}
 
@@ -271,7 +337,11 @@ public:
 		FEditorViewportClient::MouseLeave(InViewport);
 		if (const TSharedPtr<FChiffonSettingEditor> Pinned = Editor.Pin())
 		{
-			if (!InViewport->HasMouseCapture()) Pinned->EndClothGrab();
+			if (!InViewport->HasMouseCapture())
+			{
+				Pinned->EndRangeStroke();
+				Pinned->EndClothGrab();
+			}
 			Pinned->ClearHover();
 		}
 		if (!IsRealtime()) Invalidate(false, false);
@@ -279,6 +349,47 @@ public:
 
 private:
 	TOptional<FIntPoint> PendingHover;
+
+	TOptional<int32> WindDragX;
+
+	bool UpdateWindDrag(int32 X, int32 Y)
+	{
+		const auto Pinned = Editor.Pin();
+		if (!WindDragX.IsSet() || !Pinned || !Pinned->IsAdjustingWind()) return false;
+		FVector Origin, Direction, ViewNormal;
+		if (GetMouseRay(X, Y, Origin, Direction, ViewNormal)) Pinned->DragWindDirection(Origin, Direction, X - WindDragX.GetValue());
+		WindDragX = X;
+		return true;
+	}
+
+	bool TraceRangeStroke(int32 X, int32 Y)
+	{
+		const auto Pinned = Editor.Pin();
+		if (!Pinned || !Pinned->IsRangeStrokeActive() || !Viewport) return false;
+		if (IsAltPressed() || Viewport->KeyState(EKeys::RightMouseButton))
+		{
+			Pinned->EndRangeStroke();
+			return false;
+		}
+		PendingHover.Reset();
+		FSceneViewFamilyContext ViewFamily(FSceneViewFamily::ConstructionValues(Viewport, GetScene(), EngineShowFlags).SetRealtimeUpdate(IsRealtime()));
+		if (const FSceneView* View = CalcSceneView(&ViewFamily))
+		{
+			const FIntPoint Size = Viewport->GetSizeXY();
+			Pinned->UpdateRangeStroke(FIntPoint(X, Y), [&](FIntPoint Pixel)
+			{
+				if (Pixel.X < 0 || Pixel.X >= Size.X || Pixel.Y < 0 || Pixel.Y >= Size.Y)
+				{
+					Pinned->ClearHover();
+					return;
+				}
+				const FViewportCursorLocation Cursor(View, this, Pixel.X, Pixel.Y);
+				Pinned->UpdateHover(Cursor.GetOrigin(), Cursor.GetDirection());
+			});
+		}
+		if (!IsRealtime()) Invalidate(false, false);
+		return true;
+	}
 
 	bool UpdateClothDrag(int32 X, int32 Y)
 	{

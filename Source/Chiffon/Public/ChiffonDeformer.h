@@ -34,6 +34,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="LODs", ToolTip="LODs of the mesh that are simulated. Other LODs are shown with plain skinning."))
 	TArray<int32> LODs = { 0 };
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Overall Wind Multiplier", ClampMin="0", UIMax="4", ToolTip="Scales wind for all swings. 0 stops wind while preserving each swing's response."))
+	float WindMultiplier = 1.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Physics Asset",
 		ToolTip="Capsules and spheres the cloth collides with. None = the physics asset of the character's mesh component."))
 	TObjectPtr<UPhysicsAsset> PhysicsAsset;

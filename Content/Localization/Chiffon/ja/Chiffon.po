@@ -5837,6 +5837,90 @@ msgctxt "UObjectToolTips,ChiffonSetting:MaxFollowDistance"
 msgid "Maximum reference-pose distance to the target surface. 0 searches the entire target. Unbound vertices follow their skin."
 msgstr "基準ポーズで追従先の面を探す最大距離。0 は距離制限なし。対応する面が見つからない頂点はスキニングに従います。"
 
+#. Key:	PickRangeMenu
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(282)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(282)
+msgctxt "ChiffonSettingEditor,PickRangeMenu"
+msgid "Select on Model"
+msgstr "モデルから選ぶ"
+
+#. Key:	PickRangeMenuTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(282)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(282)
+msgctxt "ChiffonSettingEditor,PickRangeMenuTip"
+msgid "Click a part in the preview to create a swing from it."
+msgstr "プレビューでパーツをクリックして、選んだ範囲から揺れを作ります。"
+
+#. Key:	CreatePickedSwing
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(121)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(121)
+msgctxt "ChiffonSettingEditor,CreatePickedSwing"
+msgid "Create Swing from Selection"
+msgstr "選択範囲から揺れを作成"
+
+#. Key:	PickRangeLOD
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(160)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(160)
+msgctxt "ChiffonSettingEditor,PickRangeLOD"
+msgid "Partial vertex selections need a single simulated LOD. Select a whole material to use several LODs."
+msgstr "部分選択は揺らす LOD が1つのときに使えます。複数の LOD を使うにはマテリアル全体を選んでください。"
+
+#. Key:	PickRangeHelp
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(185)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(185)
+msgctxt "ChiffonSettingEditor,PickRangeHelp"
+msgid "Click or left-drag across visible parts. Hold Shift to add. Esc to cancel."
+msgstr "手前に見えるパーツをクリック、または左ドラッグでまとめて選択。Shift で追加、Esc でキャンセル。"
+
+#. Key:	PickRangeSummary
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(162)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(162)
+msgctxt "ChiffonSettingEditor,PickRangeSummary"
+msgid "{0} vertices selected. Cyan: available. Orange: {1} already assigned."
+msgstr "選択中の頂点は {0} 個です。水色は使用可能、オレンジの {1} 個は既存の揺れが担当しています。"
+
+#. Key:	PickRangeMaterial
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(172)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(172)
+msgctxt "ChiffonSettingEditor,PickRangeMaterial"
+msgid "Select all of the same material"
+msgstr "同じマテリアルをすべて選ぶ"
+
+#. Key:	PickRangeBrush
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(179)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(179)
+msgctxt "ChiffonSettingEditor,PickRangeBrush"
+msgid "Exclude with brush"
+msgstr "ブラシで除外"
+
+#. Key:	PickRangePriority
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(194)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(194)
+msgctxt "ChiffonSettingEditor,PickRangePriority"
+msgid "Give the new swing priority"
+msgstr "新しい揺れを優先"
+
+#. Key:	PickRangeConfirm
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(198)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(198)
+msgctxt "ChiffonSettingEditor,PickRangeConfirm"
+msgid "Create from Selection"
+msgstr "この範囲で作成"
+
+#. Key:	PickRangeCancel
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(204)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(204)
+msgctxt "ChiffonSettingEditor,PickRangeCancel"
+msgid "Cancel"
+msgstr "キャンセル"
+
+#. Key:	PickRangeColors
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(475)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(475)
+msgctxt "ChiffonSettingEditor,PickRangeColors"
+msgid "Cyan: selected. Orange: already assigned to a swing."
+msgstr "水色は選択範囲、オレンジは既存の揺れが担当している部分です。"
+
 #. Key:	GrabClothTip
 #. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
 #: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
@@ -5878,4 +5962,130 @@ msgstr "ホイールでつかむ範囲を調整"
 msgctxt "ChiffonSettingEditor,GrabCloth"
 msgid "Grab Cloth"
 msgstr "布をつかむ"
+
+#. Key:	WindFrom
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(320)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(320)
+msgctxt "ChiffonSettingEditor,WindFrom"
+msgid "Wind from"
+msgstr "風が吹いてくる方向"
+
+#. Key:	WindFront
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(324)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(324)
+msgctxt "ChiffonSettingEditor,WindFront"
+msgid "Front"
+msgstr "前から"
+
+#. Key:	WindBack
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(325)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(325)
+msgctxt "ChiffonSettingEditor,WindBack"
+msgid "Back"
+msgstr "後ろから"
+
+#. Key:	WindLeft
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(326)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(326)
+msgctxt "ChiffonSettingEditor,WindLeft"
+msgid "Left"
+msgstr "左から"
+
+#. Key:	WindRight
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(327)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(327)
+msgctxt "ChiffonSettingEditor,WindRight"
+msgid "Right"
+msgstr "右から"
+
+#. Key:	WindSpeed
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+msgctxt "ChiffonSettingEditor,WindSpeed"
+msgid "Wind speed (m/s)"
+msgstr "風速（m/s）"
+
+#. Key:	WindSpeedTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+msgctxt "ChiffonSettingEditor,WindSpeedTip"
+msgid "Base wind speed. The breeze gently rises and falls around this speed."
+msgstr "プレビューの基準風速。この値を中心に風がゆっくり強まったり弱まったりします。"
+
+#. Key:	WindGust
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(345)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(345)
+msgctxt "ChiffonSettingEditor,WindGust"
+msgid "One gust"
+msgstr "突風を1回"
+
+#. Key:	PreviewWind
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(382)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(382)
+msgctxt "ChiffonSettingEditor,PreviewWind"
+msgid "Wind"
+msgstr "風"
+
+#. Key:	PreviewWindOptions
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(388)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(388)
+msgctxt "ChiffonSettingEditor,PreviewWindOptions"
+msgid "Preview wind direction, speed and gust"
+msgstr "プレビューの風向き・風速・突風"
+
+#. Key:	ChiffonDeformer:WindMultiplier
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindMultiplier [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindMultiplier [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:WindMultiplier"
+msgid "Overall Wind Multiplier"
+msgstr "全体の風倍率"
+
+#. Key:	ChiffonDeformer:WindMultiplier
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindMultiplier [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindMultiplier [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:WindMultiplier"
+msgid "Scales wind for all swings. 0 stops wind while preserving each swing's response."
+msgstr "すべての揺れに掛ける風の倍率。0 にすると、各揺れの設定を保ったまま風の影響を止めます。"
+
+#. Key:	ChiffonSetting:WindResponse
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:WindResponse [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonSetting:WindResponse [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonSetting:WindResponse"
+msgid "Wind Response"
+msgstr "風の受けやすさ"
+
+#. Key:	ChiffonSetting:WindResponse
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:WindResponse [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonSetting:WindResponse [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonSetting:WindResponse"
+msgid "Scales wind on this swing. 0 ignores wind, 1 uses normal strength."
+msgstr "この揺れに掛ける風の倍率。0 で無効、1 で標準です。"
+
+#. Key:	ChiffonTuningPreset:WindResponse
+#. SourceLocation:	/Script/Chiffon.ChiffonTuningPreset:WindResponse [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonTuningPreset:WindResponse [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonTuningPreset:WindResponse"
+msgid "Wind Response"
+msgstr "風の受けやすさ"
+
+#. Key:	ChiffonTuningPreset:WindResponse
+#. SourceLocation:	/Script/Chiffon.ChiffonTuningPreset:WindResponse [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonTuningPreset:WindResponse [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonTuningPreset:WindResponse"
+msgid "Scales wind on this swing. 0 ignores wind, 1 uses normal strength."
+msgstr "この揺れに掛ける風の倍率。0 で無効、1 で標準です。"
+
+#. Key:	WindEditArrow
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(331)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(331)
+msgctxt "ChiffonSettingEditor,WindEditArrow"
+msgid "Drag direction in preview"
+msgstr "プレビューで風向きを調整"
+
+#. Key:	WindDragHint
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(205)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(205)
+msgctxt "ChiffonSettingEditor,WindDragHint"
+msgid "Drag the wind arrow and release to finish. Click here or press Esc to exit."
+msgstr "モデル上の矢印をドラッグし、離して確定します。ここをクリックするか Esc で終了します。"
 

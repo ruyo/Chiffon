@@ -67,10 +67,12 @@ bool FChiffonTuningPresetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Changing gravity makes the preset custom"), UChiffonCookLibrary::FindMatchingTuningPreset(*Setting).IsEmpty());
 	FChiffonTuningPreset Custom = Presets[1].Value;
 	Custom.ShapeIterations = 8; Custom.SkinPositionIterations = 0;
+	Custom.WindResponse = 1.75f;
 	Custom.Gravity = FVector(4, 5, 6); Custom.Substeps = 32;
 	UChiffonCookLibrary::ApplyTuningPreset(*Setting, Custom);
 	TestEqual(TEXT("Custom shape iterations"), Setting->ShapeIterations, 8);
 	TestEqual(TEXT("Custom skin iterations"), Setting->SkinPositionIterations, 0);
+	TestEqual(TEXT("Preset restores wind response"), Setting->WindResponse, Custom.WindResponse);
 	TestTrue(TEXT("Custom gravity is applied"), Setting->Gravity.Equals(Custom.Gravity));
 	TestEqual(TEXT("Old preset substeps are limited to 16"), Setting->Substeps, 16);
 	return true;

@@ -5837,6 +5837,90 @@ msgctxt "UObjectToolTips,ChiffonSetting:MaxFollowDistance"
 msgid "Maximum reference-pose distance to the target surface. 0 searches the entire target. Unbound vertices follow their skin."
 msgstr "Maximum reference-pose distance to the target surface. 0 searches the entire target. Unbound vertices follow their skin."
 
+#. Key:	PickRangeMenu
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(282)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(282)
+msgctxt "ChiffonSettingEditor,PickRangeMenu"
+msgid "Select on Model"
+msgstr "Select on Model"
+
+#. Key:	PickRangeMenuTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(282)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(282)
+msgctxt "ChiffonSettingEditor,PickRangeMenuTip"
+msgid "Click a part in the preview to create a swing from it."
+msgstr "Click a part in the preview to create a swing from it."
+
+#. Key:	CreatePickedSwing
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(121)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(121)
+msgctxt "ChiffonSettingEditor,CreatePickedSwing"
+msgid "Create Swing from Selection"
+msgstr "Create Swing from Selection"
+
+#. Key:	PickRangeLOD
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(160)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(160)
+msgctxt "ChiffonSettingEditor,PickRangeLOD"
+msgid "Partial vertex selections need a single simulated LOD. Select a whole material to use several LODs."
+msgstr "Partial vertex selections need a single simulated LOD. Select a whole material to use several LODs."
+
+#. Key:	PickRangeHelp
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(185)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(185)
+msgctxt "ChiffonSettingEditor,PickRangeHelp"
+msgid "Click or left-drag across visible parts. Hold Shift to add. Esc to cancel."
+msgstr "Click or left-drag across visible parts. Hold Shift to add. Esc to cancel."
+
+#. Key:	PickRangeSummary
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(162)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(162)
+msgctxt "ChiffonSettingEditor,PickRangeSummary"
+msgid "{0} vertices selected. Cyan: available. Orange: {1} already assigned."
+msgstr "{0} vertices selected. Cyan: available. Orange: {1} already assigned."
+
+#. Key:	PickRangeMaterial
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(172)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(172)
+msgctxt "ChiffonSettingEditor,PickRangeMaterial"
+msgid "Select all of the same material"
+msgstr "Select all of the same material"
+
+#. Key:	PickRangeBrush
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(179)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(179)
+msgctxt "ChiffonSettingEditor,PickRangeBrush"
+msgid "Exclude with brush"
+msgstr "Exclude with brush"
+
+#. Key:	PickRangePriority
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(194)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(194)
+msgctxt "ChiffonSettingEditor,PickRangePriority"
+msgid "Give the new swing priority"
+msgstr "Give the new swing priority"
+
+#. Key:	PickRangeConfirm
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(198)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(198)
+msgctxt "ChiffonSettingEditor,PickRangeConfirm"
+msgid "Create from Selection"
+msgstr "Create from Selection"
+
+#. Key:	PickRangeCancel
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(204)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonRangePick.cpp(204)
+msgctxt "ChiffonSettingEditor,PickRangeCancel"
+msgid "Cancel"
+msgstr "Cancel"
+
+#. Key:	PickRangeColors
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(475)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPreview.cpp(475)
+msgctxt "ChiffonSettingEditor,PickRangeColors"
+msgid "Cyan: selected. Orange: already assigned to a swing."
+msgstr "Cyan: selected. Orange: already assigned to a swing."
+
 #. Key:	GrabClothTip
 #. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
 #: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(430)
@@ -5878,4 +5962,130 @@ msgstr "Scroll to change the grab radius"
 msgctxt "ChiffonSettingEditor,GrabCloth"
 msgid "Grab Cloth"
 msgstr "Grab Cloth"
+
+#. Key:	WindFrom
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(320)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(320)
+msgctxt "ChiffonSettingEditor,WindFrom"
+msgid "Wind from"
+msgstr "Wind from"
+
+#. Key:	WindFront
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(324)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(324)
+msgctxt "ChiffonSettingEditor,WindFront"
+msgid "Front"
+msgstr "Front"
+
+#. Key:	WindBack
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(325)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(325)
+msgctxt "ChiffonSettingEditor,WindBack"
+msgid "Back"
+msgstr "Back"
+
+#. Key:	WindLeft
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(326)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(326)
+msgctxt "ChiffonSettingEditor,WindLeft"
+msgid "Left"
+msgstr "Left"
+
+#. Key:	WindRight
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(327)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(327)
+msgctxt "ChiffonSettingEditor,WindRight"
+msgid "Right"
+msgstr "Right"
+
+#. Key:	WindSpeed
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+msgctxt "ChiffonSettingEditor,WindSpeed"
+msgid "Wind speed (m/s)"
+msgstr "Wind speed (m/s)"
+
+#. Key:	WindSpeedTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+msgctxt "ChiffonSettingEditor,WindSpeedTip"
+msgid "Base wind speed. The breeze gently rises and falls around this speed."
+msgstr "Base wind speed. The breeze gently rises and falls around this speed."
+
+#. Key:	WindGust
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(345)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(345)
+msgctxt "ChiffonSettingEditor,WindGust"
+msgid "One gust"
+msgstr "One gust"
+
+#. Key:	PreviewWind
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(382)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(382)
+msgctxt "ChiffonSettingEditor,PreviewWind"
+msgid "Wind"
+msgstr "Wind"
+
+#. Key:	PreviewWindOptions
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(388)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(388)
+msgctxt "ChiffonSettingEditor,PreviewWindOptions"
+msgid "Preview wind direction, speed and gust"
+msgstr "Preview wind direction, speed and gust"
+
+#. Key:	ChiffonDeformer:WindMultiplier
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindMultiplier [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindMultiplier [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:WindMultiplier"
+msgid "Overall Wind Multiplier"
+msgstr "Overall Wind Multiplier"
+
+#. Key:	ChiffonDeformer:WindMultiplier
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindMultiplier [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindMultiplier [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:WindMultiplier"
+msgid "Scales wind for all swings. 0 stops wind while preserving each swing's response."
+msgstr "Scales wind for all swings. 0 stops wind while preserving each swing's response."
+
+#. Key:	ChiffonSetting:WindResponse
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:WindResponse [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonSetting:WindResponse [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonSetting:WindResponse"
+msgid "Wind Response"
+msgstr "Wind Response"
+
+#. Key:	ChiffonSetting:WindResponse
+#. SourceLocation:	/Script/Chiffon.ChiffonSetting:WindResponse [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonSetting:WindResponse [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonSetting:WindResponse"
+msgid "Scales wind on this swing. 0 ignores wind, 1 uses normal strength."
+msgstr "Scales wind on this swing. 0 ignores wind, 1 uses normal strength."
+
+#. Key:	ChiffonTuningPreset:WindResponse
+#. SourceLocation:	/Script/Chiffon.ChiffonTuningPreset:WindResponse [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonTuningPreset:WindResponse [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonTuningPreset:WindResponse"
+msgid "Wind Response"
+msgstr "Wind Response"
+
+#. Key:	ChiffonTuningPreset:WindResponse
+#. SourceLocation:	/Script/Chiffon.ChiffonTuningPreset:WindResponse [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonTuningPreset:WindResponse [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonTuningPreset:WindResponse"
+msgid "Scales wind on this swing. 0 ignores wind, 1 uses normal strength."
+msgstr "Scales wind on this swing. 0 ignores wind, 1 uses normal strength."
+
+#. Key:	WindEditArrow
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(331)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(331)
+msgctxt "ChiffonSettingEditor,WindEditArrow"
+msgid "Drag direction in preview"
+msgstr "Drag direction in preview"
+
+#. Key:	WindDragHint
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(205)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(205)
+msgctxt "ChiffonSettingEditor,WindDragHint"
+msgid "Drag the wind arrow and release to finish. Click here or press Esc to exit."
+msgstr "Drag the wind arrow and release to finish. Click here or press Esc to exit."
 

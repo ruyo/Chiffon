@@ -35,7 +35,8 @@ enum class EChiffonMaskView : uint8
 	/** One layer's own value (the solo layer). */
 	Layer,
 	Selection,
-	SkinWeight
+	SkinWeight,
+	PickRange
 };
 
 /** What the preview shows for the cloth: plain skinning, the simulation, or both side by side. */
@@ -93,10 +94,20 @@ public:
 
 	// Viewport interface
 	void DrawOverlay(FPrimitiveDrawInterface* PDI);
+	bool IsAdjustingWind() const { return bAdjustWindDirection; }
+	void FinishWindDirection() { bAdjustWindDirection = false; RedrawPreview(); }
+	void DragWindDirection(const FVector& RayOrigin, const FVector& RayDirection, float DeltaX);
 	void DrawHud(FCanvas& Canvas, FViewport& InViewport);
 	FReply ToggleSolverComparison();
 	void UpdateHover(const FVector& Origin, const FVector& Direction);
 	void ClearHover();
+	bool IsPickingRange() const { return View == EChiffonMaskView::PickRange; }
+	bool IsExcludingRange() const { return IsPickingRange() && Pick.bBrush; }
+	void BeginRangeStroke(FIntPoint Pixel, bool bAdd);
+	void UpdateRangeStroke(FIntPoint Pixel, TFunctionRef<void(FIntPoint)> UpdateSampleHover);
+	void EndRangeStroke() { Pick.StrokePixel.Reset(); }
+	bool IsRangeStrokeActive() const { return Pick.StrokePixel.IsSet(); }
+	void CancelRangePick();
 	bool IsPaintEnabled() const;
 	bool BeginStroke(bool bInvert);
 	void ContinueStroke();
@@ -140,6 +151,7 @@ private:
 	friend class FChiffonPhysicsAssetTest;
 	friend class FChiffonAnimationScrubTest;
 	friend class FChiffonPreviewDragTest;
+	friend class FChiffonPreviewWindTest;
 	friend class FChiffonMaskEditingPreviewTest;
 	friend class FChiffonEditorModule;
 	void ReleaseEditorHooks();
@@ -147,6 +159,28 @@ private:
 	void LoadMesh();
 	void RefreshMask();
 	void RebuildOverlayColors();
+	void BeginRangePick();
+	void ConfirmRangePick();
+	bool PickAtHover();
+	void RefreshPickedVertices();
+	TSharedRef<SWidget> BuildRangePickBar();
+	friend class FChiffonRangePickTest;
+
+	struct FRangePick
+	{
+		EChiffonMaskView PreviousView = EChiffonMaskView::Model;
+		TArray<int32> Islands;
+		TArray<bool> Claimed, Selected;
+		TSet<int32> Seeds, Excluded;
+		TOptional<FIntPoint> StrokePixel;
+		bool bAddToStroke = false;
+		TArray<FName> WholeSlots;
+		int32 Count = 0, Overlap = 0;
+		bool bAllMaterial = false, bBrush = false, bTakePriority = false;
+		bool bNeedsSingleLOD = false;
+		FString Error;
+		bool CanConfirm() const { return Error.IsEmpty() && !bNeedsSingleLOD && Count > (bTakePriority ? 0 : Overlap); }
+	} Pick;
 	void ApplyDab(const FVector3f& Center);
 	/** The selected layer when it is a painted one, else the first painted layer, else INDEX_NONE. */
 	int32 FindPaintLayer() const;
@@ -399,6 +433,15 @@ private:
 	FVector GrabPlaneNormal = FVector::ForwardVector;
 	FVector GrabOffset = FVector::ZeroVector;
 	FVector GrabWorldTarget = FVector::ZeroVector;
+	bool bPreviewWind = false;
+	bool bWindMenuOpen = false;
+	bool bAdjustWindDirection = false;
+	float WindSpeed = 3.f;
+	double WindTime = 0.0;
+	float GustRemaining = 0.f;
+	FVector WindDirection = -FVector::ForwardVector;
+	TSharedRef<SWidget> BuildWindMenu();
+	FVector AdvancePreviewWind(float DeltaSeconds);
 	float SwayAmplitude = 0.0f;
 	float SwayPeriod = 1.2f;
 	/** Animation play rate in the motion preview. The cloth itself always simulates in real time. */

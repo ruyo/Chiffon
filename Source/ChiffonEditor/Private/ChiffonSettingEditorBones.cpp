@@ -4,7 +4,7 @@
 
 bool FChiffonSettingEditor::IsBonePickEnabled() const
 {
-	return bPickBones && ActiveTab == 0 && bMeshValid && Setting && !IsMotionPreview();
+	return !IsPickingRange() && bPickBones && ActiveTab == 0 && bMeshValid && Setting && !IsMotionPreview();
 }
 
 int32 FChiffonSettingEditor::FindDominantBone(int32 Vertex) const

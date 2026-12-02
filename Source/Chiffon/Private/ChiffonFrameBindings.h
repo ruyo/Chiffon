@@ -18,7 +18,7 @@ struct FChiffonFrameBindings
 		TArray<int32> CollisionGroups;
 		TArray<uint32> Rules;
 	};
-	FChiffonFrame Capture(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer);
+	FChiffonFrame Capture(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer, const FVector& WorldWindVelocity = FVector::ZeroVector);
 
 private:
 	TArray<FGroup> Groups;

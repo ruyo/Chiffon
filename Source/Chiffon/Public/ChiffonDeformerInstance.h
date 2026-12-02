@@ -50,13 +50,20 @@ class CHIFFON_API UChiffonDeformerInstanceSettings : public UMeshDeformerInstanc
 	GENERATED_BODY()
 };
 
-UCLASS(Transient)
+UCLASS(Transient, BlueprintType)
 class CHIFFON_API UChiffonDeformerInstance : public UMeshDeformerInstance
 {
 	GENERATED_BODY()
 
 public:
 	void Initialize(USkinnedMeshComponent* Component, UChiffonDeformer* Deformer);
+	/** Wind velocity in world space (m/s). Zero turns off wind for this instance. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon")
+	void SetWindVelocity(FVector WorldVelocityMetersPerSecond)
+	{
+		WorldWindVelocity = WorldVelocityMetersPerSecond.ContainsNaN() ? FVector::ZeroVector : WorldVelocityMetersPerSecond;
+	}
+
 #if WITH_EDITOR
 	/** Opt in to asynchronous snapshots of the displayed vertices for viewport hit testing. */
 	void SetPreviewGrabPickingEnabled(bool bEnabled);
@@ -88,6 +95,7 @@ public:
 #endif
 
 private:
+	FVector WorldWindVelocity = FVector::ZeroVector;
 #if WITH_EDITOR
 	TSharedPtr<struct FChiffonPreviewGrabSurface> PreviewGrabSurface;
 	int32 GrabParticle = INDEX_NONE;

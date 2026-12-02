@@ -52,7 +52,7 @@ void UChiffonDeformerInstance::OnBonesFinalized()
 	auto* Component = SourceComponent.Get();
 	if (!Deformer || ResolveChiffonSolver(Deformer->SolverMode, Deformer->bUseMorphTargetsForSimulation) == EChiffonSolverMode::GPUNormal || !Component || !RenderState || !SimulationInput ||
 		Component->GetMeshDeformerInstance() != this || !SimulationInput->LODs.Contains(Component->GetPredictedLODLevel())) return;
-	FChiffonFrame Frame = FrameBindings->Capture(*Component, *Deformer);
+	FChiffonFrame Frame = FrameBindings->Capture(*Component, *Deformer, WorldWindVelocity);
 	Frame.PoseFrame = GFrameCounter;
 	Frame.PoseSerial = ++EarlyPoseSerial;
 #if WITH_EDITOR
@@ -76,7 +76,7 @@ void UChiffonDeformerInstance::OnProbeBonesFinalized()
 	{
 		const uint64 NotificationTime = FPlatformTime::Cycles64();
 		FChiffonFrame Frame;
-		if (ChiffonProbeNeedsPose()) Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get());
+		if (ChiffonProbeNeedsPose()) Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), WorldWindVelocity);
 		Frame.ProbeSerial = ++ProbePoseSerial;
 		CaptureChiffonFrameProbe(*Component, RenderState, MoveTemp(Frame), NotificationTime, ProbeSkinCache);
 	}
@@ -218,7 +218,7 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 		FChiffonFrame Frame;
 		if (Component && SourceDeformer.IsValid() && SimulationInput && !SimulationInput->LODs.IsEmpty())
 		{
-			Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get());
+			Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), WorldWindVelocity);
 		}
 #if WITH_EDITOR
 		CapturePreviewGrab(Frame);

@@ -799,6 +799,38 @@ bool FChiffonGpuPreviewGrabTest::RunTest(const FString& Parameters)
 }
 #endif
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonWindTest, "Chiffon.Solver.Wind", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonWindTest::RunTest(const FString& Parameters)
+{
+	auto* Mesh = NewObject<USkeletalMeshComponent>();
+	auto* Owner = NewObject<UChiffonDeformer>();
+	auto* Skirt = NewObject<UChiffonSetting>(Owner);
+	auto* Hair = NewObject<UChiffonSetting>(Owner);
+	Owner->Settings = { Skirt, Hair };
+	Skirt->Gravity = Hair->Gravity = FVector(0, 0, -100);
+	Hair->WindResponse = 0.5f;
+	FChiffonFrameBindings Bindings;
+	const auto Calm = Bindings.Capture(*Mesh, *Owner).SolverGroups;
+	const FVector Wind(2, 0, 0);
+	Owner->WindMultiplier = 2.f;
+	const auto Groups = Bindings.Capture(*Mesh, *Owner, Wind).SolverGroups;
+	TestEqual(TEXT("Global and card responses multiply"), Groups[0].X, 400.f);
+	TestEqual(TEXT("Second card gets half the force"), Groups[2].X, 200.f);
+	TestEqual(TEXT("Gravity stays intact"), Groups[0].Z, Calm[0].Z);
+	TestEqual(TEXT("Damping stays intact"), Groups[0].W, Calm[0].W);
+	Owner->WindMultiplier = 0;
+	TestTrue(TEXT("Global zero restores still air for all cards"), Bindings.Capture(*Mesh, *Owner, Wind).SolverGroups == Calm);
+	Owner->WindMultiplier = 1;
+	Skirt->WindResponse = 0;
+	Mesh->SetWorldRotation(FRotator(0, 90, 0));
+	const auto Rotated = Bindings.Capture(*Mesh, *Owner, Wind).SolverGroups;
+	TestTrue(TEXT("Zero response ignores wind"), Rotated[0] == Calm[0]);
+	TestTrue(TEXT("World wind follows component axes"), FMath::IsNearlyEqual(Rotated[2].Y, -100.f, 0.001f));
+	Hair->bEnabled = false;
+	TestEqual(TEXT("Disabled cards receive no wind"), Bindings.Capture(*Mesh, *Owner, Wind).SolverGroups[2].Y, 0.f);
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonInactiveCardsTest, "Chiffon.Solver.InactiveCards", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonInactiveCardsTest::RunTest(const FString& Parameters)
 {

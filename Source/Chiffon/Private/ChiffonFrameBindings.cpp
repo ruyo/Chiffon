@@ -9,7 +9,7 @@
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 
-FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer)
+FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer, const FVector& WorldWindVelocity)
 {
 	FChiffonFrame Frame;
 	if (Deformer.Settings.Contains(nullptr)) return Frame;
@@ -25,6 +25,9 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 #endif
 	Frame.World = Component.GetWorld();
 	Frame.Transform = Component.GetComponentTransform();
+	// Directional wind pressure grows with speed squared. At 1 m/s the reference acceleration is 50 cm/s².
+	const FVector3f WindAcceleration(Frame.Transform.InverseTransformVector(WorldWindVelocity) *
+		(50.0 * WorldWindVelocity.Size() * FMath::Max(0.f, Deformer.WindMultiplier)));
 	Frame.TeleportDistance = Deformer.TeleportDistance;
 	if (BudgetFrame != GFrameCounter)
 	{
@@ -110,6 +113,8 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		const FChiffonCardSolverCounts Counts = Deformer.ResolveSolverCounts(*Setting);
 		Frame.SpringIterations.Emplace(Counts.ShapeIterations, Counts.SkinPositionIterations);
 		Setting->AppendSolverParameters(Frame.SolverGroups, Counts.Substeps);
+		const FVector3f Acceleration = WindAcceleration * FMath::Max(0.f, Setting->WindResponse);
+		Frame.SolverGroups[2 * Group] += FVector4f(Acceleration, 0.f);
 		auto& Binding = Groups[Group];
 		const UPhysicsAsset* Physics = Setting->PhysicsAssetOverride ? Setting->PhysicsAssetOverride.Get() : DefaultPhysics;
 		Frame.CapsuleAssets.Emplace(Setting->bPhysicsAssetCollision ? Physics : nullptr);
