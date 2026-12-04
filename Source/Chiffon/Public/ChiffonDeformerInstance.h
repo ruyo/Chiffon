@@ -57,12 +57,17 @@ class CHIFFON_API UChiffonDeformerInstance : public UMeshDeformerInstance
 
 public:
 	void Initialize(USkinnedMeshComponent* Component, UChiffonDeformer* Deformer);
-	/** Wind velocity in world space (m/s). Zero turns off wind for this instance. */
+	/** Override level wind in world space (m/s). Zero keeps this instance in still air. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon")
-	void SetWindVelocity(FVector WorldVelocityMetersPerSecond)
-	{
-		WorldWindVelocity = WorldVelocityMetersPerSecond.ContainsNaN() ? FVector::ZeroVector : WorldVelocityMetersPerSecond;
-	}
+	void SetWindVelocity(FVector WorldVelocityMetersPerSecond);
+
+	/** Resume sampling the level's wind sources at this mesh. This is the default for new instances. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon")
+	void UseLevelWind();
+
+	/** The latest world-space wind input in m/s, before character and card multipliers. */
+	UFUNCTION(BlueprintPure, Category="Chiffon")
+	FVector GetWindVelocity() const;
 
 #if WITH_EDITOR
 	/** Opt in to asynchronous snapshots of the displayed vertices for viewport hit testing. */
@@ -95,6 +100,11 @@ public:
 #endif
 
 private:
+	void RefreshLevelWind(UWorld* World);
+	FDelegateHandle LevelWindHandle;
+	bool bOverrideLevelWind = false;
+	uint64 LevelWindFrame = MAX_uint64;
+	mutable FCriticalSection WindMutex;
 	FVector WorldWindVelocity = FVector::ZeroVector;
 #if WITH_EDITOR
 	TSharedPtr<struct FChiffonPreviewGrabSurface> PreviewGrabSurface;

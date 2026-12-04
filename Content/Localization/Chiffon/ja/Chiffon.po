@@ -5963,75 +5963,40 @@ msgctxt "ChiffonSettingEditor,GrabCloth"
 msgid "Grab Cloth"
 msgstr "布をつかむ"
 
-#. Key:	WindFrom
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(320)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(320)
-msgctxt "ChiffonSettingEditor,WindFrom"
-msgid "Wind from"
-msgstr "風が吹いてくる方向"
-
-#. Key:	WindFront
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(324)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(324)
-msgctxt "ChiffonSettingEditor,WindFront"
-msgid "Front"
-msgstr "前から"
-
-#. Key:	WindBack
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(325)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(325)
-msgctxt "ChiffonSettingEditor,WindBack"
-msgid "Back"
-msgstr "後ろから"
-
-#. Key:	WindLeft
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(326)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(326)
-msgctxt "ChiffonSettingEditor,WindLeft"
-msgid "Left"
-msgstr "左から"
-
-#. Key:	WindRight
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(327)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(327)
-msgctxt "ChiffonSettingEditor,WindRight"
-msgid "Right"
-msgstr "右から"
-
 #. Key:	WindSpeed
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(315)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(315)
 msgctxt "ChiffonSettingEditor,WindSpeed"
 msgid "Wind speed (m/s)"
 msgstr "風速（m/s）"
 
 #. Key:	WindSpeedTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(342)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(315)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(315)
 msgctxt "ChiffonSettingEditor,WindSpeedTip"
 msgid "Base wind speed. The breeze gently rises and falls around this speed."
 msgstr "プレビューの基準風速。この値を中心に風がゆっくり強まったり弱まったりします。"
 
 #. Key:	WindGust
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(345)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(345)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(318)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(318)
 msgctxt "ChiffonSettingEditor,WindGust"
 msgid "One gust"
 msgstr "突風を1回"
 
 #. Key:	PreviewWind
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(382)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(382)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(356)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(356)
 msgctxt "ChiffonSettingEditor,PreviewWind"
 msgid "Wind"
 msgstr "風"
 
 #. Key:	PreviewWindOptions
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(388)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(388)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(362)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(362)
 msgctxt "ChiffonSettingEditor,PreviewWindOptions"
-msgid "Preview wind direction, speed and gust"
-msgstr "プレビューの風向き・風速・突風"
+msgid "Preview wind speed and gust"
+msgstr "プレビューの風速と突風"
 
 #. Key:	ChiffonDeformer:WindMultiplier
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindMultiplier [FloatProperty DisplayName meta-data]
@@ -6075,17 +6040,10 @@ msgctxt "UObjectToolTips,ChiffonTuningPreset:WindResponse"
 msgid "Scales wind on this swing. 0 ignores wind, 1 uses normal strength."
 msgstr "この揺れに掛ける風の倍率。0 で無効、1 で標準です。"
 
-#. Key:	WindEditArrow
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(331)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(331)
-msgctxt "ChiffonSettingEditor,WindEditArrow"
-msgid "Drag direction in preview"
-msgstr "プレビューで風向きを調整"
-
-#. Key:	WindDragHint
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(205)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(205)
-msgctxt "ChiffonSettingEditor,WindDragHint"
-msgid "Drag the wind arrow and release to finish. Click here or press Esc to exit."
-msgstr "モデル上の矢印をドラッグし、離して確定します。ここをクリックするか Esc で終了します。"
+#. Key:	WindEditAccessible
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(360)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorPanels.cpp(360)
+msgctxt "ChiffonSettingEditor,WindEditAccessible"
+msgid "Adjust preview wind"
+msgstr "プレビューの風を調整"
 

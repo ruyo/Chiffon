@@ -94,9 +94,10 @@ public:
 
 	// Viewport interface
 	void DrawOverlay(FPrimitiveDrawInterface* PDI);
-	bool IsAdjustingWind() const { return bAdjustWindDirection; }
-	void FinishWindDirection() { bAdjustWindDirection = false; RedrawPreview(); }
-	void DragWindDirection(const FVector& RayOrigin, const FVector& RayDirection, float DeltaX);
+	bool IsWindArrowVisible() const;
+	void SetWindEditing(bool bEnable);
+	void ScrollWindSpeed(float WheelDelta);
+	void DragWindDirection(FIntPoint PixelDelta);
 	void DrawHud(FCanvas& Canvas, FViewport& InViewport);
 	FReply ToggleSolverComparison();
 	void UpdateHover(const FVector& Origin, const FVector& Direction);
@@ -434,12 +435,12 @@ private:
 	FVector GrabOffset = FVector::ZeroVector;
 	FVector GrabWorldTarget = FVector::ZeroVector;
 	bool bPreviewWind = false;
-	bool bWindMenuOpen = false;
-	bool bAdjustWindDirection = false;
+	bool bEditingWind = false;
+	static constexpr float MaxWindSpeed = 30.f;
 	float WindSpeed = 3.f;
 	double WindTime = 0.0;
 	float GustRemaining = 0.f;
-	FVector WindDirection = -FVector::ForwardVector;
+	FRotator WindRotation = FRotator(0, 180, 0);
 	TSharedRef<SWidget> BuildWindMenu();
 	FVector AdvancePreviewWind(float DeltaSeconds);
 	float SwayAmplitude = 0.0f;

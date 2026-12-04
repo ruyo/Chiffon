@@ -162,7 +162,8 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	auto Add = [&Basic](FName Name, EPropertyLocation::Type Location = EPropertyLocation::Default) { Basic.AddProperty(Name, UChiffonSetting::StaticClass(), NAME_None, Location); };
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness));
-	Basic.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness)).IsEnabled(StandardMode);
+	const TAttribute<bool> BendMode = TAttribute<bool>::CreateLambda([Owner]() { return !Owner.IsValid() || (!Owner->bLightweightMode && Owner->bUseBendConstraints); });
+	Basic.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness)).IsEnabled(BendMode);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness));
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness));
@@ -212,12 +213,8 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bPhysicsAssetCollision));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, PhysicsAssetOverride));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionThickness));
-	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections)).IsEnabled(StandardMode);
-	for (FName Field : { GET_MEMBER_NAME_CHECKED(UChiffonSetting, BodyComponentTag), GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionGroups) })
-	{
-		if (IDetailPropertyRow* Row = Layout.EditDefaultProperty(Layout.GetProperty(Field)))
-			Row->IsEnabled(StandardMode);
-	}
+	// Unsimulated parts, the Body Mesh and Collide With Groups are targets in both modes.
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollision));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollisionInLightweightMode));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bContinuousCollisionDetection)).IsEnabled(HasClothTargets);

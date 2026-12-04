@@ -160,31 +160,26 @@ public:
 			}
 			if (IsAltPressed() || EventArgs.Key == EKeys::RightMouseButton) Pinned->EndRangeStroke();
 		}
-		if (Pinned && Pinned->IsAdjustingWind())
+		const bool bWheel = EventArgs.Key == EKeys::MouseScrollUp || EventArgs.Key == EKeys::MouseScrollDown;
+		if (bWheel && EventArgs.Event == IE_Pressed)
+			bWindWheel = Pinned && Pinned->IsWindArrowVisible() && !IsAltPressed() && !Viewport->KeyState(EKeys::RightMouseButton);
+		if (bWheel && bWindWheel) return true;
+		const bool bReleaseDrag = WindDragPixel.IsSet() && EventArgs.Key == EKeys::LeftMouseButton && EventArgs.Event == IE_Released;
+		const bool bEscapeWind = Pinned && Pinned->IsWindArrowVisible() && EventArgs.Key == EKeys::Escape && EventArgs.Event == IE_Pressed;
+		if (bReleaseDrag || bEscapeWind)
 		{
-			if (EventArgs.Event == IE_Pressed && EventArgs.Key == EKeys::Escape)
-			{
-				if (WindDragX.IsSet()) Viewport->CaptureMouse(false);
-				WindDragX.Reset();
-				Pinned->FinishWindDirection();
-				return true;
-			}
-			if (EventArgs.Key == EKeys::LeftMouseButton && !IsAltPressed() && !Viewport->KeyState(EKeys::RightMouseButton))
-			{
-				if (EventArgs.Event == IE_Pressed)
-				{
-					WindDragX = Viewport->GetMouseX();
-					Viewport->CaptureMouse(true);
-				}
-				else if (EventArgs.Event == IE_Released)
-				{
-					UpdateWindDrag(Viewport->GetMouseX(), Viewport->GetMouseY());
-					WindDragX.Reset();
-					Viewport->CaptureMouse(false);
-					Pinned->FinishWindDirection();
-				}
-				return true;
-			}
+			if (bReleaseDrag) UpdateWindDrag(Viewport->GetMouseX(), Viewport->GetMouseY());
+			if (WindDragPixel.IsSet()) Viewport->CaptureMouse(false);
+			WindDragPixel.Reset();
+			if (Pinned) Pinned->SetWindEditing(false);
+			return true;
+		}
+		if (Pinned && Pinned->IsWindArrowVisible() && EventArgs.Key == EKeys::LeftMouseButton && EventArgs.Event == IE_Pressed &&
+			!IsAltPressed() && !Viewport->KeyState(EKeys::RightMouseButton))
+		{
+			WindDragPixel = FIntPoint(Viewport->GetMouseX(), Viewport->GetMouseY());
+			Viewport->CaptureMouse(true);
+			return true;
 		}
 		if (Pinned && Pinned->IsPickingRange())
 		{
@@ -276,7 +271,7 @@ public:
 	virtual EMouseCursor::Type GetCursor(FViewport* InViewport, int32 X, int32 Y) override
 	{
 		const auto Pinned = Editor.Pin();
-		if (Pinned && Pinned->IsGrabbingCloth()) return EMouseCursor::GrabHandClosed;
+		if (WindDragPixel.IsSet() || (Pinned && Pinned->IsGrabbingCloth())) return EMouseCursor::GrabHandClosed;
 		if (!IsTracking() && !InViewport->HasMouseCapture() && InViewport->IsCursorVisible())
 		{
 			return EMouseCursor::Default;
@@ -313,7 +308,13 @@ public:
 	virtual bool InputAxis(const FInputKeyEventArgs& Args) override
 	{
 		const auto Pinned = Editor.Pin();
-		if (WindDragX.IsSet() && Pinned && Pinned->IsAdjustingWind() && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY)) return true;
+		if (bWindWheel && Args.Key == EKeys::MouseWheelAxis)
+		{
+			bWindWheel = false;
+			if (Pinned) Pinned->ScrollWindSpeed(Args.AmountDepressed);
+			return true;
+		}
+		if (WindDragPixel.IsSet() && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY)) return true;
 		if (Pinned && Pinned->IsGrabbingCloth() && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY || Args.Key == EKeys::MouseWheelAxis)) return true;
 		if (Pinned && Pinned->IsPickingRange() && !IsAltPressed() && Viewport->KeyState(EKeys::LeftMouseButton) &&
 			!Viewport->KeyState(EKeys::RightMouseButton) && (Args.Key == EKeys::MouseX || Args.Key == EKeys::MouseY)) return true;
@@ -322,12 +323,14 @@ public:
 
 	virtual void LostFocus(FViewport* InViewport) override
 	{
-		WindDragX.Reset();
+		bWindWheel = false;
 		if (const auto Pinned = Editor.Pin())
 		{
+			if (WindDragPixel.IsSet()) Pinned->SetWindEditing(false);
 			Pinned->EndRangeStroke();
 			Pinned->EndClothGrab();
 		}
+		WindDragPixel.Reset();
 		FEditorViewportClient::LostFocus(InViewport);
 	}
 
@@ -350,15 +353,16 @@ public:
 private:
 	TOptional<FIntPoint> PendingHover;
 
-	TOptional<int32> WindDragX;
+	TOptional<FIntPoint> WindDragPixel;
+	bool bWindWheel = false;
 
 	bool UpdateWindDrag(int32 X, int32 Y)
 	{
-		const auto Pinned = Editor.Pin();
-		if (!WindDragX.IsSet() || !Pinned || !Pinned->IsAdjustingWind()) return false;
-		FVector Origin, Direction, ViewNormal;
-		if (GetMouseRay(X, Y, Origin, Direction, ViewNormal)) Pinned->DragWindDirection(Origin, Direction, X - WindDragX.GetValue());
-		WindDragX = X;
+		if (!WindDragPixel.IsSet()) return false;
+		FIntPoint Pixel(X, Y);
+		Viewport->GetUnboundedMousePos(Pixel);
+		if (const auto Pinned = Editor.Pin()) Pinned->DragWindDirection(Pixel - WindDragPixel.GetValue());
+		WindDragPixel = Pixel;
 		return true;
 	}
 

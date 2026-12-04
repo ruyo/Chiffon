@@ -160,7 +160,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
 				[
 					SAssignNew(CollisionGroupsBox, SVerticalBox)
-					.IsEnabled_Lambda([this]() { return Deformer && !Deformer->bLightweightMode; })
+					.IsEnabled_Lambda([this]() { return Deformer != nullptr; })
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
 				[
@@ -184,13 +184,19 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 					{
 						if (Deformer && Deformer->bLightweightMode)
 						{
-							const bool bPhysics = Setting && Setting->bPhysicsAssetCollision && Deformer->CapsulePushOutIterations != 0 && GetEffectivePhysicsAsset();
-							if (Setting && Setting->UsesSelfCollision(true) && Deformer->MeshPushOutIterations > 0)
-								return bPhysics ? LOCTEXT("LightweightSelfAndPhysics", "Lightweight Mode: self collision and Physics Asset spheres and capsules.")
-									: LOCTEXT("LightweightSelf", "Lightweight Mode: self collision only.");
-							return bPhysics
-								? LOCTEXT("LightweightCapsules", "Lightweight Mode: Physics Asset spheres and capsules only.")
-								: LOCTEXT("LightweightNoCollision", "Lightweight Mode: this card has no active collision source.");
+							TArray<FText> Sources;
+							const bool bMesh = Setting && Deformer->MeshPushOutIterations > 0;
+							if (bMesh && Setting->UsesSelfCollision(true))
+								Sources.Add(LOCTEXT("LightweightSourceSelf", "self collision"));
+							if (bMesh && Deformer->bAllowUnsimulatedMeshCollision && (Setting->bCollideWithBodySections || Deformer->BodyMesh))
+								Sources.Add(LOCTEXT("LightweightSourceUnsimulated", "unsimulated parts"));
+							if (bMesh && !Setting->CollisionGroups.IsEmpty())
+								Sources.Add(LOCTEXT("LightweightSourceSwings", "Collide With Groups"));
+							if (Setting && Setting->bPhysicsAssetCollision && Deformer->CapsulePushOutIterations != 0 && GetEffectivePhysicsAsset())
+								Sources.Add(LOCTEXT("LightweightSourcePhysics", "Physics Asset spheres and capsules"));
+							if (Sources.IsEmpty())
+								return LOCTEXT("LightweightNoCollision", "Lightweight Mode: this card has no active collision source.");
+							return FText::Format(LOCTEXT("LightweightSources", "Lightweight Mode: {0}."), FText::Join(LOCTEXT("LightweightSourceSeparator", ", "), Sources));
 						}
 						return LOCTEXT("ClothTargetsHint", "Cloth CCD and Edge Contacts require Self Collision or another swing in Collide With Groups.");
 					})
@@ -308,38 +314,11 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPostProcessNotification()
 
 TSharedRef<SWidget> FChiffonSettingEditor::BuildWindMenu()
 {
-	auto Preset = [this](FText Label, FVector Direction)
-	{
-		return SNew(SButton).Text(Label)
-			.OnClicked_Lambda([this, Direction]() { WindDirection = Direction; RedrawPreview(); return FReply::Handled(); });
-	};
 	return SNew(SBorder).Padding(8)
 	[
 		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()
-		[SNew(STextBlock).Text(LOCTEXT("WindFrom", "Wind from"))]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth()[Preset(LOCTEXT("WindFront", "Front"), -FVector::ForwardVector)]
-			+ SHorizontalBox::Slot().AutoWidth()[Preset(LOCTEXT("WindBack", "Back"), FVector::ForwardVector)]
-			+ SHorizontalBox::Slot().AutoWidth()[Preset(LOCTEXT("WindLeft", "Left"), FVector::RightVector)]
-			+ SHorizontalBox::Slot().AutoWidth()[Preset(LOCTEXT("WindRight", "Right"), -FVector::RightVector)]
-		]
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			SNew(SButton).HAlign(HAlign_Center).Text(LOCTEXT("WindEditArrow", "Drag direction in preview"))
-			.OnClicked_Lambda([this]()
-			{
-				EndClothGrab();
-				bAdjustWindDirection = true;
-				FSlateApplication::Get().DismissAllMenus();
-				RedrawPreview();
-				return FReply::Handled();
-			})
-		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 6)
-		[MakeBarSpin(LOCTEXT("WindSpeed", "Wind speed (m/s)"), LOCTEXT("WindSpeedTip", "Base wind speed. The breeze gently rises and falls around this speed."), 0.f, 30.f, &WindSpeed)]
+		[MakeBarSpin(LOCTEXT("WindSpeed", "Wind speed (m/s)"), LOCTEXT("WindSpeedTip", "Base wind speed. The breeze gently rises and falls around this speed."), 0.f, MaxWindSpeed, &WindSpeed)]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
 			SNew(SButton).HAlign(HAlign_Center).Text(LOCTEXT("WindGust", "One gust"))
@@ -378,16 +357,23 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 			[
 				SNew(SCheckBox)
 				.IsChecked_Lambda([this]() { return bPreviewWind ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-				.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bPreviewWind = State == ECheckBoxState::Checked; GustRemaining = 0.f; })
+				.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bPreviewWind = State == ECheckBoxState::Checked; GustRemaining = 0.f; SetWindEditing(false); })
 				[SNew(STextBlock).Text(LOCTEXT("PreviewWind", "Wind"))]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				SNew(SCheckBox).Style(FAppStyle::Get(), "ToggleButtonCheckbox")
+				.AccessibleText(LOCTEXT("WindEditAccessible", "Adjust preview wind"))
+				.IsChecked_Lambda([this]() { return IsWindArrowVisible() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { SetWindEditing(State == ECheckBoxState::Checked); })
+				[SNew(SImage).Image(FAppStyle::GetBrush("EditorViewport.RotateMode"))]
 			]
 			+ SHorizontalBox::Slot().AutoWidth()
 			[
 				SNew(SComboButton).ComboButtonStyle(FAppStyle::Get(), "SimpleComboButton")
 				.MenuPlacement(MenuPlacement_AboveAnchor)
-				.ToolTipText(LOCTEXT("PreviewWindOptions", "Preview wind direction, speed and gust"))
+				.ToolTipText(LOCTEXT("PreviewWindOptions", "Preview wind speed and gust"))
 				.OnGetMenuContent_Raw(this, &FChiffonSettingEditor::BuildWindMenu)
-				.OnMenuOpenChanged_Lambda([this](bool bOpen) { bWindMenuOpen = bOpen; RedrawPreview(); })
 			]
 		]
 		+ SWrapBox::Slot().Padding(FMargin(0, 2, 4, 2)).VAlign(VAlign_Center)

@@ -171,8 +171,9 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 			if (!bReadback && Tick == 15)
 				State.DispatchLogRequest = INDEX_NONE;
 			const bool bSwitchInterval = Tick >= Frames / 3 && Tick < 2 * Frames / 3;
-			Frame.bLightweightMode = Lightweight == ELightweightTest::Lightweight ||
-				(Lightweight == ELightweightTest::SwitchMode && bSwitchInterval);
+			// Lightweight Mode reaches the solver as its overrides: here, bend constraints off.
+			Frame.bBendConstraints = !(Lightweight == ELightweightTest::Lightweight ||
+				(Lightweight == ELightweightTest::SwitchMode && bSwitchInterval));
 			if (Lightweight == ELightweightTest::SwitchMode || Lightweight == ELightweightTest::SwitchReference)
 			{
 				// The explicit reference disables exactly the constraints skipped by the profile.
@@ -398,22 +399,37 @@ bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
 	Jacket->CollisionGroups.Add(0);
 	Owner->bLightweightMode = true;
 	FChiffonFrameBindings Bindings;
+	const FChiffonFrame Targets = Bindings.Capture(*Mesh, *Owner);
+	TestTrue(TEXT("Lightweight Mode keeps unsimulated parts and Collide With Groups, but no self collision without the opt-in"),
+		Targets.CollisionRules == TArray<uint32>({1,0,1,0, 1,1,0,0}));
+	TestTrue(TEXT("Lightweight targets use discrete contacts"), Targets.EdgeContacts == TArray<uint32>({0,0}) && Targets.ContinuousContacts == Targets.EdgeContacts);
+	// Self collision alone, without the other targets.
+	Owner->bAllowUnsimulatedMeshCollision = false;
+	Hair->CollisionGroups.Empty();
+	Jacket->CollisionGroups.Empty();
 	TestFalse(TEXT("No mesh passes without an opt-in"), Bindings.Capture(*Mesh, *Owner).bTriangleCollision);
 	Jacket->bSelfCollisionInLightweightMode = true;
 	const FChiffonFrame Light = Bindings.Capture(*Mesh, *Owner);
 	TestTrue(TEXT("One opt-in enables shared mesh passes"), Light.bTriangleCollision);
 	TestTrue(TEXT("Only jacket sees itself"), Light.CollisionRules == TArray<uint32>({0,0,0,0, 0,0,1,0}));
 	TestTrue(TEXT("No lightweight card runs edge contacts or CCD, including the opted-in jacket"), Light.EdgeContacts == TArray<uint32>({0,0}) && Light.ContinuousContacts == Light.EdgeContacts);
+	TestFalse(TEXT("Lightweight Mode turns bend constraints off even when the deformer keeps them"), Light.bBendConstraints);
 	Jacket->bSelfCollision = false;
 	TestFalse(TEXT("Self Collision must also be enabled"), Bindings.Capture(*Mesh, *Owner).bTriangleCollision);
 	Jacket->bSelfCollision = true;
 	Jacket->Mode = EChiffonCardMode::Follow;
 	TestFalse(TEXT("Follower cannot request mesh passes"), Bindings.Capture(*Mesh, *Owner).bTriangleCollision);
 	Jacket->Mode = EChiffonCardMode::Simulate;
+	Owner->bAllowUnsimulatedMeshCollision = true;
+	Hair->CollisionGroups.Add(1);
+	Jacket->CollisionGroups.Add(0);
 	Owner->bLightweightMode = false;
 	const FChiffonFrame Standard = Bindings.Capture(*Mesh, *Owner);
 	TestTrue(TEXT("Standard mode restores per-card edge contacts and CCD"), Standard.EdgeContacts == TArray<uint32>({1,1}) && Standard.ContinuousContacts == Standard.EdgeContacts);
 	TestTrue(TEXT("Standard mode restores body and other-card rules"), Standard.CollisionRules == TArray<uint32>({1,1,1,0, 1,1,1,0}));
+	TestTrue(TEXT("Standard mode solves bend constraints by default"), Standard.bBendConstraints);
+	Owner->bUseBendConstraints = false;
+	TestFalse(TEXT("The deformer switch turns bend constraints off in standard mode"), Bindings.Capture(*Mesh, *Owner).bBendConstraints);
 	return !HasAnyErrors();
 }
 
@@ -436,7 +452,7 @@ bool FChiffonCpuParallelTest::RunTest(const FString& Parameters)
 		}
 
 		FChiffonFrame Pose;
-		Pose.bLightweightMode = true;
+		Pose.bBendConstraints = false;
 		Pose.Iterations = 3;
 		Pose.MaxStretchIterations = 1;
 		Pose.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
@@ -523,7 +539,7 @@ bool FChiffonCpuPreviewGrabTest::RunTest(const FString& Parameters)
 		Skin.Influences.Add(65535);
 	}
 	FChiffonFrame Frame;
-	Frame.bLightweightMode = true;
+	Frame.bBendConstraints = false;
 	Frame.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
 	Frame.SolverGroups = {FVector4f(0,0,0,0), FVector4f(1,0,4,2),
 		FVector4f(0,0,0,0), FVector4f(0,0,0,1)};

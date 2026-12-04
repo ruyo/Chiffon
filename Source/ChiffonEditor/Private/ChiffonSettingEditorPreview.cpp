@@ -8,7 +8,7 @@ void FChiffonSettingEditor::SetView(EChiffonMaskView NewView)
 	if (View != NewView) EndClothGrab();
 	if (View != NewView) PerformanceHistory.Reset();
 	if (IsPickingRange() && NewView != View) Pick = {};
-	if (View != NewView) bAdjustWindDirection = false;
+	if (View != NewView) bEditingWind = false;
 	View = NewView;
 	ClearHover();
 	if (View == EChiffonMaskView::Layer)
@@ -112,35 +112,65 @@ void FChiffonSettingEditor::RebuildOverlayColors()
 	}
 }
 
-void FChiffonSettingEditor::DragWindDirection(const FVector& RayOrigin, const FVector& RayDirection, float DeltaX)
+bool FChiffonSettingEditor::IsWindArrowVisible() const
 {
-	if (!bAdjustWindDirection || !PreviewComponent) return;
-	const FVector Pivot = PreviewComponent->Bounds.Origin;
-	const FVector Up = PreviewComponent->GetUpVector();
-	const double Denominator = FVector::DotProduct(RayDirection, Up);
-	const double Distance = FMath::Abs(Denominator) > 0.04 ? FVector::DotProduct(Pivot - RayOrigin, Up) / Denominator : -1.0;
-	if (Distance > 0)
+	return bEditingWind && bPreviewWind && PreviewComponent && View == EChiffonMaskView::Model &&
+		ClothPreview != EChiffonClothPreview::Off && !Comparison.Active();
+}
+
+void FChiffonSettingEditor::SetWindEditing(bool bEnable)
+{
+	bEditingWind = bEnable;
+	if (bEnable)
 	{
-		const FVector Offset = PreviewComponent->GetComponentQuat().UnrotateVector(RayOrigin + Distance * RayDirection - Pivot);
-		if (Offset.SizeSquared2D() > 1.0) WindDirection = FVector(Offset.X, Offset.Y, 0).GetSafeNormal();
+		EndClothGrab();
+		bPreviewWind = true;
+		if (Viewport) FSlateApplication::Get().SetKeyboardFocus(Viewport);
 	}
-	else
-	{
-		// When the camera is level with the arrow, the cursor ray cannot intersect its plane reliably.
-		WindDirection = WindDirection.RotateAngleAxis(DeltaX * 0.75f, FVector::UpVector);
-	}
+	RedrawPreview();
+}
+
+void FChiffonSettingEditor::ScrollWindSpeed(float WheelDelta)
+{
+	if (!IsWindArrowVisible()) return;
+	WindSpeed = FMath::Clamp(WindSpeed + WheelDelta * 0.5f, 0.f, MaxWindSpeed);
+	RedrawPreview();
+}
+
+void FChiffonSettingEditor::DragWindDirection(FIntPoint PixelDelta)
+{
+	if (!IsWindArrowVisible()) return;
+	constexpr double DegreesPerPixel = 0.75;
+	WindRotation.Yaw = FRotator::NormalizeAxis(WindRotation.Yaw + PixelDelta.X * DegreesPerPixel);
+	WindRotation.Pitch = FMath::Clamp(WindRotation.Pitch - PixelDelta.Y * DegreesPerPixel, -90.0, 90.0);
 	RedrawPreview();
 }
 
 void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 {
-	if ((bWindMenuOpen || bAdjustWindDirection) && View == EChiffonMaskView::Model && PreviewComponent)
+	if (IsWindArrowVisible())
 	{
 		const auto& Bounds = PreviewComponent->Bounds;
-		const double Length = FMath::Max(10.0, Bounds.SphereRadius * 0.7);
-		const FVector Direction = PreviewComponent->GetComponentQuat().RotateVector(WindDirection);
-		const FTransform Arrow(Direction.Rotation(), Bounds.Origin);
-		DrawDirectionalArrow(PDI, Arrow.ToMatrixNoScale(), FLinearColor(0.1f, 0.8f, 1.f), Length, Length * 0.2, SDPG_Foreground, 2.f);
+		const auto Basis = PreviewComponent->GetComponentQuat();
+		const FVector Front = Basis.GetForwardVector(), Right = Basis.GetRightVector(), Up = Basis.GetUpVector();
+		const double Radius = FMath::Max(8.0, Bounds.SphereRadius * 0.42);
+		const FVector Center = Bounds.Origin;
+		const FLinearColor Guide(0.22f, 0.40f, 0.44f);
+		DrawCircle(PDI, Center, Front, Right, Guide, Radius, 40, SDPG_Foreground, 1.f);
+		// A notch on the reference ring marks the mesh's front (+X).
+		const FVector Nose = Center + Front * Radius * 1.14;
+		for (double Side : {-0.1, 0.1})
+			PDI->DrawLine(Nose, Center + (Front + Side * Right) * Radius, Guide, SDPG_Foreground, 1.f);
+		const FTransform Arrow(Basis * WindRotation.Quaternion(), Center);
+		const double Length = Radius * (0.65 + 0.22 * FMath::Sqrt(WindSpeed));
+		const FVector Tip = Arrow.TransformPosition(FVector(Length, 0, 0));
+		const FVector Foot = Tip - Up * FVector::DotProduct(Tip - Center, Up);
+		if (!Tip.Equals(Foot, 0.1))
+		{
+			PDI->DrawLine(Center, Foot, Guide, SDPG_Foreground, 1.f);
+			PDI->DrawLine(Foot, Tip, Guide, SDPG_Foreground, 1.f);
+		}
+		DrawDirectionalArrow(PDI, Arrow.ToMatrixNoScale(), FLinearColor(0.1f, 0.8f, 1.f), Length, Length * 0.16, SDPG_Foreground, 2.f);
 	}
 	if (bPreviewValid && Setting && Setting->IsFollower() && View == EChiffonMaskView::Selection)
 	{
@@ -311,7 +341,7 @@ FVector FChiffonSettingEditor::AdvancePreviewWind(float DeltaSeconds)
 	WindTime = bPreviewWind ? WindTime + DeltaSeconds : 0.0;
 	if (!bPreviewWind && GustRemaining == 0.f) return FVector::ZeroVector;
 	const float Pulse = 0.5f * (1.f - FMath::Cos(UE_TWO_PI * GustRemaining));
-	const FVector Direction = PreviewComponent->GetComponentQuat().RotateVector(WindDirection);
+	const FVector Direction = PreviewComponent->GetComponentQuat().RotateVector(WindRotation.Vector());
 	// Overlapping slow rhythms vary the pressure smoothly without changing the chosen direction.
 	const double Breeze = bPreviewWind ? 1.0 + 0.22 * FMath::Sin(1.7 * WindTime) + 0.08 * FMath::Sin(4.1 * WindTime) : 0.0;
 	return Direction * (WindSpeed * (Breeze + Pulse));
@@ -321,7 +351,7 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 {
 	const FVector PreviewWind = AdvancePreviewWind(DeltaSeconds);
 	UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance();
-	if (!Instance || Comparison.Active()) bAdjustWindDirection = false;
+	if (!Instance || !IsWindArrowVisible()) bEditingWind = false;
 	if (Instance)
 	{
 		Instance->SetWindVelocity(PreviewWind);
@@ -329,6 +359,7 @@ void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 	}
 	if (Viewport && Viewport->GetClient() && !Viewport->GetClient()->IsVisible())
 	{
+		bEditingWind = false;
 		PerformanceHistory.Reset();
 		if (Comparison.Active()) StopComparison(TEXT("Preview hidden. Run comparison again."), false);
 	}

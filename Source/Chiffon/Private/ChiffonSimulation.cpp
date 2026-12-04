@@ -42,7 +42,8 @@ TAutoConsoleVariable<int32> CVarContactCacheCapacity(TEXT("chiffon.ContactCacheC
 TAutoConsoleVariable<int32> CVarCandidateCache(TEXT("chiffon.CandidateCache"), 1, TEXT("1 reuse conservative nearby particle-triangle candidates within a substep; motion/cell changes and overflow use full search; 0 baseline"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<float> CVarCandidateMargin(TEXT("chiffon.CandidateMargin"), 1.0f, TEXT("Conservative candidate margin in cm (0.001-10); query and target each get half. Smaller values rebuild/fall back sooner."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCandidateCapacity(TEXT("chiffon.CandidateCapacity"), 64, TEXT("Cached face IDs per particle (1-256). Overflow uses the full search, never truncates contacts."), ECVF_RenderThreadSafe);
-TAutoConsoleVariable<int32> CVarCompactCollision(TEXT("chiffon.CompactCollision"), -1, TEXT("-1 compact collision work lists in Lightweight Mode; 0 full dispatches; 1 compact in both modes."), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarCompactCollision(TEXT("chiffon.CompactCollision"), -1, TEXT("-1 compact collision work lists when the colliding faces and receiving particles are at most chiffon.CompactCollisionRatio of all of them; 0 full dispatches; 1 always compact. Results are the same; only the dispatch sizes differ."), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<float> CVarCompactCollisionRatio(TEXT("chiffon.CompactCollisionRatio"), 0.25f, TEXT("With chiffon.CompactCollision -1: the largest share of faces plus particles that take part in mesh collision for which the compact lists are used. Provisional; a 10,000-particle test at 0.46 gained nothing."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCollisionWorkStats(TEXT("chiffon.CollisionWorkStats"), 0, TEXT("Increment to log collision dispatch counts once per instance; GPU times are in stat GPU / Chiffon.*"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarEdgeContactSolver(TEXT("chiffon.EdgeContactSolver"), 2, TEXT("2 parallel continuous edge contacts, 1 serial continuous contacts, 0 legacy discrete edges"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarEdgeCandidateCapacity(TEXT("chiffon.EdgeCandidateCapacity"), 64, TEXT("Parallel edge candidates per edge (1-64). Overflow uses the complete serial search."), ECVF_RenderThreadSafe);
@@ -446,8 +447,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	if (!Data || Data->Particles.IsEmpty() || Frame.MotionGroups.Num() != Data->NumGroups) return false;
 	const uint32 ParticleCount = Data->Particles.Num();
 	const uint32 DistanceCount = Data->NumDistanceConstraints();
-	const uint32 ConstraintCount = Frame.bLightweightMode ? DistanceCount : Data->Constraints.Num();
-	const int32 NumConstraintColors = Frame.bLightweightMode ? Data->NumDistanceColors : Data->ColorRanges.Num();
+	// Bend constraints follow the distance constraints in cook order, so dropping them truncates the list and its colors.
+	const uint32 ConstraintCount = Frame.bBendConstraints ? Data->Constraints.Num() : DistanceCount;
+	const int32 NumConstraintColors = Frame.bBendConstraints ? Data->ColorRanges.Num() : Data->NumDistanceColors;
 #if !UE_BUILD_SHIPPING
 	ChiffonDiagnostics::ConsumeReadback(State, { CVarContactSolver.GetValueOnRenderThread(), CVarClothContacts.GetValueOnRenderThread(), CVarCollision.GetValueOnRenderThread(),
 		CVarIterations.GetValueOnRenderThread(), CVarSolverMode.GetValueOnRenderThread(), CVarTethers.GetValueOnRenderThread() });
@@ -526,7 +528,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	Common.FirstVelocityScale = Plan.FirstVelocityScale;
 	Common.Meta = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Meta)); Common.Mapping = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Mapping));
 	Common.Constraints = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Constraints)); Common.Groups = UploadFrame(Frame.SolverGroups, TEXT("Chiffon.LiveGroups"));
-	const auto& GatherRanges = Frame.bLightweightMode && State.Static->DistanceOnlyRanges.IsValid() ? State.Static->DistanceOnlyRanges : State.Static->Ranges;
+	const auto& GatherRanges = !Frame.bBendConstraints && State.Static->DistanceOnlyRanges.IsValid() ? State.Static->DistanceOnlyRanges : State.Static->Ranges;
 	Common.Ranges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(GatherRanges));
 	Common.Adjacency = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Adjacency));
 	Common.SkinPositions = GraphBuilder.CreateSRV(SkinPositions);
@@ -666,11 +668,19 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		// No clear is needed: iteration zero builds every active receiver before it can reuse a list.
 	}
 	const int32 CompactMode = CVarCompactCollision.GetValueOnRenderThread();
-	const bool bCompactCollision = bTriangles && (CompactMode < 0 ? Frame.bLightweightMode : CompactMode != 0);
+	bool bCompactCollision = false;
+	if (bTriangles && CompactMode != 0)
+	{
+		// The lists are rebuilt only when the collision rules change, so measuring them each frame is cheap.
+		UpdateChiffonCollisionWork(*Data, Frame, State.CollisionWork);
+		const FChiffonCollisionWork& Work = State.CollisionWork;
+		const double Active = double(Work.HashFaces.Y) + Work.Particles.Y;
+		const double Total = FMath::Max(1.0, double(Data->Faces.Num()) + ParticleCount);
+		bCompactCollision = CompactMode > 0 || Active <= Total * FMath::Clamp(CVarCompactCollisionRatio.GetValueOnRenderThread(), 0.f, 1.f);
+	}
 	FRDGBufferSRVRef CollisionWorkSRV = nullptr;
 	if (bCompactCollision)
 	{
-		UpdateChiffonCollisionWork(*Data, Frame, State.CollisionWork);
 		if (!State.CollisionWork.Buffer)
 		{
 			const auto& Indices = State.CollisionWork.Indices;
@@ -683,7 +693,8 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 	// Bound also on the baseline path; only the compact collision shader permutations read it.
 	Common.CollisionWork = CollisionWorkSRV ? CollisionWorkSRV : GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Mapping));
-	const uint32 BodyVertexCount = Frame.bLightweightMode ? 0u : uint32(Data->BodyRest.Num());
+	// Body vertices are skinned only while a group collides with them (never in Lightweight Mode, whose rules omit the body).
+	const uint32 BodyVertexCount = Frame.UsesBodyMesh() ? uint32(Data->BodyRest.Num()) : 0u;
 	const uint32 SurfaceVertexCount = Data->RenderToParticle.Num() + BodyVertexCount;
 	if (!bTriangles) State.FrameSkin.SafeRelease();
 	bool bInitFrameSkin = false;

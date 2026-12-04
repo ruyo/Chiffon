@@ -198,13 +198,6 @@ TSharedRef<SDockTab> FChiffonSettingEditor::SpawnViewportTab(const FSpawnTabArgs
 	[
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().FillHeight(1.0f)[Viewport.ToSharedRef()]
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			SNew(SButton).HAlign(HAlign_Center)
-			.Visibility_Lambda([this]() { return IsAdjustingWind() ? EVisibility::Visible : EVisibility::Collapsed; })
-			.Text(LOCTEXT("WindDragHint", "Drag the wind arrow and release to finish. Click here or press Esc to exit."))
-			.OnClicked_Lambda([this]() { FinishWindDirection(); return FReply::Handled(); })
-		]
 		+ SVerticalBox::Slot().AutoHeight()[BuildRangePickBar()]
 		+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility_Lambda([this]() { return IsPickingRange() ? EVisibility::Collapsed : EVisibility::Visible; })[BuildPlaybackBar()]]
 		+ SVerticalBox::Slot().AutoHeight()[BuildIssuesBar()]
@@ -396,7 +389,8 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 			RebuildSelectionBones();
 			ScheduleCacheRebuild();
 		}
-		else if (Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bLightweightMode) || Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, WindMultiplier))
+		else if (Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bLightweightMode) || Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bUseBendConstraints)
+			|| Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, WindMultiplier))
 		{
 			RedrawPreview();
 		}

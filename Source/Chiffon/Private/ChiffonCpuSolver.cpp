@@ -230,7 +230,6 @@ void ContactEdges(const FChiffonSimulationData& Data, const FChiffonFrame& Frame
 		const auto& C = Data.Constraints[K];
 		if (C.Rest.Y != 0) continue;
 		const uint32 A=C.Indices.X, B=C.Indices.Y, G=Data.Particles[A].Y;
-		if (Frame.bLightweightMode && !Frame.CollisionRules[G*(Groups+2)+G+1]) continue;
 		const FVector3f Padding(FMath::Max(.001f,Frame.Thickness[G]));
 		Edges.Add({A,B,G, Frame.EdgeContacts[G]==1 || (Frame.EdgeContacts[G]==2 && Border[K]),
 			X[A].ComponentMin(X[B]).ComponentMin(Old[A]).ComponentMin(Old[B])-Padding,
@@ -287,11 +286,16 @@ void ContactSurfaces(const FChiffonSimulationData& Data, const FChiffonFrame& Fr
 		MaxSweep=FMath::Max(MaxSweep,(X[I]-Previous[I]).Size());
 	const float CellSize = FMath::Max(4.f, 4*MaxMargin);
 	auto Cell = [CellSize](FVector3f V) { return FIntVector(FMath::FloorToInt(V.X/CellSize), FMath::FloorToInt(V.Y/CellSize), FMath::FloorToInt(V.Z/CellSize)); };
+	// Only groups with a collision rule receive contacts; the others never pass Test below.
+	TArray<bool, TInlineAllocator<16>> Receives;
+	Receives.Init(false, Groups);
+	for (int32 G = 0; G < Groups; ++G)
+		for (int32 S = 0; S < Groups + 2; ++S) Receives[G] |= Frame.CollisionRules[G*(Groups+2)+S] != 0;
 	TMultiMap<FIntVector,int32> Grid;
 	for (int32 I = 0; I < X.Num(); ++I)
 	{
 		const uint32 G = Data.Particles[I].Y;
-		if (Mass[I] && Sub < Frame.SolverGroups[2*G+1].W && (!Frame.bLightweightMode || Frame.CollisionRules[G*(Groups+2)+G+1]))
+		if (Mass[I] && Sub < Frame.SolverGroups[2*G+1].W && Receives[G])
 			Grid.Add(Cell(X[I]),I);
 	}
 	TArray<FVector3f> Push;
@@ -360,7 +364,8 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	const TArray<uint32>& Border, const FChiffonFrame& Frame, float Delta, const FChiffonCpuResult* Last,
 	bool bSimulate, bool bCollide, bool bAllowParallel)
 {
-	const bool bParallel = Frame.bLightweightMode && bAllowParallel && Data.Particles.Num() >= 2 * CpuMinBatchSize;
+	// Parallel batches follow the distance colors, so they need the bend constraints (which have their own colors) skipped.
+	const bool bParallel = !Frame.bBendConstraints && bAllowParallel && Data.Particles.Num() >= 2 * CpuMinBatchSize;
 #if WITH_EDITOR
 	const uint64 StartCycles = Frame.bCollectPreviewPerformance ? FPlatformTime::Cycles64() : 0;
 #endif
@@ -374,7 +379,8 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	R.bReset = !Last || Last->bUsedMorphTargets != Frame.bUseMorphTargets || !bSimulate || (Frame.TeleportDistance>0 && FVector::Dist(Last->Transform.GetLocation(), Location) > Frame.TeleportDistance);
 	R.Transform = Frame.Transform;
 	TArray<FVector3f> Surface;
-	Surface.SetNumZeroed(VCount + (Frame.bLightweightMode ? 0 : Data.BodyRest.Num()));
+	// Body faces are only read when a group collides with the body; otherwise skip their slots.
+	Surface.SetNumZeroed(VCount + (Frame.UsesBodyMesh() ? Data.BodyRest.Num() : 0));
 	TArray<FVector3f> MorphDeltas;
 	if (!Frame.CpuMorphs.IsEmpty())
 	{
@@ -411,7 +417,8 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		return true;
 	};
 	bool bSameMeshBody = false, bExternalBody = false;
-	for (int32 G=0; !Frame.bLightweightMode && G<Groups; ++G)
+	const bool bHasRules = Frame.bTriangleCollision && Frame.CollisionRules.Num() == Groups * (Groups + 2);
+	for (int32 G=0; bHasRules && G<Groups; ++G)
 	{
 		bSameMeshBody |= Frame.CollisionRules[G*(Groups+2)] != 0;
 		bExternalBody |= Frame.CollisionRules[G*(Groups+2)+Groups+1] != 0;
@@ -522,7 +529,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 			*Data.Name, Frame.PoseFrame, Delta, Ticks, Step, Frame.MaxUpdatesPerFrame);
 	}
 #endif
-	const int32 ConstraintCount = Frame.bLightweightMode ? Data.NumDistanceConstraints() : Data.Constraints.Num();
+	const int32 ConstraintCount = Frame.bBendConstraints ? Data.Constraints.Num() : Data.NumDistanceConstraints();
 	// Colors run in cook order. Edges within a color have disjoint endpoints.
 	auto ForConstraintBatches = [&](auto&& Batch)
 	{

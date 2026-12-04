@@ -13,7 +13,9 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 {
 	FChiffonFrame Frame;
 	if (Deformer.Settings.Contains(nullptr)) return Frame;
-	Frame.bLightweightMode = Deformer.bLightweightMode;
+	// Lightweight Mode only overrides settings here; the solvers never test it.
+	const bool bLightweight = Deformer.bLightweightMode;
+	Frame.bBendConstraints = !bLightweight && Deformer.bUseBendConstraints;
 	Frame.SolverMode = Deformer.SolverMode;
 	Frame.AsyncCompute = Deformer.AsyncCompute;
 	Frame.bUseMorphTargets = Deformer.bUseMorphTargetsForSimulation;
@@ -172,21 +174,16 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			}
 		}
 		Frame.Thickness.Add(FMath::Max(0.f, Setting->CollisionThickness));
-		const bool bSelf = Setting->UsesSelfCollision(Frame.bLightweightMode);
-		Frame.EdgeContacts.Add(!Frame.bLightweightMode && Setting->bEdgeCollision ? (Setting->bEdgeContactsBordersOnly ? 2 : 1) : 0);
-		Frame.ContinuousContacts.Add(!Frame.bLightweightMode && Setting->bContinuousCollisionDetection ? 1 : 0);
+		const bool bSelf = Setting->UsesSelfCollision(bLightweight);
+		Frame.EdgeContacts.Add(!bLightweight && Setting->bEdgeCollision ? (Setting->bEdgeContactsBordersOnly ? 2 : 1) : 0);
+		Frame.ContinuousContacts.Add(!bLightweight && Setting->bContinuousCollisionDetection ? 1 : 0);
 		Frame.TetherSlack.Add(Setting->bUseTethers ? FMath::Max(0.f, Setting->MaxStretch) : -1.f);
 		const float Skin = FMath::Clamp(Setting->SkinPositionStiffness, 0.f, 1.f);
 		Frame.SkinPositionRanges.Emplace(Skin, Skin * FMath::Clamp(Setting->SkinPositionTipMultiplier, 0.f, 1.f));
 		Frame.ShapeStiffness.Add(FMath::IsFinite(Setting->ShapeStiffness) ? FMath::Clamp(Setting->ShapeStiffness, 0.f, 1.f) : 0.f);
 		Frame.MotionGroups.Emplace(Setting->Inertia, Setting->MaxSpeed, Start, Frame.Capsules.Num() / 2 - Start);
-		if (Frame.bLightweightMode)
-		{
-			const int32 Row = Frame.CollisionRules.AddZeroed(GroupCount + 2);
-			Frame.CollisionRules[Row + Group + 1] = bSelf;
-			Frame.bTriangleCollision |= bSelf;
-			continue;
-		}
+		// Both modes use the card's targets; Lightweight Mode only limits self collision (opt-in) and turns off CCD and Edge Contacts.
+		const bool bUnsimulated = Deformer.bAllowUnsimulatedMeshCollision;
 		if (Binding.Rules.Num() != GroupCount + 1 || Binding.CollisionGroups != Setting->CollisionGroups)
 		{
 			Binding.CollisionGroups = Setting->CollisionGroups;
@@ -194,15 +191,16 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			for (int32 Source : Binding.CollisionGroups)
 				if (Source >= 0 && Source < GroupCount) Binding.Rules[Source + 1] = 1;
 		}
-		Binding.Rules[0] = Deformer.bAllowUnsimulatedMeshCollision && Setting->bCollideWithBodySections;
+		Binding.Rules[0] = bUnsimulated && Setting->bCollideWithBodySections;
 		Binding.Rules[Group + 1] = bSelf;
 		for (int32 Target : Setting->CollisionGroups)
 			if (Target != Group && Deformer.Settings.IsValidIndex(Target)) Binding.Rules[Target + 1] = Deformer.Settings[Target]->IsSimulated();
 		Frame.CollisionRules.Append(Binding.Rules);
 		Frame.bTriangleCollision |= Binding.Rules.Contains(1u);
-		const auto* Tagged = !Setting->BodyComponentTag.IsNone() && Component.GetOwner() ?
+		// Look the tagged component up only when the body can be a target.
+		const auto* Tagged = bUnsimulated && BodyMesh && !Setting->BodyComponentTag.IsNone() && Component.GetOwner() ?
 			Component.GetOwner()->FindComponentByTag<USkinnedMeshComponent>(Setting->BodyComponentTag) : nullptr;
-		const bool bBody = Deformer.bAllowUnsimulatedMeshCollision && BodyMesh && (Setting->BodyComponentTag.IsNone() || (Tagged && Tagged->GetSkinnedAsset()==BodyMesh));
+		const bool bBody = bUnsimulated && BodyMesh && (Setting->BodyComponentTag.IsNone() || (Tagged && Tagged->GetSkinnedAsset()==BodyMesh));
 		Frame.CollisionRules.Add(bBody);
 		Frame.bTriangleCollision |= bBody;
 	}

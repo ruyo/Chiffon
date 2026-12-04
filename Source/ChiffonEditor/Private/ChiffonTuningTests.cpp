@@ -89,9 +89,9 @@ bool FChiffonLightweightCardDetailsTest::RunTest(const FString& Parameters)
 	auto& Properties = FModuleManager::LoadModuleChecked<FPropertyEditorModule>(TEXT("PropertyEditor"));
 	auto Rows = Properties.CreatePropertyRowGenerator(FPropertyRowGeneratorArgs());
 	Rows->SetObjects({Card});
-	const TArray<FName> StandardOnly = { TEXT("BendStiffness"), TEXT("CollisionGroups"), TEXT("BodyComponentTag"),
-		TEXT("bCollideWithBodySections"), TEXT("bContinuousCollisionDetection"), TEXT("bEdgeCollision"), TEXT("bEdgeContactsBordersOnly") };
-	const TArray<FName> BothModes = { TEXT("ShapeStiffness"), TEXT("bSelfCollision"), TEXT("bSelfCollisionInLightweightMode"), TEXT("bPhysicsAssetCollision") };
+	const TArray<FName> StandardOnly = { TEXT("BendStiffness"), TEXT("bContinuousCollisionDetection"), TEXT("bEdgeCollision"), TEXT("bEdgeContactsBordersOnly") };
+	const TArray<FName> BothModes = { TEXT("ShapeStiffness"), TEXT("bSelfCollision"), TEXT("bSelfCollisionInLightweightMode"), TEXT("bPhysicsAssetCollision"),
+		TEXT("CollisionGroups"), TEXT("BodyComponentTag"), TEXT("bCollideWithBodySections") };
 	TMap<FName, TSharedPtr<SWidget>> Widgets;
 	TArray<TSharedRef<IDetailTreeNode>> Pending = Rows->GetRootTreeNodes();
 	while (!Pending.IsEmpty())

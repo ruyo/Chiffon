@@ -10,6 +10,7 @@
 #include "ChiffonSimulation.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "Engine/World.h"
+#include "SceneInterface.h"
 #include "ChiffonDeformer.h"
 #include "ChiffonSetting.h"
 #include "ChiffonCookCache.h"
@@ -22,6 +23,8 @@ void UChiffonDeformerInstance::Initialize(USkinnedMeshComponent* Component, UChi
 	SourceComponent = Component;
 	SourceDeformer = Deformer;
 	SimulationInput = BuildChiffonInstanceData(Deformer, Component);
+	LevelWindHandle = FWorldDelegates::OnWorldPreSendAllEndOfFrameUpdates.AddUObject(this, &UChiffonDeformerInstance::RefreshLevelWind);
+	RefreshLevelWind(Component->GetWorld());
 	EarlyPoseHandle = Component->RegisterOnBoneTransformsFinalizedDelegate(
 		FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UChiffonDeformerInstance::OnBonesFinalized));
 #if WITH_EDITOR
@@ -31,6 +34,52 @@ void UChiffonDeformerInstance::Initialize(USkinnedMeshComponent* Component, UChi
 		FrameProbeHandle = Component->RegisterOnBoneTransformsFinalizedDelegate(FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UChiffonDeformerInstance::OnProbeBonesFinalized));
 	}
 #endif
+}
+
+void UChiffonDeformerInstance::SetWindVelocity(FVector WorldVelocityMetersPerSecond)
+{
+	FScopeLock Lock(&WindMutex);
+	bOverrideLevelWind = true;
+	WorldWindVelocity = WorldVelocityMetersPerSecond.ContainsNaN() ? FVector::ZeroVector : WorldVelocityMetersPerSecond;
+}
+
+void UChiffonDeformerInstance::UseLevelWind()
+{
+	{
+		FScopeLock Lock(&WindMutex);
+		bOverrideLevelWind = false;
+		LevelWindFrame = MAX_uint64;
+		WorldWindVelocity = FVector::ZeroVector;
+	}
+	if (const USkinnedMeshComponent* Component = SourceComponent.Get()) RefreshLevelWind(Component->GetWorld());
+}
+
+FVector UChiffonDeformerInstance::GetWindVelocity() const
+{
+	FScopeLock Lock(&WindMutex);
+	return WorldWindVelocity;
+}
+
+void UChiffonDeformerInstance::RefreshLevelWind(UWorld* World)
+{
+	if (!IsInGameThread() || !World) return;
+	const USkinnedMeshComponent* Component = SourceComponent.Get();
+	if (!Component || Component->GetWorld() != World) return;
+
+	// Early pose and parallel end-of-frame work consume the same game-thread sample.
+	FScopeLock Lock(&WindMutex);
+	if (bOverrideLevelWind || LevelWindFrame == GFrameCounter) return;
+	LevelWindFrame = GFrameCounter;
+	WorldWindVelocity = FVector::ZeroVector;
+	if (World->Scene)
+	{
+		FVector Direction = FVector::ZeroVector;
+		float Speed = 0.f, MinGust = 0.f, MaxGust = 0.f;
+		World->Scene->GetWindParameters_GameThread(Component->GetComponentLocation(), Direction, Speed, MinGust, MaxGust);
+		// At the exact center of a point source UE can return an undefined direction.
+		const FVector Velocity = Direction * Speed;
+		if (!Velocity.ContainsNaN()) WorldWindVelocity = Velocity;
+	}
 }
 
 float UChiffonDeformerInstance::GetUpdateDelta(const UWorld* World) const
@@ -50,9 +99,11 @@ void UChiffonDeformerInstance::OnBonesFinalized()
 #endif
 	auto* Deformer = SourceDeformer.Get();
 	auto* Component = SourceComponent.Get();
-	if (!Deformer || ResolveChiffonSolver(Deformer->SolverMode, Deformer->bUseMorphTargetsForSimulation) == EChiffonSolverMode::GPUNormal || !Component || !RenderState || !SimulationInput ||
+	if (!Deformer || !Component || !RenderState || !SimulationInput ||
 		Component->GetMeshDeformerInstance() != this || !SimulationInput->LODs.Contains(Component->GetPredictedLODLevel())) return;
-	FChiffonFrame Frame = FrameBindings->Capture(*Component, *Deformer, WorldWindVelocity);
+	RefreshLevelWind(Component->GetWorld());
+	if (ResolveChiffonSolver(Deformer->SolverMode, Deformer->bUseMorphTargetsForSimulation) == EChiffonSolverMode::GPUNormal) return;
+	FChiffonFrame Frame = FrameBindings->Capture(*Component, *Deformer, GetWindVelocity());
 	Frame.PoseFrame = GFrameCounter;
 	Frame.PoseSerial = ++EarlyPoseSerial;
 #if WITH_EDITOR
@@ -76,7 +127,7 @@ void UChiffonDeformerInstance::OnProbeBonesFinalized()
 	{
 		const uint64 NotificationTime = FPlatformTime::Cycles64();
 		FChiffonFrame Frame;
-		if (ChiffonProbeNeedsPose()) Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), WorldWindVelocity);
+		if (ChiffonProbeNeedsPose()) Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), GetWindVelocity());
 		Frame.ProbeSerial = ++ProbePoseSerial;
 		CaptureChiffonFrameProbe(*Component, RenderState, MoveTemp(Frame), NotificationTime, ProbeSkinCache);
 	}
@@ -196,6 +247,7 @@ void UChiffonDeformerInstance::ReleaseResources()
 
 void UChiffonDeformerInstance::BeginDestroy()
 {
+	FWorldDelegates::OnWorldPreSendAllEndOfFrameUpdates.Remove(LevelWindHandle);
 	if (EarlyPoseHandle.IsValid() && SourceComponent.IsValid())
 		SourceComponent->UnregisterOnBoneTransformsFinalizedDelegate(EarlyPoseHandle);
 #if WITH_EDITOR
@@ -218,7 +270,7 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 		FChiffonFrame Frame;
 		if (Component && SourceDeformer.IsValid() && SimulationInput && !SimulationInput->LODs.IsEmpty())
 		{
-			Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), WorldWindVelocity);
+			Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), GetWindVelocity());
 		}
 #if WITH_EDITOR
 		CapturePreviewGrab(Frame);

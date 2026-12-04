@@ -145,7 +145,8 @@ struct FChiffonFrame
 	bool bCoarseToFineStretch = false;
 	int32 CapsulePushOutIterations = -1;
 	int32 MeshPushOutIterations = 1;
-	bool bLightweightMode = false;
+	/** Solve the cooked bend constraints. False skips them and their colors (Lightweight Mode or the deformer's Bend Constraints off), which also allows the parallel CPU solve. */
+	bool bBendConstraints = true;
 	bool bColored = false;
 	/** Edge contact candidate lists of 256 instead of 64 per edge (fewer edges fall back to the serial search). */
 	bool bLargeEdgeCandidateLists = true;
@@ -201,6 +202,17 @@ struct FChiffonFrame
 	TArray<FVector4f> BoneRows;
 	TArray<uint32> CollisionRules;
 	bool bTriangleCollision = false;
+	/** True when any group collides with the separate body mesh (the last column of its collision rule row). */
+	bool UsesBodyMesh() const
+	{
+		const int32 Groups = MotionGroups.Num();
+		if (!bTriangleCollision || CollisionRules.Num() != Groups * (Groups + 2)) return false;
+		for (int32 G = 0; G < Groups; ++G)
+		{
+			if (CollisionRules[G * (Groups + 2) + Groups + 1]) return true;
+		}
+		return false;
+	}
 };
 
 struct FChiffonInstanceData

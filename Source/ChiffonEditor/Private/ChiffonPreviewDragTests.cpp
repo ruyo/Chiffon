@@ -10,11 +10,89 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "Engine/WindDirectionalSource.h"
+#include "Components/WindDirectionalSourceComponent.h"
+#include "UObject/StrongObjectPtr.h"
 #include "Misc/AutomationTest.h"
 #include "PreviewScene.h"
 #include "ProceduralMeshComponent.h"
 #include "RHI.h"
 #include "Subsystems/AssetEditorSubsystem.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonLevelWindTest, "Chiffon.Wind.LevelSources",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+
+bool FChiffonLevelWindTest::RunTest(const FString& Parameters)
+{
+	const auto Scene = MakeShared<FPreviewScene>(FPreviewScene::ConstructionValues().SetTransactional(false));
+	auto* Mesh = NewObject<USkeletalMeshComponent>();
+	Scene->AddComponent(Mesh, FTransform(FVector(50, 0, 0)));
+	const TStrongObjectPtr<UChiffonDeformerInstance> Instance(NewObject<UChiffonDeformerInstance>(Mesh));
+	Instance->Initialize(Mesh, NewObject<UChiffonDeformer>(Mesh));
+	TestTrue(TEXT("No source starts in still air"), Instance->GetWindVelocity().IsZero());
+	auto* Source = Scene->GetWorld()->SpawnActor<AWindDirectionalSource>();
+	if (!TestNotNull(TEXT("Level wind actor spawned"), Source)) return false;
+	auto* Wind = Source->GetComponent();
+	Wind->SetMobility(EComponentMobility::Movable);
+	Wind->SetSpeed(4.f);
+	Wind->SetStrength(1.f);
+
+	auto Advance = [this, Scene, Mesh, Instance, Source, Wind, Stage = 0, PreviousFrame = GFrameCounter]() mutable
+	{
+		if (PreviousFrame == GFrameCounter) return false;
+		PreviousFrame = GFrameCounter;
+		Scene->GetWorld()->SendAllEndOfFrameUpdates();
+		switch (Stage++)
+		{
+		case 0:
+			TestTrue(TEXT("Automatically receives level speed and direction"), Instance->GetWindVelocity().Equals(FVector(4,0,0)));
+			Source->SetActorRotation(FRotator(90,0,0));
+			Wind->SetSpeed(2.f);
+			break;
+		case 1:
+			TestTrue(TEXT("Tracks changes to source speed and vertical direction"), Instance->GetWindVelocity().Equals(FVector(0,0,2)));
+			Instance->SetWindVelocity(FVector(0,5,0));
+			break;
+		case 2:
+			TestTrue(TEXT("Manual override replaces the source"), Instance->GetWindVelocity().Equals(FVector(0,5,0)));
+			Instance->SetWindVelocity(FVector::ZeroVector);
+			break;
+		case 3:
+		{
+			TestTrue(TEXT("Explicit zero mutes scene wind"), Instance->GetWindVelocity().IsZero());
+			auto* SecondSource = Scene->GetWorld()->SpawnActor<AWindDirectionalSource>();
+			if (!TestNotNull(TEXT("Second level wind actor spawned"), SecondSource)) return true;
+			SecondSource->GetComponent()->SetSpeed(6.f);
+			SecondSource->GetComponent()->SetStrength(1.f);
+			Instance->UseLevelWind();
+			const FVector ExpectedBlend = FVector(1, 0, 1).GetSafeNormal() * 4;
+			TestTrue(TEXT("Two equally weighted wind sources blend at the mesh"), Instance->GetWindVelocity().Equals(ExpectedBlend, 1.e-4));
+			SecondSource->Destroy();
+			Wind->SetWindType(EWindSourceType::Point);
+			Wind->SetRadius(100.f);
+			Wind->SetSpeed(4.f);
+			Instance->UseLevelWind();
+			TestTrue(TEXT("Resume samples point source and its falloff immediately"), Instance->GetWindVelocity().Equals(FVector(3,0,0)));
+			Mesh->SetWorldLocation(FVector(125,0,0));
+			break;
+		}
+		case 4:
+			TestTrue(TEXT("Moving outside the source radius returns still air"), Instance->GetWindVelocity().IsZero());
+			Mesh->SetWorldLocation(FVector(0,50,0));
+			break;
+		case 5:
+			TestTrue(TEXT("Moving back inside picks up radial direction"), Instance->GetWindVelocity().Equals(FVector(0,3,0)));
+			Source->Destroy();
+			break;
+		default:
+			TestTrue(TEXT("Removing the source clears wind"), Instance->GetWindVelocity().IsZero());
+			return true;
+		}
+		return false;
+	};
+	FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>(MoveTemp(Advance)));
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonPreviewWindTest, "Chiffon.Editor.PreviewWind",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -31,12 +109,33 @@ bool FChiffonPreviewWindTest::RunTest(const FString& Parameters)
 	Editor.GustRemaining = 1.f;
 	TestTrue(TEXT("One-shot gust peaks at selected speed"), Editor.AdvancePreviewWind(0.5f).Equals(FVector(-3,0,0)));
 	TestTrue(TEXT("One-shot gust leaves still air"), Editor.AdvancePreviewWind(0.5f).IsZero());
+	TestFalse(TEXT("Wind off hides adjustment guides"), Editor.IsWindArrowVisible());
 	Editor.bPreviewWind = true;
-	Editor.bAdjustWindDirection = true;
-	const FVector Pivot = Editor.PreviewComponent->Bounds.Origin;
-	Editor.DragWindDirection(Pivot + FVector(0,20,10), -FVector::UpVector, 0);
-	Editor.FinishWindDirection();
-	TestTrue(TEXT("Dragging the arrow aims airflow at the cursor"), Editor.AdvancePreviewWind(0).Equals(FVector(0,3,0)));
+	TestFalse(TEXT("Wind alone leaves the model clear"), Editor.IsWindArrowVisible());
+	Editor.SetWindEditing(true);
+	TestTrue(TEXT("Icon reveals the guides"), Editor.IsWindArrowVisible());
+	Editor.ScrollWindSpeed(1);
+	TestEqual(TEXT("One wheel notch adds half a metre per second"), Editor.WindSpeed, 3.5f);
+	Editor.ScrollWindSpeed(-100);
+	TestEqual(TEXT("Wheel stops at zero"), Editor.WindSpeed, 0.f);
+	Editor.ScrollWindSpeed(100);
+	TestEqual(TEXT("Wheel uses the same limit as the menu"), Editor.WindSpeed, Editor.MaxWindSpeed);
+	Editor.WindSpeed = 3.f;
+	Editor.SetWindEditing(false);
+	Editor.ScrollWindSpeed(1);
+	TestTrue(TEXT("Finishing hides guides and keeps wind running"), !Editor.IsWindArrowVisible() && Editor.bPreviewWind && Editor.WindSpeed == 3.f);
+	Editor.SetWindEditing(true);
+	Editor.View = EChiffonMaskView::PickRange;
+	TestFalse(TEXT("Range selection never shows the wind control"), Editor.IsWindArrowVisible());
+	Editor.View = EChiffonMaskView::Model;
+	Editor.DragWindDirection(FIntPoint(0,-60));
+	TestTrue(TEXT("Dragging up tilts airflow diagonally"), Editor.AdvancePreviewWind(0).Equals(3 * FVector(-1,0,1).GetSafeNormal()));
+	Editor.DragWindDirection(FIntPoint(0,-200));
+	TestTrue(TEXT("Elevation stops at straight up"), Editor.AdvancePreviewWind(0).Equals(3 * FVector::UpVector));
+	Editor.DragWindDirection(FIntPoint(-120,240));
+	TestTrue(TEXT("Wind can point straight down"), Editor.AdvancePreviewWind(0).Equals(-3 * FVector::UpVector));
+	Editor.DragWindDirection(FIntPoint(0,-120));
+	TestTrue(TEXT("Yaw is retained when leaving a pole"), Editor.AdvancePreviewWind(0).Equals(FVector(0,3,0)));
 	double Low = Editor.WindSpeed, High = Editor.WindSpeed;
 	for (int32 Frame = 0; Frame < 480; ++Frame)
 	{
