@@ -5,7 +5,9 @@ struct FFollowBinding
 	int4 Vertices;
 	float4 Coordinates;
 	float NormalOffset;
-	float3 Padding;
+	float AnimatedOutwardSign;
+	float AnimatedClearance;
+	float Padding;
 };
 StructuredBuffer<FFollowBinding> Followers;
 StructuredBuffer<float4> Skin;
@@ -46,6 +48,17 @@ void MainCS(uint3 Id : SV_DispatchThreadID)
 		{
 			float3 SkinX = normalize(SkinAB);
 			SkinN = normalize(SkinN);
+			if (Binding.AnimatedOutwardSign != 0)
+			{
+				float3 SkinPoint = Skin[V.y].xyz + SkinAB * Binding.Coordinates.x + SkinAC * Binding.Coordinates.y;
+				float3 Gap = Skin[V.x].xyz - SkinPoint;
+				if (Binding.AnimatedClearance > 0)
+				{
+					float3 Outward = SkinN * Binding.AnimatedOutwardSign;
+					Gap += Outward * max(0, Binding.AnimatedClearance - dot(Gap, Outward));
+				}
+				Position = A + AB * Binding.Coordinates.x + AC * Binding.Coordinates.y + RotateDirection(Gap, SkinX, SkinN, X, N);
+			}
 			[unroll] for (uint K = 0; K < 2; ++K)
 			{
 				float4 T = OutputTangents[2 * V.x + K];

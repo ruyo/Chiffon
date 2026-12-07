@@ -78,6 +78,18 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 	if (!Buffers)
 	{
 		Buffers = MakeShared<FChiffonStaticBuffers, ESPMode::ThreadSafe>();
+		if (!Data->SoftTets.IsEmpty())
+		{
+			static_assert(sizeof(FChiffonTet) == 64);
+			Buffers->SoftBoneRanges = Upload(Data->SoftBoneRanges, TEXT("Chiffon.SoftBoneRanges"));
+			Buffers->SoftBoneWeights = Upload(Data->SoftBoneWeights, TEXT("Chiffon.SoftBoneWeights"));
+			Buffers->SoftNodeRanges = Upload(Data->SoftNodeRanges, TEXT("Chiffon.SoftNodeRanges"));
+			Buffers->SoftNodeCorners = Upload(Data->SoftNodeCorners, TEXT("Chiffon.SoftNodeCorners"));
+			Buffers->SoftTets = Upload(Data->SoftTets, TEXT("Chiffon.SoftTets"));
+			Buffers->SoftBacking = Upload(Data->SoftBacking, TEXT("Chiffon.SoftBacking"));
+			Buffers->SoftInvMass = Upload(Data->SoftInvMass, TEXT("Chiffon.SoftInvMass"));
+			Buffers->SoftParticles = Upload(Data->SoftParticles, TEXT("Chiffon.SoftParticles"));
+		}
 		Buffers->RestPositions = Upload(Data->RestPositions,TEXT("Chiffon.RestPositions"));
 		Buffers->BodyRest = Upload(Data->BodyRest,TEXT("Chiffon.BodyRest"));
 		Buffers->BodyRanges = Upload(Data->BodyRanges,TEXT("Chiffon.BodyRanges"));
@@ -133,7 +145,7 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 		Buffers->EdgeLeaves=Upload(EdgeLeaves,TEXT("Chiffon.EdgeLeaves"));
 		if (!Data->Followers.IsEmpty())
 		{
-			static_assert(sizeof(FChiffonFollowBinding) == 48 && STRUCT_OFFSET(FChiffonFollowBinding, Coordinates) == 16 && STRUCT_OFFSET(FChiffonFollowBinding, NormalOffset) == 32);
+			static_assert(sizeof(FChiffonFollowBinding) == 48 && STRUCT_OFFSET(FChiffonFollowBinding, Coordinates) == 16 && STRUCT_OFFSET(FChiffonFollowBinding, NormalOffset) == 32 && STRUCT_OFFSET(FChiffonFollowBinding, AnimatedClearance) == 40);
 			Buffers->Followers = Upload(Data->Followers, TEXT("Chiffon.Followers"));
 		}
 		Buffers->UV = Upload(Data->UV, TEXT("Chiffon.UV"));

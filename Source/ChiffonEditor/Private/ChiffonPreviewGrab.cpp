@@ -18,7 +18,8 @@ FVector3f DisplayedParticle(const FChiffonCookedData& Data, int32 Particle, cons
 bool CanPullMask(float Mask, const UChiffonSetting& Swing, int32 SkinIterations)
 {
 	const float Strength = FMath::Clamp(Swing.SkinPositionStiffness, 0.f, 1.f);
-	const float TipStrength = Strength * FMath::Clamp(Swing.SkinPositionTipMultiplier, 0.f, 1.f);
+	const float Excursion = Swing.bEnableTipVariation ? FMath::Clamp(Swing.TipVariationAmplitude, 0.f, 1.f) : 0.f;
+	const float TipStrength = Strength * FMath::Max(0.f, FMath::Clamp(Swing.SkinPositionTipMultiplier, 0.f, 1.f) - Excursion);
 	return Mask > 0.f && (SkinIterations == 0 || FMath::Lerp(Strength, TipStrength, Mask) < 1.f);
 }
 
@@ -144,9 +145,16 @@ bool FChiffonSettingEditor::BeginClothGrab(const FVector& Origin, const FVector&
 	GrabPlaneOrigin = Transform.TransformPosition(Ray.PointAt(Nearest));
 	GrabPlaneNormal = ViewNormal;
 	GrabWorldTarget = Transform.TransformPosition(FVector(Start));
+	const int32 Group = Data.Particles[BestParticle].Group;
+	if (bPressSoftBodies && Deformer->Settings[Group]->Mode == EChiffonCardMode::SoftBody)
+	{
+		SoftPressGroup = Group;
+		// Begin with one quarter of the radius under the surface; scrolling adjusts the press.
+		GrabWorldTarget = GrabPlaneOrigin - Direction.GetSafeNormal() * (0.75f * SoftPressRadius);
+	}
 	GrabOffset = GrabWorldTarget - GrabPlaneOrigin;
 	GrabParticle = BestParticle;
-	RebuildGrabNeighbors(Positions);
+	if (SoftPressGroup == INDEX_NONE) RebuildGrabNeighbors(Positions);
 	UpdateGrabTarget();
 	if (Viewport && !GIsAutomationTesting)
 	{
@@ -177,6 +185,12 @@ void FChiffonSettingEditor::DragCloth(const FVector& Origin, const FVector& Dire
 
 void FChiffonSettingEditor::UpdateGrabTarget()
 {
+	if (SoftPressGroup != INDEX_NONE)
+	{
+		const FVector3f Center(PreviewComponent->GetComponentTransform().InverseTransformPosition(GrabWorldTarget));
+		GrabSource->SetPreviewPress(SoftPressGroup, FVector4f(Center, SoftPressRadius));
+		return;
+	}
 	GrabSource->SetPreviewGrab(GrabParticle, FVector3f(PreviewComponent->GetComponentTransform().InverseTransformPosition(GrabWorldTarget)), GrabNeighbors);
 }
 
@@ -210,6 +224,11 @@ void FChiffonSettingEditor::RebuildGrabNeighbors(const TArray<FVector3f>& Positi
 
 void FChiffonSettingEditor::DrawGrabOverlay(FPrimitiveDrawInterface* PDI) const
 {
+	if (SoftPressGroup != INDEX_NONE)
+	{
+		DrawWireSphere(PDI, GrabWorldTarget, FLinearColor::Yellow, SoftPressRadius, 24, SDPG_Foreground);
+		return;
+	}
 	PDI->DrawPoint(GrabWorldTarget, FLinearColor::Yellow, 6.f, SDPG_Foreground);
 	if (!GrabNeighbors || GrabNeighbors->IsEmpty() || FPlatformTime::Seconds() >= GrabRadiusUntil || !GrabSource.IsValid()) return;
 	TArray<FVector3f> Positions;
@@ -225,6 +244,13 @@ void FChiffonSettingEditor::DrawGrabOverlay(FPrimitiveDrawInterface* PDI) const
 void FChiffonSettingEditor::AdjustGrabRadius(float DeltaCm)
 {
 	if (!IsGrabbingCloth() || !GrabSource.IsValid()) return;
+	if (SoftPressGroup != INDEX_NONE)
+	{
+		SoftPressRadius = FMath::Clamp(SoftPressRadius + DeltaCm, 0.25f, MaxGrabRadius);
+		UpdateGrabTarget();
+		RedrawPreview();
+		return;
+	}
 	const float NewRadius = FMath::Clamp(GrabRadius + DeltaCm, 0.f, MaxGrabRadius);
 	if (NewRadius != GrabRadius)
 	{
@@ -242,6 +268,7 @@ void FChiffonSettingEditor::AdjustGrabRadius(float DeltaCm)
 void FChiffonSettingEditor::EndClothGrab()
 {
 	if (IsGrabbingCloth() && GrabSource.IsValid()) GrabSource->SetPreviewGrab(INDEX_NONE, FVector3f::ZeroVector);
+	SoftPressGroup = INDEX_NONE;
 	GrabParticle = INDEX_NONE;
 	GrabSurfaceDistances.Reset();
 	GrabNeighbors.Reset();

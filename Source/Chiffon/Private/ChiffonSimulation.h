@@ -24,6 +24,7 @@ struct FChiffonGPUConstraint
 
 struct FChiffonStaticBuffers
 {
+	TRefCountPtr<FRDGPooledBuffer> SoftTets, SoftBacking, SoftInvMass, SoftParticles, SoftNodeRanges, SoftNodeCorners, SoftBoneRanges, SoftBoneWeights;
 	TRefCountPtr<FRDGPooledBuffer> ShapeRanges, DistanceOnlyRanges, CoarseRanges, CoarseAdjacency;
 	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves, BorderEdgeIndices;
 	uint32 BorderEdgeCount = 0;
@@ -61,6 +62,15 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	TArray<FVector4f> ParticleSkinWeights;
 	TArray<FVector3f> RestPositions;
 	TMap<FString, TArray<int32>> TransferFrom;
+	TArray<FChiffonTet> SoftTets;
+	TArray<int32> SoftColorOffsets;
+	TArray<uint32> SoftParticles;
+	TArray<FUintVector2> SoftNodeRanges;
+	TArray<uint32> SoftNodeCorners;
+	TArray<FUintVector2> SoftBoneRanges;
+	TArray<uint32> SoftBoneWeights;
+	TArray<FVector4f> SoftBacking;
+	TArray<float> SoftInvMass;
 	TArray<FChiffonGPUConstraint> Constraints;
 	int32 NumGroups = 0;
 	/** Conflict-free ranges of Constraints: the distance colors first, then the bend colors. */
@@ -85,7 +95,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 };
 
 /** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
-constexpr int32 ChiffonPassCount = 51;
+constexpr int32 ChiffonPassCount = 61;
 
 #if WITH_DEV_AUTOMATION_TESTS
 /** Optional per-dispatch timestamps; the diagnostic owns these until the GPU completes. */
@@ -152,6 +162,7 @@ struct FChiffonFrame
 	bool bLargeEdgeCandidateLists = true;
 	TArray<FVector4f> Capsules;
 	TArray<FObjectKey> CapsuleAssets;
+	TArray<FVector4f> SoftMaterials;
 	TArray<FVector4f> MotionGroups;
 	TArray<FVector4f> SolverGroups;
 	TArray<float> Thickness;
@@ -165,6 +176,8 @@ struct FChiffonFrame
 	TArray<float> ShapeStiffness;
 	/** Per-group skin spring at mask 0 and 1. */
 	TArray<FVector2f> SkinPositionRanges;
+	/** Empty when all cards are off. Per card: stiffness excursion, inverse wavelength, two phases in cycles. */
+	TArray<FVector4f> TipVariation;
 	/** Local edge and skin position iterations, respectively. -1 inherits the effective solver iteration count. */
 	TArray<FIntPoint> SpringIterations;
 	FIntPoint ResolveSpringIterations(int32 Group, int32 SolverCount) const
@@ -184,12 +197,28 @@ struct FChiffonFrame
 		const FVector2f Range = SkinPositionRanges[Group];
 		return FMath::Lerp(Range.X, Range.Y, Mask);
 	}
+	float MinimumTipStrength(int32 Group) const
+	{
+		const float Base = SkinStrength(Group, 1.f);
+		return TipVariation.IsValidIndex(Group) ? FMath::Max(0.f, Base - TipVariation[Group].X) : Base;
+	}
+	float ParticleSkinStrength(int32 Group, float Mask, const FVector3f& Rest) const
+	{
+		if (!TipVariation.IsValidIndex(Group) || TipVariation[Group].X <= 0.f) return SkinStrength(Group, Mask);
+		const FVector4f& V = TipVariation[Group];
+		const FVector3f P = Rest * V.Y;
+		// Keep these two smooth waves in sync with the TipVariation shader pass.
+		const float Wave = 0.6f * FMath::Sin(UE_TWO_PI * (FVector3f::DotProduct(P, FVector3f(.8f,.48f,.36f)) + V.Z))
+			+ 0.4f * FMath::Sin(UE_TWO_PI * (FVector3f::DotProduct(P, FVector3f(-.36f,.8f,-.48f)) + V.W + .23f));
+		const FVector2f Range = SkinPositionRanges[Group];
+		return FMath::Lerp(Range.X, FMath::Clamp(Range.Y + V.X * Wave, 0.f, Range.X), Mask);
+	}
 	FIntPoint MaxSpringIterations(int32 SolverCount) const
 	{
 		FIntPoint MaxCounts(0, 0);
 		for (int32 G = 0; G < MotionGroups.Num(); ++G)
 		{
-			if (SkinStrength(G, 1.f) >= 1.f) continue;
+			if (MinimumTipStrength(G) >= 1.f) continue;
 			const FIntPoint Counts = ResolveSpringIterations(G, SolverCount);
 			if (ShapeStiffness.IsValidIndex(G) && ShapeStiffness[G] > 0.f)
 				MaxCounts.X = FMath::Max(MaxCounts.X, Counts.X);
@@ -202,6 +231,24 @@ struct FChiffonFrame
 	TArray<FVector4f> BoneRows;
 	TArray<uint32> CollisionRules;
 	bool bTriangleCollision = false;
+	/** Add the preview sphere to this card's contiguous capsule range. */
+	void AddPressSphere(int32 Group, FVector4f Sphere)
+	{
+		if (!MotionGroups.IsValidIndex(Group) || !Thickness.IsValidIndex(Group)) return;
+		auto& Motion = MotionGroups[Group];
+		const int32 Start = int32(Motion.Z) * 2, Count = int32(Motion.W) * 2;
+		Motion.Z = Capsules.Num() / 2;
+		Capsules.Reserve(Capsules.Num() + Count + 2);
+		for (int32 I=0; I<Count; ++I)
+		{
+			const FVector4f Copy = Capsules[Start+I];
+			Capsules.Add(Copy);
+		}
+		Sphere.W += Thickness[Group];
+		Capsules.Add(Sphere);
+		Capsules.Emplace(FVector3f(Sphere),0);
+		Motion.W += 1;
+	}
 	/** True when any group collides with the separate body mesh (the last column of its collision rule row). */
 	bool UsesBodyMesh() const
 	{
@@ -248,6 +295,7 @@ struct FChiffonSimulationState
 	/** Faces per face group (Faces[].W) of Data, for sizing the self-collision hash by the faces it inserts. */
 	TArray<uint32> FaceGroupCounts;
 	const FChiffonSimulationData* FaceGroupCountsData = nullptr;
+	TRefCountPtr<FRDGPooledBuffer> SoftInterior, SoftPrevious, PreviousSoftOffsets;
 	TRefCountPtr<FRDGPooledBuffer> Positions, PreviousPositions, LastTargets;
 	/** Particle offset from its skin target one physics tick before the latest one, for render interpolation. */
 	TRefCountPtr<FRDGPooledBuffer> PreviousOffsets;

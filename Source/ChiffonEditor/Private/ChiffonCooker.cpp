@@ -1,4 +1,5 @@
 #include "ChiffonCooker.h"
+#include "ChiffonSoftBodyCook.h"
 #include "ChiffonCookGeometry.h"
 #include "ChiffonProxy.h"
 #include "ChiffonRemesh.h"
@@ -84,7 +85,12 @@ struct FBodyTree
 		for (int32 I = 0; I < Mesh.Triangles.Num(); ++I)
 		{
 			const FIntVector T = Mesh.Triangles[I];
-			if (Groups && ((*Groups)[T.X] != Group || (*Groups)[T.Y] != Group || (*Groups)[T.Z] != Group)) continue;
+			if (Groups)
+			{
+				const int32 FaceGroup = (*Groups)[T.X];
+				if (FaceGroup == INDEX_NONE || (*Groups)[T.Y] != FaceGroup || (*Groups)[T.Z] != FaceGroup ||
+					(Group != INDEX_NONE && FaceGroup != Group)) continue;
+			}
 			if (FVector3f::CrossProduct(Mesh.Vertices[T.Y].Position - Mesh.Vertices[T.X].Position, Mesh.Vertices[T.Z].Position - Mesh.Vertices[T.X].Position).SizeSquared() > SMALL_NUMBER) Faces.Add(I);
 		}
 		if (!Faces.IsEmpty()) Build(MoveTemp(Faces));
@@ -166,6 +172,24 @@ void BindFollowers(const FChiffonCookMesh& Mesh, const TArray<UChiffonSetting*>&
 				Binding.Vertices = FIntVector4(Vertex, T.X, T.Y, T.Z);
 				Binding.Coordinates = FVector4f(Bary.Y, Bary.Z, FVector::DotProduct(Offset, X), FVector::DotProduct(Offset, FVector::CrossProduct(N, X)));
 				Binding.NormalOffset = FVector::DotProduct(Offset, N);
+				if (Card.MinimumFollowClearance > 0 || Card.bFollowAnimatedFit)
+				{
+					// Render triangle winding can be opposite to the exterior vertex normals.
+					const FVector3f SurfaceNormal = Mesh.Vertices[T.X].Normal * float(Bary.X)
+						+ Mesh.Vertices[T.Y].Normal * float(Bary.Y) + Mesh.Vertices[T.Z].Normal * float(Bary.Z);
+					const float Alignment = FVector3f::DotProduct(FVector3f(N), SurfaceNormal);
+					if (FMath::Abs(Alignment) > KINDA_SMALL_NUMBER)
+					{
+						const float Sign = FMath::Sign(Alignment);
+						if (Card.MinimumFollowClearance > 0)
+							Binding.NormalOffset = Sign * FMath::Max(Sign * Binding.NormalOffset, Card.MinimumFollowClearance);
+						if (Card.bFollowAnimatedFit)
+						{
+							Binding.AnimatedOutwardSign = Sign;
+							Binding.AnimatedClearance = Card.MinimumFollowClearance;
+						}
+					}
+				}
 			}
 		}
 		Out.Followers.Add(Binding);
@@ -227,6 +251,7 @@ bool FChiffonCooker::ReadMesh(USkeletalMesh* Mesh, int32 LODIndex, FChiffonCookM
 		if (LOD.StaticVertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords())
 			Out.Vertices[I].UV = LOD.StaticVertexBuffers.StaticMeshVertexBuffer.GetVertexUV(I, 0);
 		Out.Vertices[I].Position = Positions.VertexPosition(I);
+		Out.Vertices[I].Normal = FVector3f(LOD.StaticVertexBuffers.StaticMeshVertexBuffer.VertexTangentZ(I));
 		Out.Vertices[I].bEnabled = false;
 		if (Out.bHasColors) Out.Vertices[I].Color = Colors.VertexColor(I);
 	}
@@ -293,6 +318,8 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		if (!S->bEnabled && (!bPreview || !bIncludeDisabledInPreview || (Preview && Preview->FollowCard && Preview->FollowCard != S))) continue;
 		if (S->IsFollower() && (!FMath::IsFinite(S->MaxFollowDistance) || S->MaxFollowDistance < 0))
 		{ Error = TEXT("Invalid maximum follow distance"); return false; }
+		if (S->IsFollower() && (!FMath::IsFinite(S->MinimumFollowClearance) || S->MinimumFollowClearance < 0))
+		{ Error = TEXT("Invalid minimum follow clearance"); return false; }
 		if (!FMath::IsFinite(S->InitialMask) || S->InitialMask < 0 || S->InitialMask > 1 || S->ConnectedComponent < -1 ||
 			!FMath::IsFinite(S->SelectionThreshold) || S->SelectionThreshold < 0 || S->SelectionThreshold > 1)
 		{ Error = TEXT("Invalid selection/mask parameters"); return false; }
@@ -372,6 +399,36 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 					if (Mesh.BoneNames.IsValidIndex(Weight.Key) && S->SelectionBones.Contains(Mesh.BoneNames[Weight.Key])) Total+=Weight.Value;
 				Selected[I]=Total>0 && Total>=S->MinSelectionWeight;
 			}
+		}
+		if (S->Mode == EChiffonCardMode::SoftBody)
+		{
+			if (S->bLimitSoftRegion)
+			{
+				if (S->SoftRegionCenter.ContainsNaN() || (S->bSoftCapsuleRegion
+					? S->SoftCapsuleHalfAxis.ContainsNaN() || !FMath::IsFinite(S->SoftCapsuleRadius) || S->SoftCapsuleRadius <= 0
+					: S->SoftRegionRadii.ContainsNaN() || S->SoftRegionRadii.GetMin() <= 0))
+				{ Error = TEXT("The soft body region needs finite coordinates and positive radii."); return false; }
+				for (int32 I = 0; I < N; ++I) if (Selected[I])
+				{
+					const FVector Local = FVector(Mesh.Vertices[I].Position) - S->SoftRegionCenter;
+					if (S->bSoftCapsuleRegion)
+					{
+						const FVector Axis = S->SoftCapsuleHalfAxis;
+						const double Along = FMath::Clamp((Local | Axis) / FMath::Max(Axis.SizeSquared(), UE_SMALL_NUMBER), -1., 1.);
+						Selected[I] = (Local - Along * Axis).SizeSquared() <= FMath::Square(S->SoftCapsuleRadius);
+					}
+					else Selected[I] = (Local / S->SoftRegionRadii).SizeSquared() <= 1.;
+				}
+			}
+			// At material seams an unused render duplicate may still share a selected weld.
+			TBitArray<> UsedRoots(false, N);
+			for (const FIntVector& T : Mesh.Triangles)
+			{
+				if (Selected[T.X] && Selected[T.Y] && Selected[T.Z] &&
+					Groups[T.X] == INDEX_NONE && Groups[T.Y] == INDEX_NONE && Groups[T.Z] == INDEX_NONE)
+					for (int32 K = 0; K < 3; ++K) UsedRoots[Geometry.Find(T[K])] = true;
+			}
+			for (int32 I = 0; I < N; ++I) if (Selected[I] && !UsedRoots[Geometry.Find(I)]) Selected[I] = false;
 		}
 		for (int32 I = 0; I < N; ++I) if (Selected[I] && Groups[I] == INDEX_NONE) { Groups[I] = G; if (!S->IsFollower()) ++Out.GroupVertexCounts[G]; }
 	}
@@ -873,8 +930,8 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 			const FChiffonParticle& Particle = Out.Particles[P];
 			const float IslandMin = MinMask[PieceOf[P]];
 			const float Threshold = FMath::Max(Settings[Particle.Group]->TetherAnchorMask, IslandMin + 0.02f);
-			// An island that is free everywhere has nothing to hang from.
-			if (IslandMin < 1.0f && Particle.Mask <= Threshold)
+			// An island that is free everywhere has nothing to hang from; volumetric tissue solves elasticity instead of cloth tethers.
+			if (Settings[Particle.Group]->Mode != EChiffonCardMode::SoftBody && IslandMin < 1.0f && Particle.Mask <= Threshold)
 			{
 				Surface[P] = 0.0f;
 				Source[P] = P;
@@ -929,6 +986,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B}; });
 		ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B, C.C, C.D}; });
 	}
+	if (!bPreview && !BuildChiffonSoftBody(Mesh, Settings, Out, Error)) return false;
 	if (!Validate(Out, Error)) return false;
 	UE_LOG(LogChiffonCook, Display, TEXT("M2 cook: render=%d particles=%d triangles=%d distances=%d bends=%d distanceColors=%d bendColors=%d degenerate=%d weldMisses=0"),
 		N, Out.Particles.Num(), Out.Triangles.Num(), Out.Distances.Num(), Out.Bends.Num(), Out.DistanceColorOffsets.Num() - 1, Out.BendColorOffsets.Num() - 1, Out.DegenerateTriangles);
@@ -943,6 +1001,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 bool FChiffonCooker::Validate(const FChiffonCookedData& Data, FString& Error)
 {
 	Error.Reset();
+	if (!Data.ValidateSoftBody()) { Error = TEXT("Invalid soft body tetrahedra or attachments"); return false; }
 	if (!Data.ValidateFollowers()) { Error = TEXT("Invalid follower surface binding"); return false; }
 	for (int32 P : Data.RenderToParticle) if (P != INDEX_NONE && !Data.Particles.IsValidIndex(P)) { Error = TEXT("Invalid weld map"); return false; }
 	if (!Data.RenderBindingParticles.IsEmpty())
@@ -1219,7 +1278,7 @@ bool Prepare(UChiffonDeformer* Deformer, UChiffonCookCache* Cache, FChiffonCookM
 		const int32 NumVertices = Input->Vertices.Num(), NumTriangles = Input->Triangles.Num(); HashBytes(&NumVertices, sizeof(int32)); HashBytes(&NumTriangles, sizeof(int32));
 		for (const auto& V : Input->Vertices)
 		{
-			HashBytes(&V.UV, sizeof(FVector2f)); HashBytes(&V.Position, sizeof(FVector3f)); HashBytes(&V.Color, sizeof(FColor)); HashBytes(&V.bEnabled, sizeof(bool)); HashString(V.MaterialSlot.ToString());
+			HashBytes(&V.Normal, sizeof(FVector3f)); HashBytes(&V.UV, sizeof(FVector2f)); HashBytes(&V.Position, sizeof(FVector3f)); HashBytes(&V.Color, sizeof(FColor)); HashBytes(&V.bEnabled, sizeof(bool)); HashString(V.MaterialSlot.ToString());
 			const int32 Count = V.Weights.Num(); HashBytes(&Count, sizeof(int32));
 			for (const auto& W : V.Weights) { HashBytes(&W.Key, sizeof(int32)); HashBytes(&W.Value, sizeof(float)); }
 		}
@@ -1281,7 +1340,12 @@ bool UChiffonCookLibrary::BuildCache(UChiffonDeformer* Deformer, UChiffonCookCac
 	FChiffonCookMesh Mesh, Body; TArray<UChiffonSetting*> Settings; FString Fingerprint;
 	if (!Prepare(Deformer, Cache, Mesh, Body, Settings, Fingerprint, Error)) return false;
 	FChiffonCookedData Data;
-	if (!FChiffonCooker::Cook(Mesh, Cache->BodyMesh ? &Body : nullptr, Settings, Cache->WeldTolerance, Data, Error)) return false;
+	Cache->Data.SoftErrorVertices = FIntVector(INDEX_NONE);
+	if (!FChiffonCooker::Cook(Mesh, Cache->BodyMesh ? &Body : nullptr, Settings, Cache->WeldTolerance, Data, Error))
+	{
+		Cache->Data.SoftErrorVertices = Data.SoftErrorVertices;
+		return false;
+	}
 	for (const auto& Vertex : Mesh.Vertices)
 	{
 		Data.CpuSkin.Positions.Add(Vertex.Position);
@@ -1304,9 +1368,31 @@ bool UChiffonCookLibrary::BuildCache(UChiffonDeformer* Deformer, UChiffonCookCac
 	{
 		TMap<int32,int32> Used;
 		TArray<int32> BodyVertices;
+		TBitArray<> OnSoftSurface(false, Body.Vertices.Num());
+		TUniquePtr<FBodyTree> SoftSurface;
+		const float OverlapTolerance = FMath::Clamp(Cache->WeldTolerance, 0.001f, 0.05f);
+		if (!Data.SoftTets.IsEmpty())
+		{
+			TArray<int32> SoftGroups;
+			SoftGroups.Reserve(Data.RenderToParticle.Num());
+			for (int32 P : Data.RenderToParticle)
+				SoftGroups.Add(Data.Particles.IsValidIndex(P) && Data.SoftInvMass[P] > 0 ? Data.Particles[P].Group : INDEX_NONE);
+			SoftSurface = MakeUnique<FBodyTree>(Mesh, &SoftGroups);
+			if (SoftSurface->Nodes.IsEmpty()) SoftSurface.Reset();
+			if (SoftSurface)
+				for (int32 V=0; V<Body.Vertices.Num(); ++V)
+					OnSoftSurface[V] = SoftSurface->Distance(Body.Vertices[V].Position) <= OverlapTolerance;
+		}
+		bool bReplacedBodyFaces = false;
 		for (const auto& T : Body.Triangles)
 		{
 			if (!Cache->BodyMaterialSlots.IsEmpty() && !Cache->BodyMaterialSlots.Contains(Body.Vertices[T.X].MaterialSlot)) continue;
+			if (OnSoftSurface[T.X] && OnSoftSurface[T.Y] && OnSoftSurface[T.Z] &&
+				SoftSurface->Distance((Body.Vertices[T.X].Position + Body.Vertices[T.Y].Position + Body.Vertices[T.Z].Position) / 3.f) <= OverlapTolerance)
+			{
+				bReplacedBodyFaces = true;
+				continue;
+			}
 			FIntVector Compact;
 			for (int32 K=0; K<3; ++K)
 			{
@@ -1316,7 +1402,7 @@ bool UChiffonCookLibrary::BuildCache(UChiffonDeformer* Deformer, UChiffonCookCac
 			}
 			Data.BodyTriangles.Add(Compact);
 		}
-		if (Data.BodyTriangles.IsEmpty()) { Error=TEXT("Body material selection is empty"); return false; }
+		if (Data.BodyTriangles.IsEmpty() && !bReplacedBodyFaces) { Error=TEXT("Body material selection is empty"); return false; }
 		for (int32 Index : BodyVertices)
 		{
 			const auto& Vertex=Body.Vertices[Index];
@@ -1414,14 +1500,26 @@ void UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting& Setting, const FChi
 		FPropertyChangedEvent Event(Property, EPropertyChangeType::ValueSet);
 		Setting.PostEditChangeProperty(Event);
 	};
+	if (Setting.Mode == EChiffonCardMode::SoftBody)
+	{
+		if (Preset.SoftBodySoftness >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodySoftness), Setting.SoftBodySoftness, FMath::Clamp(Preset.SoftBodySoftness, 0.f, 1.f));
+		if (Preset.VolumePreservation >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, VolumePreservation), Setting.VolumePreservation, FMath::Clamp(Preset.VolumePreservation, 0.f, 1.f));
+	}
 	if (Preset.MaxDistance >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance), Setting.MaxDistance, Preset.MaxDistance);
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness), Setting.Stiffness, FMath::Clamp(Preset.Stiffness, 0.f, 1.f));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness), Setting.BendStiffness, FMath::Clamp(Preset.BendStiffness, 0.f, 1.f));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), Setting.ShapeIterations, FMath::Clamp(Preset.ShapeIterations, -1, 32));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness), Setting.ShapeStiffness, FMath::Clamp(Preset.ShapeStiffness, 0.f, 1.f));
+	if (Setting.Mode != EChiffonCardMode::SoftBody)
+	{
+		Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness), Setting.Stiffness, FMath::Clamp(Preset.Stiffness, 0.f, 1.f));
+		Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness), Setting.BendStiffness, FMath::Clamp(Preset.BendStiffness, 0.f, 1.f));
+		Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), Setting.ShapeIterations, FMath::Clamp(Preset.ShapeIterations, -1, 32));
+		Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness), Setting.ShapeStiffness, FMath::Clamp(Preset.ShapeStiffness, 0.f, 1.f));
+	}
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness), Setting.SkinPositionStiffness, FMath::Clamp(Preset.SkinPositionStiffness, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), Setting.SkinPositionIterations, FMath::Clamp(Preset.SkinPositionIterations, -1, 32));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier), Setting.SkinPositionTipMultiplier, FMath::Clamp(Preset.SkinPositionTipMultiplier, 0.f, 1.f));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableTipVariation), Setting.bEnableTipVariation, Preset.bEnableTipVariation);
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationAmplitude), Setting.TipVariationAmplitude, FMath::Clamp(Preset.TipVariationAmplitude, 0.f, 1.f));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationTimeScale), Setting.TipVariationTimeScale, FMath::Max(0.01f, Preset.TipVariationTimeScale));
+	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationSpatialScale), Setting.TipVariationSpatialScale, FMath::Max(0.1f, Preset.TipVariationSpatialScale));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping), Setting.Damping, FMath::Clamp(Preset.Damping, 0.f, 1.f));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), Setting.Substeps, FMath::Clamp(Preset.Substeps, 0, 16));
 	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity), Setting.Gravity, Preset.Gravity);
@@ -1446,6 +1544,11 @@ static FChiffonTuningPreset ReadCardTuning(const UChiffonSetting& Setting)
 {
 	FChiffonTuningPreset Values;
 	Values.MaxDistance = Setting.MaxDistance;
+	if (Setting.Mode == EChiffonCardMode::SoftBody)
+	{
+		Values.SoftBodySoftness = Setting.SoftBodySoftness;
+		Values.VolumePreservation = Setting.VolumePreservation;
+	}
 	Values.Stiffness = Setting.Stiffness;
 	Values.BendStiffness = Setting.BendStiffness;
 	Values.ShapeStiffness = Setting.ShapeStiffness;
@@ -1453,6 +1556,10 @@ static FChiffonTuningPreset ReadCardTuning(const UChiffonSetting& Setting)
 	Values.SkinPositionStiffness = Setting.SkinPositionStiffness;
 	Values.SkinPositionIterations = Setting.SkinPositionIterations;
 	Values.SkinPositionTipMultiplier = Setting.SkinPositionTipMultiplier;
+	Values.bEnableTipVariation = Setting.bEnableTipVariation;
+	Values.TipVariationAmplitude = Setting.TipVariationAmplitude;
+	Values.TipVariationTimeScale = Setting.TipVariationTimeScale;
+	Values.TipVariationSpatialScale = Setting.TipVariationSpatialScale;
 	Values.Damping = Setting.Damping;
 	Values.Substeps = Setting.Substeps;
 	Values.Gravity = Setting.Gravity;
@@ -1493,17 +1600,24 @@ UChiffonMotionPreset* UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Set
 FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setting)
 {
 	const FChiffonTuningPreset Current = ReadCardTuning(Setting);
-	auto Matches = [&Current](const FChiffonTuningPreset& Preset)
+	const bool bSoftBody = Setting.Mode == EChiffonCardMode::SoftBody;
+	auto Matches = [&Current, bSoftBody](const FChiffonTuningPreset& Preset)
 	{
 		return (Preset.MaxDistance < 0 || FMath::IsNearlyEqual(Preset.MaxDistance, Current.MaxDistance, 1.e-3f))
-			&& FMath::IsNearlyEqual(Preset.Stiffness, Current.Stiffness, 1.e-4f)
-			&& FMath::IsNearlyEqual(Preset.BendStiffness, Current.BendStiffness, 1.e-4f)
-			&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Current.ShapeStiffness, 1.e-4f)
+			&& (Preset.SoftBodySoftness < 0 || FMath::IsNearlyEqual(Preset.SoftBodySoftness, Current.SoftBodySoftness, 1.e-4f))
+			&& (Preset.VolumePreservation < 0 || FMath::IsNearlyEqual(Preset.VolumePreservation, Current.VolumePreservation, 1.e-4f))
+			&& (bSoftBody || (FMath::IsNearlyEqual(Preset.Stiffness, Current.Stiffness, 1.e-4f)
+				&& FMath::IsNearlyEqual(Preset.BendStiffness, Current.BendStiffness, 1.e-4f)
+				&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Current.ShapeStiffness, 1.e-4f)
+				&& Preset.ShapeIterations == Current.ShapeIterations))
 			&& FMath::IsNearlyEqual(Preset.Damping, Current.Damping, 1.e-4f)
 			&& FMath::IsNearlyEqual(Preset.SkinPositionStiffness, Current.SkinPositionStiffness, 1.e-4f)
-			&& Preset.ShapeIterations == Current.ShapeIterations
 			&& Preset.SkinPositionIterations == Current.SkinPositionIterations
 			&& FMath::IsNearlyEqual(Preset.SkinPositionTipMultiplier, Current.SkinPositionTipMultiplier, 1.e-4f)
+			&& Preset.bEnableTipVariation == Current.bEnableTipVariation
+			&& Preset.TipVariationAmplitude == Current.TipVariationAmplitude
+			&& Preset.TipVariationTimeScale == Current.TipVariationTimeScale
+			&& Preset.TipVariationSpatialScale == Current.TipVariationSpatialScale
 			&& Preset.Substeps == Current.Substeps
 			&& FMath::IsNearlyEqual(Preset.WindResponse, Current.WindResponse, 1.e-4f)
 			&& Preset.Gravity.Equals(Current.Gravity, 1.e-4);

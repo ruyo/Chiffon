@@ -265,6 +265,8 @@ bool FChiffonCookedData::ValidateFollowers() const
 		if (V.X <= Previous || !RenderToParticle.IsValidIndex(V.X) || RenderToParticle[V.X] != INDEX_NONE) return false;
 		Previous = V.X;
 		if (V.Y == INDEX_NONE && V.Z == INDEX_NONE && V.W == INDEX_NONE) continue;
+		if ((Binding.AnimatedOutwardSign != 0 && FMath::Abs(Binding.AnimatedOutwardSign) != 1) ||
+			!FMath::IsFinite(Binding.AnimatedClearance) || Binding.AnimatedClearance < 0) return false;
 		if (Binding.Coordinates.ContainsNaN() || !FMath::IsFinite(Binding.NormalOffset) || V.Y == V.Z || V.Y == V.W || V.Z == V.W) return false;
 		int32 Group = INDEX_NONE;
 		for (int32 Source : {V.Y, V.Z, V.W})

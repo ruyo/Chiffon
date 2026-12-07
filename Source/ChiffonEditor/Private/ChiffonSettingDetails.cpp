@@ -59,9 +59,13 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			{
 				const FText Distance = Preset.MaxDistance >= 0
 					? FText::Format(LOCTEXT("PresetEntryDistance", ", max swing {0} cm"), FText::AsNumber(Preset.MaxDistance)) : FText::GetEmpty();
-				const FText Tip = FText::Format(LOCTEXT("PresetEntryTooltip", "Stretch {0}, bend {1}, shape {2}, damping {3}, substeps {4}, gravity {6}{5}"),
+				const FText Substeps = Preset.Substeps > 0 ? FText::AsNumber(Preset.Substeps) : LOCTEXT("InheritSubsteps", "from Solver");
+				const FText Tip = Setting.IsValid() && Setting->Mode == EChiffonCardMode::SoftBody
+					? FText::Format(LOCTEXT("SoftPresetEntryTooltip", "Damping {0}, substeps {1}, gravity {2}{3}"),
+						FText::AsNumber(Preset.Damping), Substeps, FText::FromString(Preset.Gravity.ToString()), Distance)
+					: FText::Format(LOCTEXT("PresetEntryTooltip", "Stretch {0}, bend {1}, shape {2}, damping {3}, substeps {4}, gravity {6}{5}"),
 					FText::AsNumber(Preset.Stiffness), FText::AsNumber(Preset.BendStiffness), FText::AsNumber(Preset.ShapeStiffness),
-					FText::AsNumber(Preset.Damping), Preset.Substeps > 0 ? FText::AsNumber(Preset.Substeps) : LOCTEXT("InheritSubsteps", "from Solver"), Distance, FText::FromString(Preset.Gravity.ToString()));
+					FText::AsNumber(Preset.Damping), Substeps, Distance, FText::FromString(Preset.Gravity.ToString()));
 				Menu.AddMenuEntry(Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([Setting, Preset]()
 				{
 					if (Setting.IsValid()) UChiffonCookLibrary::ApplyTuningPreset(*Setting, Preset);
@@ -168,7 +172,13 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableTipVariation));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationAmplitude));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationTimeScale));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationSpatialScale));
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &FChiffonCardSolverCounts::SkinPositionIterations, 0, 32);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodySoftness));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, VolumePreservation));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &FChiffonCardSolverCounts::Substeps, 1, 16);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));

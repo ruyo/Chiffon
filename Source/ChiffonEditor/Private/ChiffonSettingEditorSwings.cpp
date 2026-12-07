@@ -2,6 +2,11 @@
 
 #define LOCTEXT_NAMESPACE "ChiffonSettingEditor"
 
+static FText CategoryName(EChiffonCardMode Mode)
+{
+	return StaticEnum<EChiffonCardMode>()->GetDisplayNameTextByValue(int64(Mode));
+}
+
 FText FChiffonSettingEditor::GetSwingName(int32 Index) const
 {
 	const UChiffonSetting* Swing = Deformer && Deformer->Settings.IsValidIndex(Index) ? Deformer->Settings[Index].Get() : nullptr;
@@ -16,6 +21,11 @@ void FChiffonSettingEditor::SelectSwing(int32 Index, bool bForce)
 {
 	if (IsPickingRange() && Index != SelectedSwing) CancelRangePick();
 	UChiffonSetting* NewSetting = Deformer && Deformer->Settings.IsValidIndex(Index) ? Deformer->Settings[Index].Get() : nullptr;
+	if (NewSetting && SwingFilter != INDEX_NONE && SwingFilter != int32(NewSetting->Mode))
+	{
+		SwingFilter = int32(NewSetting->Mode);
+		RebuildSwingItems();
+	}
 	if (bStroking)
 	{
 		EndStroke();
@@ -54,9 +64,9 @@ void FChiffonSettingEditor::SelectSwing(int32 Index, bool bForce)
 	}
 	if (SwingList)
 	{
-		if (SwingItems.IsValidIndex(SelectedSwing))
+		if (const auto* Item = SwingItems.FindByPredicate([this](const auto& Entry) { return *Entry == SelectedSwing; }))
 		{
-			SwingList->SetSelection(SwingItems[SelectedSwing], ESelectInfo::Direct);
+			SwingList->SetSelection(*Item, ESelectInfo::Direct);
 		}
 		else
 		{
@@ -65,24 +75,32 @@ void FChiffonSettingEditor::SelectSwing(int32 Index, bool bForce)
 	}
 }
 
-void FChiffonSettingEditor::RefreshSwingList()
+void FChiffonSettingEditor::RebuildSwingItems()
 {
-	const int32 Num = Deformer ? Deformer->Settings.Num() : 0;
-	if (SwingItems.Num() != Num)
+	SwingItems.Reset();
+	for (int32 Index = 0; Deformer && Index < Deformer->Settings.Num(); ++Index)
 	{
-		SwingItems.Reset();
-		for (int32 Index = 0; Index < Num; ++Index)
+		const UChiffonSetting* Swing = Deformer->Settings[Index];
+		if (Swing && (SwingFilter == INDEX_NONE || int32(Swing->Mode) == SwingFilter))
 		{
 			SwingItems.Add(MakeShared<int32>(Index));
 		}
 	}
-	if (SwingList)
-	{
-		SwingList->RequestListRefresh();
-	}
-	// Keep the same swing selected when the list changed around it (undo, reorder).
+	if (SwingList) SwingList->RequestListRefresh();
+}
+
+void FChiffonSettingEditor::RefreshSwingList()
+{
+	RebuildSwingItems();
 	const int32 Found = Deformer ? Deformer->Settings.IndexOfByKey(Setting) : INDEX_NONE;
-	SelectSwing(Found != INDEX_NONE ? Found : FMath::Min(FMath::Max(SelectedSwing, 0), Num - 1));
+	const int32 Preferred = Found != INDEX_NONE ? Found : SelectedSwing;
+	int32 Next = INDEX_NONE;
+	for (const auto& Item : SwingItems)
+	{
+		Next = *Item;
+		if (Next >= Preferred) break;
+	}
+	SelectSwing(Next);
 	RebuildCollisionGroups();
 }
 
@@ -100,7 +118,7 @@ void FChiffonSettingEditor::SwingsChanged()
 	ScheduleCacheRebuild();
 }
 
-void FChiffonSettingEditor::AddSwing(int32 Template)
+void FChiffonSettingEditor::AddSwing(int32 Template, EChiffonCardMode Mode)
 {
 	if (!Deformer)
 	{
@@ -109,6 +127,8 @@ void FChiffonSettingEditor::AddSwing(int32 Template)
 	const FScopedTransaction Transaction(LOCTEXT("AddSwing", "Add Chiffon Swing"));
 	Deformer->Modify();
 	UChiffonSetting* Swing = NewObject<UChiffonSetting>(Deformer, NAME_None, RF_Transactional);
+	Swing->Mode = Mode;
+	if (Mode == EChiffonCardMode::SoftBody) Swing->Selection = EChiffonSelection::ManualVertices;
 	Swing->SwingName = FText::Format(LOCTEXT("SwingUnnamed", "Swing {0}"), Deformer->Settings.Num() + 1).ToString();
 	Deformer->Settings.Add(Swing);
 	SwingsChanged();
@@ -261,6 +281,14 @@ TSharedRef<ITableRow> FChiffonSettingEditor::MakeSwingRow(TSharedPtr<int32> Item
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
+				SNew(STextBlock).ColorAndOpacity(FSlateColor::UseSubduedForeground()).Text_Lambda([Swing]()
+				{
+					const auto* Found = Swing();
+					return Found ? CategoryName(Found->Mode) : FText::GetEmpty();
+				})
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
 				SNew(SButton).ButtonStyle(FAppStyle::Get(), TEXT("SimpleButton")).ContentPadding(FMargin(2))
 				.ToolTipText(LOCTEXT("SwingRemoveTip", "Removes this swing. Ctrl+Z brings it back."))
 				.OnClicked_Lambda([this, Index]() { RemoveSwing(Index); return FReply::Handled(); })
@@ -274,18 +302,26 @@ TSharedRef<ITableRow> FChiffonSettingEditor::MakeSwingRow(TSharedPtr<int32> Item
 TSharedRef<SWidget> FChiffonSettingEditor::BuildAddSwingMenu()
 {
 	FMenuBuilder Menu(true, nullptr);
-	auto Add = [this, &Menu](const FText& Label, const FText& Tip, int32 Template)
+	auto Add = [this, &Menu](const FText& Label, const FText& Tip, int32 Template, EChiffonCardMode Mode = EChiffonCardMode::Simulate)
 	{
-		Menu.AddMenuEntry(Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateSP(this, &FChiffonSettingEditor::AddSwing, Template)));
+		Menu.AddMenuEntry(Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateSP(this, &FChiffonSettingEditor::AddSwing, Template, Mode)));
 	};
-	Menu.BeginSection(NAME_None, LOCTEXT("AddSwingSection", "New Swing"));
-	Menu.AddMenuEntry(LOCTEXT("PickRangeMenu", "Select on Model"), LOCTEXT("PickRangeMenuTip", "Click a part in the preview to create a swing from it."), FSlateIcon(),
-		FUIAction(FExecuteAction::CreateSP(this, &FChiffonSettingEditor::BeginRangePick),
-			FCanExecuteAction::CreateLambda([this]() { return bMeshValid && !Comparison.Active() && !IsPickingRange(); })));
+	auto AddPick = [this, &Menu](EChiffonCardMode Mode)
+	{
+		Menu.AddMenuEntry(LOCTEXT("PickRangeMenu", "Select on Model"), LOCTEXT("PickRangeMenuTip", "Click a part in the preview to create a swing from it."), FSlateIcon(),
+			FUIAction(FExecuteAction::CreateSP(this, &FChiffonSettingEditor::BeginRangePick, Mode),
+				FCanExecuteAction::CreateLambda([this]() { return bMeshValid && !Comparison.Active() && !IsPickingRange(); })));
+	};
+	Menu.BeginSection(NAME_None, CategoryName(EChiffonCardMode::Simulate));
+	AddPick(EChiffonCardMode::Simulate);
 	Add(LOCTEXT("TemplateSkirt", "Skirt"), LOCTEXT("TemplateSkirtTip", "Pinned at the top of the simulated part, free from 60% of its height down."), int32(EChiffonMaskTemplate::Skirt));
 	Add(LOCTEXT("TemplateLong", "Cape / Long Cloth"), LOCTEXT("TemplateLongTip", "Pinned only near the top, free from 25% of the height down."), int32(EChiffonMaskTemplate::LongCloth));
 	Add(LOCTEXT("TemplateEdges", "Frills / Free Edges"), LOCTEXT("TemplateEdgesTip", "Open edges are free; 3 cm or more inside the edge is pinned."), int32(EChiffonMaskTemplate::FreeEdges));
 	Add(LOCTEXT("SwingEmpty", "Empty"), LOCTEXT("SwingEmptyTip", "No pin layers; everything is free until you add layers or paint."), INDEX_NONE);
+	Menu.EndSection();
+	Menu.BeginSection(NAME_None, CategoryName(EChiffonCardMode::SoftBody));
+	AddPick(EChiffonCardMode::SoftBody);
+	Add(LOCTEXT("SwingEmpty", "Empty"), FText::GetEmpty(), INDEX_NONE, EChiffonCardMode::SoftBody);
 	Menu.EndSection();
 	Menu.BeginSection(NAME_None, LOCTEXT("CopySwingSection", "Copy"));
 	Menu.AddMenuEntry(LOCTEXT("SwingDuplicate", "Duplicate The Selected Swing"), LOCTEXT("SwingDuplicateTip", "Adds a copy of the selected swing."), FSlateIcon(),
@@ -356,6 +392,16 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildSwingPanel()
 				.ButtonContent()[SNew(STextBlock).Text(LOCTEXT("AddSwingButton", "Add"))]
 				.OnGetMenuContent_Raw(this, &FChiffonSettingEditor::BuildAddSwingMenu)
 			]
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SSegmentedControl<int32>)
+			.Value_Lambda([this]() { return SwingFilter; })
+			.OnValueChanged_Lambda([this](int32 Value) { SwingFilter = Value; RefreshSwingList(); })
+			+ SSegmentedControl<int32>::Slot(INDEX_NONE).Text(LOCTEXT("AllSwingCategories", "All"))
+			+ SSegmentedControl<int32>::Slot(int32(EChiffonCardMode::Simulate)).Text(CategoryName(EChiffonCardMode::Simulate))
+			+ SSegmentedControl<int32>::Slot(int32(EChiffonCardMode::SoftBody)).Text(CategoryName(EChiffonCardMode::SoftBody))
+			+ SSegmentedControl<int32>::Slot(int32(EChiffonCardMode::Follow)).Text(CategoryName(EChiffonCardMode::Follow))
 		]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
@@ -449,6 +495,30 @@ void FChiffonSettingEditor::RebuildCollisionGroups()
 			})
 			[SNew(STextBlock).Text_Lambda([this, Index]() { return GetSwingName(Index); })]
 		];
+		if (Setting->Mode == EChiffonCardMode::SoftBody || Deformer->Settings[Index]->Mode == EChiffonCardMode::SoftBody)
+		{
+			CollisionGroupsBox->AddSlot().AutoHeight().Padding(30,0,0,2)
+			[
+				SNew(SCheckBox)
+				.IsChecked_Lambda([this,Index]() { return Setting && Setting->CollisionGroups.Contains(Index) &&
+					Deformer->Settings[Index]->CollisionGroups.Contains(SelectedSwing) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([this,Index](ECheckBoxState State)
+				{
+					const FScopedTransaction Transaction(LOCTEXT("SoftReciprocal", "Change two-way contact"));
+					auto* Other = Deformer->Settings[Index].Get();
+					Other->Modify();
+					if (State == ECheckBoxState::Checked)
+					{
+						Setting->Modify();
+						Setting->CollisionGroups.AddUnique(Index);
+						Other->CollisionGroups.AddUnique(SelectedSwing);
+					}
+					else Other->CollisionGroups.Remove(SelectedSwing);
+					ResetCloth();
+				})
+				[SNew(STextBlock).Text(LOCTEXT("SoftTwoWay", "Two-way contact"))]
+			];
+		}
 	}
 }
 

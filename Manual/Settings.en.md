@@ -68,7 +68,15 @@ Build it by stacking layers such as height, distance from bones, and hand painti
 | Thickness | 0.5 cm | Gap kept from collision surfaces |
 | Self Collision | On | Collides with itself. Standard mode only |
 | Self Collision in Lightweight Mode | Off | Also collides with itself in Lightweight Mode |
-| Collide With Groups | None | Collides with other swings. Standard mode only |
+| Collide With Groups | None | Receives contact from selected swings, including in GPU Lightweight Mode |
+
+## Arms, chest and thick garments
+
+1. Set the swing mode to **Soft Body**. For an upper arm, select the skin material and upper-arm bone. Use **Use Capsule Region** to fit a radius and axis along the limb. Check the selection overlay to exclude the sleeve.
+2. For a chest without dedicated bones, Ctrl-click the skin in the selection view to place an ellipsoid. Adjust its radii, then use **Create mirrored region** with the model's left/right axis to create the other side. Edit bone filters and pin masks independently.
+3. **Soft Body Depth** sets the inward thickness in centimetres. The cooker shortens columns where curvature requires it. For folded chest surfaces, set **Backing Direction** toward the rib cage. Inspect the result with **Show cooked volume in selection view**. Pin boundaries such as the shoulder and elbow. A skirt uses the same inward layers along the selected fabric.
+4. Adjust **Soft Body Softness**, **Volume Preservation** and damping. Enable the press sphere, drag in model view, resize it with the mouse wheel and release to check recovery.
+5. To have the body push a shirt, select the body as a collision partner on the shirt. Enable **Two-way contact** for arm/chest interaction or to let a taut shirt push back on skin. Selecting **CPU Async** on a deformer with active soft bodies runs the simulation in **GPU Normal**.
 
 ## Solver (whole character)
 

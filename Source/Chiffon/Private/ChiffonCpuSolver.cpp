@@ -470,7 +470,8 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 			}
 		}
 	}
-	TArray<float> Mass, Radius;
+	TArray<float> Mass, Radius, SkinStrengths;
+	SkinStrengths.SetNumUninitialized(N);
 	Mass.SetNumUninitialized(N); Radius.SetNumUninitialized(N);
 	R.FrameTargets.SetNumUninitialized(N);
 	ForCpuItems(bParallel, N, [&](int32 I)
@@ -478,7 +479,8 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		const auto& P = Data.Particles[I];
 		R.FrameTargets[I] = ParticleSkin(I);
 		Radius[I] = FMath::AsFloat(P.Z)*Frame.SolverGroups[2*P.Y+1].Z;
-		Mass[I] = Radius[I]>0 && Frame.SkinStrength(P.Y, FMath::AsFloat(P.Z))<1 ? 1.f : 0.f;
+		SkinStrengths[I] = Frame.ParticleSkinStrength(P.Y, FMath::AsFloat(P.Z), Data.RestPositions[I]);
+		Mass[I] = Radius[I]>0 && SkinStrengths[I]<1 ? 1.f : 0.f;
 	});
 #if WITH_EDITOR
 	const int32 Grab = Frame.PreviewGrabParticle;
@@ -646,7 +648,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 				{
 					const uint32 G=Data.Particles[I].Y;
 					if (!Mass[I] || Sub>=Frame.SolverGroups[2*G+1].W) return;
-					const float Shape=Frame.SkinStrength(G, FMath::AsFloat(Data.Particles[I].Z));
+					const float Shape=SkinStrengths[I];
 					const float Dt=Step/Frame.SolverGroups[2*G+1].W;
 					if (Shape>0 && SpringIndex < SpringCounts[G].Y)
 					{

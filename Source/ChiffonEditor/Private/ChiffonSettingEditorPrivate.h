@@ -225,6 +225,13 @@ public:
 				return true;
 			}
 		}
+		if (Pinned && Pinned->CanPlaceSoftRegion() && IsCtrlPressed() && !IsAltPressed() &&
+			EventArgs.Key == EKeys::LeftMouseButton && EventArgs.Event == IE_Pressed)
+		{
+			UpdateHover(Viewport->GetMouseX(), Viewport->GetMouseY());
+			Pinned->PlaceSoftRegionAtHover();
+			return true;
+		}
 		if (Pinned && Pinned->IsBonePickEnabled() && EventArgs.Key == EKeys::LeftMouseButton && EventArgs.Event == IE_Pressed && !IsAltPressed())
 		{
 			// A click beside the mesh still moves the camera.

@@ -5813,8 +5813,8 @@ msgstr "動作"
 #. SourceLocation:	/Script/Chiffon.EChiffonCardMode:Simulate [EnumEntry DisplayName meta-data]
 #: /Script/Chiffon.EChiffonCardMode:Simulate [EnumEntry DisplayName meta-data]
 msgctxt "UObjectDisplayNames,EChiffonCardMode.Simulate"
-msgid "Simulate"
-msgstr "揺れ"
+msgid "Cloth"
+msgstr "クロス"
 
 #. Key:	EChiffonCardMode.Follow
 #. SourceLocation:	/Script/Chiffon.EChiffonCardMode:Follow [EnumEntry DisplayName meta-data]
@@ -6046,4 +6046,39 @@ msgstr "この揺れに掛ける風の倍率。0 で無効、1 で標準です�
 msgctxt "ChiffonSettingEditor,WindEditAccessible"
 msgid "Adjust preview wind"
 msgstr "プレビューの風を調整"
+
+#. Key:	EChiffonCardMode.SoftBody
+#. SourceLocation:	/Script/Chiffon.EChiffonCardMode:SoftBody [EnumEntry DisplayName meta-data]
+#: /Script/Chiffon.EChiffonCardMode:SoftBody [EnumEntry DisplayName meta-data]
+msgctxt "UObjectDisplayNames,EChiffonCardMode.SoftBody"
+msgid "Soft Body"
+msgstr "ソフトボディ"
+
+#. Key:	AllSwingCategories
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(401)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(401)
+msgctxt "ChiffonSettingEditor,AllSwingCategories"
+msgid "All"
+msgstr "すべて"
+
+#. Key:	NewSoftBody
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(113)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(113)
+msgctxt "ChiffonEditorModule,NewSoftBody"
+msgid "New Soft Body"
+msgstr "新しいソフトボディ"
+
+#. Key:	CreateChiffonDeformerTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(98)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(98)
+msgctxt "ChiffonEditorModule,CreateChiffonDeformerTip"
+msgid "Create and open a Chiffon deformer for this mesh."
+msgstr "このメッシュ用のChiffonデフォーマーを作成して開きます。"
+
+#. Key:	SoftPresetEntryTooltip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(64)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(64)
+msgctxt "ChiffonSettingDetails,SoftPresetEntryTooltip"
+msgid "Damping {0}, substeps {1}, gravity {2}{3}"
+msgstr "減衰 {0}、サブステップ {1}、重力 {2}{3}"
 

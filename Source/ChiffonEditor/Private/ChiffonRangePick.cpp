@@ -3,10 +3,11 @@
 
 #define LOCTEXT_NAMESPACE "ChiffonSettingEditor"
 
-void FChiffonSettingEditor::BeginRangePick()
+void FChiffonSettingEditor::BeginRangePick(EChiffonCardMode Mode)
 {
 	if (!Deformer || !bMeshValid || IsPickingRange() || Comparison.Active()) return;
 	Pick = {};
+	Pick.Mode = Mode;
 	Pick.PreviousView = View;
 	const int32 Num = CookMesh.Vertices.Num();
 	Pick.Claimed.Init(false, Num);
@@ -145,6 +146,7 @@ void FChiffonSettingEditor::ConfirmRangePick()
 	const FScopedTransaction Transaction(LOCTEXT("CreatePickedSwing", "Create Swing from Selection"));
 	Deformer->Modify();
 	UChiffonSetting* Swing = NewObject<UChiffonSetting>(Deformer, NAME_None, RF_Transactional);
+	Swing->Mode = Pick.Mode;
 	Swing->SwingName = FText::Format(LOCTEXT("SwingUnnamed", "Swing {0}"), Deformer->Settings.Num() + 1).ToString();
 	if (!Pick.WholeSlots.IsEmpty())
 	{

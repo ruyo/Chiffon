@@ -4,6 +4,7 @@
 #include "ChiffonSetting.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
@@ -94,6 +95,17 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	for (const UChiffonSetting* Setting : Deformer.Settings)
 	{
 		const int32 Group = Frame.MotionGroups.Num();
+		if (Setting->IsSimulated() && Setting->Mode == EChiffonCardMode::SoftBody)
+		{
+			if (Frame.SoftMaterials.IsEmpty()) Frame.SoftMaterials.SetNumZeroed(GroupCount);
+			const float Mu = FMath::Lerp(200000.f, 500.f, FMath::Clamp(Setting->SoftBodySoftness, 0.f, 1.f));
+			const float BulkRatio = FMath::Exp2(1.f + 8.f * FMath::Clamp(Setting->VolumePreservation, 0.f, 1.f));
+			const float Preservation = FMath::Clamp(Setting->VolumePreservation, 0.f, 1.f);
+			Frame.SoftMaterials[Group] = FVector4f(Mu, Mu * BulkRatio,
+				FMath::Lerp(.05f, .92f, Preservation), FMath::Lerp(4.f, 1.08f, Preservation));
+			// A contact island shares particle state, so mixed cards run on the GPU together.
+			if (Frame.SolverMode == EChiffonSolverMode::CPUAsync) Frame.SolverMode = EChiffonSolverMode::GPUNormal;
+		}
 		if (!Setting->IsSimulated())
 		{
 			// Keep card indices stable without scheduling any work for this slot: a card that is off must not
@@ -115,6 +127,11 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		const FChiffonCardSolverCounts Counts = Deformer.ResolveSolverCounts(*Setting);
 		Frame.SpringIterations.Emplace(Counts.ShapeIterations, Counts.SkinPositionIterations);
 		Setting->AppendSolverParameters(Frame.SolverGroups, Counts.Substeps);
+		if (Setting->Mode == EChiffonCardMode::SoftBody)
+		{
+			Frame.SolverGroups.Last().X = 0;
+			Frame.SolverGroups.Last().Y = 0;
+		}
 		const FVector3f Acceleration = WindAcceleration * FMath::Max(0.f, Setting->WindResponse);
 		Frame.SolverGroups[2 * Group] += FVector4f(Acceleration, 0.f);
 		auto& Binding = Groups[Group];
@@ -177,10 +194,21 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		const bool bSelf = Setting->UsesSelfCollision(bLightweight);
 		Frame.EdgeContacts.Add(!bLightweight && Setting->bEdgeCollision ? (Setting->bEdgeContactsBordersOnly ? 2 : 1) : 0);
 		Frame.ContinuousContacts.Add(!bLightweight && Setting->bContinuousCollisionDetection ? 1 : 0);
-		Frame.TetherSlack.Add(Setting->bUseTethers ? FMath::Max(0.f, Setting->MaxStretch) : -1.f);
+		Frame.TetherSlack.Add(Setting->Mode != EChiffonCardMode::SoftBody && Setting->bUseTethers ? FMath::Max(0.f, Setting->MaxStretch) : -1.f);
 		const float Skin = FMath::Clamp(Setting->SkinPositionStiffness, 0.f, 1.f);
 		Frame.SkinPositionRanges.Emplace(Skin, Skin * FMath::Clamp(Setting->SkinPositionTipMultiplier, 0.f, 1.f));
-		Frame.ShapeStiffness.Add(FMath::IsFinite(Setting->ShapeStiffness) ? FMath::Clamp(Setting->ShapeStiffness, 0.f, 1.f) : 0.f);
+		if (Setting->bEnableTipVariation && Counts.SkinPositionIterations != 0 && Skin > 0.f &&
+			FMath::IsFinite(Setting->TipVariationAmplitude) && Setting->TipVariationAmplitude > 0.f &&
+			FMath::IsFinite(Setting->TipVariationTimeScale) && FMath::IsFinite(Setting->TipVariationSpatialScale))
+		{
+			if (Frame.TipVariation.IsEmpty()) Frame.TipVariation.SetNumZeroed(GroupCount);
+			const UWorld* World = Component.GetWorld();
+			const double Cycles = (World ? World->GetTimeSeconds() : 0.0) / FMath::Max(0.01f, Setting->TipVariationTimeScale);
+			// Wrap both phases before converting to float so long sessions keep their time resolution.
+			Frame.TipVariation[Group] = FVector4f(Skin * FMath::Min(1.f, Setting->TipVariationAmplitude),
+				1.f / FMath::Max(0.1f, Setting->TipVariationSpatialScale), FMath::Fmod(Cycles, 1.0), FMath::Fmod(Cycles * 0.713, 1.0));
+		}
+		Frame.ShapeStiffness.Add(Setting->Mode != EChiffonCardMode::SoftBody && FMath::IsFinite(Setting->ShapeStiffness) ? FMath::Clamp(Setting->ShapeStiffness, 0.f, 1.f) : 0.f);
 		Frame.MotionGroups.Emplace(Setting->Inertia, Setting->MaxSpeed, Start, Frame.Capsules.Num() / 2 - Start);
 		// Both modes use the card's targets; Lightweight Mode only limits self collision (opt-in) and turns off CCD and Edge Contacts.
 		const bool bUnsimulated = Deformer.bAllowUnsimulatedMeshCollision;
@@ -203,6 +231,42 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		const bool bBody = bUnsimulated && BodyMesh && (Setting->BodyComponentTag.IsNone() || (Tagged && Tagged->GetSkinnedAsset()==BodyMesh));
 		Frame.CollisionRules.Add(bBody);
 		Frame.bTriangleCollision |= bBody;
+	}
+	if (!Frame.SoftMaterials.IsEmpty())
+	{
+		// A directed soft contact moves only its receiver. Reciprocal entries share the reaction.
+		TArray<TArray<int32>> Neighbors;
+		Neighbors.SetNum(GroupCount);
+		for (int32 G = 0; G < GroupCount; ++G)
+		{
+			for (const int32 Other : Deformer.Settings[G]->CollisionGroups)
+			{
+				if (!Neighbors.IsValidIndex(Other) || G == Other || !Deformer.Settings[Other]->IsSimulated()) continue;
+				uint32& Rule = Frame.CollisionRules[G * (GroupCount + 2) + Other + 1];
+				if (!Rule || (Frame.SoftMaterials[G].X == 0 && Frame.SoftMaterials[Other].X == 0)) continue;
+				if (!Frame.CollisionRules[Other * (GroupCount + 2) + G + 1]) Rule = 2;
+				Neighbors[G].AddUnique(Other);
+				Neighbors[Other].AddUnique(G);
+			}
+		}
+		TBitArray<> Visited(false, GroupCount);
+		for (int32 G = 0; G < GroupCount; ++G)
+		{
+			if (Visited[G] || Neighbors[G].IsEmpty()) continue;
+			TArray<int32> Island = {G};
+			Visited[G] = true;
+			float Steps = 1;
+			for (int32 I = 0; I < Island.Num(); ++I)
+			{
+				Steps = FMath::Max(Steps, Frame.SolverGroups[2 * Island[I] + 1].W);
+				for (int32 Other : Neighbors[Island[I]]) if (!Visited[Other])
+				{
+					Visited[Other] = true;
+					Island.Add(Other);
+				}
+			}
+			for (int32 Member : Island) Frame.SolverGroups[2 * Member + 1].W = Steps;
+		}
 	}
 	return Frame;
 }

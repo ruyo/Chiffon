@@ -14,6 +14,7 @@ class UPhysicsAsset;
 struct FChiffonCookVertex
 {
 	FVector3f Position = FVector3f::ZeroVector;
+	FVector3f Normal = FVector3f::ZeroVector;
 	FVector2f UV = FVector2f::ZeroVector;
 	FName MaterialSlot;
 	FColor Color = FColor::White;

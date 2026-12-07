@@ -5813,8 +5813,8 @@ msgstr "Mode"
 #. SourceLocation:	/Script/Chiffon.EChiffonCardMode:Simulate [EnumEntry DisplayName meta-data]
 #: /Script/Chiffon.EChiffonCardMode:Simulate [EnumEntry DisplayName meta-data]
 msgctxt "UObjectDisplayNames,EChiffonCardMode.Simulate"
-msgid "Simulate"
-msgstr "Simulate"
+msgid "Cloth"
+msgstr "Cloth"
 
 #. Key:	EChiffonCardMode.Follow
 #. SourceLocation:	/Script/Chiffon.EChiffonCardMode:Follow [EnumEntry DisplayName meta-data]
@@ -6046,4 +6046,39 @@ msgstr "Scales wind on this swing. 0 ignores wind, 1 uses normal strength."
 msgctxt "ChiffonSettingEditor,WindEditAccessible"
 msgid "Adjust preview wind"
 msgstr "Adjust preview wind"
+
+#. Key:	EChiffonCardMode.SoftBody
+#. SourceLocation:	/Script/Chiffon.EChiffonCardMode:SoftBody [EnumEntry DisplayName meta-data]
+#: /Script/Chiffon.EChiffonCardMode:SoftBody [EnumEntry DisplayName meta-data]
+msgctxt "UObjectDisplayNames,EChiffonCardMode.SoftBody"
+msgid "Soft Body"
+msgstr "Soft Body"
+
+#. Key:	AllSwingCategories
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(401)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorSwings.cpp(401)
+msgctxt "ChiffonSettingEditor,AllSwingCategories"
+msgid "All"
+msgstr "All"
+
+#. Key:	NewSoftBody
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(113)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(113)
+msgctxt "ChiffonEditorModule,NewSoftBody"
+msgid "New Soft Body"
+msgstr "New Soft Body"
+
+#. Key:	CreateChiffonDeformerTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(98)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonEditorModule.cpp(98)
+msgctxt "ChiffonEditorModule,CreateChiffonDeformerTip"
+msgid "Create and open a Chiffon deformer for this mesh."
+msgstr "Create and open a Chiffon deformer for this mesh."
+
+#. Key:	SoftPresetEntryTooltip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(64)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(64)
+msgctxt "ChiffonSettingDetails,SoftPresetEntryTooltip"
+msgid "Damping {0}, substeps {1}, gravity {2}{3}"
+msgstr "Damping {0}, substeps {1}, gravity {2}{3}"
 

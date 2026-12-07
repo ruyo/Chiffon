@@ -131,6 +131,81 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 				+ SVerticalBox::Slot().AutoHeight()
 				[
 					SNew(SHorizontalBox)
+					.Visibility_Lambda([this]() { return Setting && Setting->Mode == EChiffonCardMode::SoftBody ? EVisibility::Visible : EVisibility::Collapsed; })
+					+ SHorizontalBox::Slot().AutoWidth()[SNew(SButton).Text(LOCTEXT("FitSoftRegion", "Fit region to selection"))
+					.ToolTipText(LOCTEXT("PlaceSoftRegionTip", "Ctrl-click the skin in selection view to place the region. Set the radii to adjust its size."))
+					.OnClicked_Lambda([this]()
+					{
+						FBox Bounds(ForceInit);
+						for (int32 V = 0; V < Preview.Selected.Num(); ++V)
+							if (Preview.Selected[V]) Bounds += FVector(CookMesh.Vertices[V].Position);
+						if (Bounds.IsValid)
+						{
+							const FScopedTransaction Transaction(LOCTEXT("FitSoftRegionTx", "Fit soft body region"));
+							Setting->Modify();
+							Setting->bLimitSoftRegion = true;
+							Setting->SoftRegionCenter = Bounds.GetCenter();
+							const FVector Extent = Bounds.GetExtent();
+							const int32 Axis = Extent.GetMax() == Extent.X ? 0 : (Extent.GetMax() == Extent.Y ? 1 : 2);
+							Setting->SoftCapsuleRadius = FMath::Max(.1, FMath::Sqrt(FMath::Square(Extent[(Axis+1)%3]) + FMath::Square(Extent[(Axis+2)%3])));
+							Setting->SoftCapsuleHalfAxis = FVector::ZeroVector;
+							Setting->SoftCapsuleHalfAxis[Axis] = Extent[Axis];
+							Setting->SoftRegionRadii = (Bounds.GetExtent() * FMath::Sqrt(3.)).ComponentMax(FVector(.1));
+							Setting->PostEditChange();
+						}
+						return FReply::Handled();
+					})]
+					+ SHorizontalBox::Slot().AutoWidth()[SNew(SComboButton)
+					.IsEnabled_Lambda([this]() { return Setting && Setting->bLimitSoftRegion; })
+					.ButtonContent()[SNew(STextBlock).Text(LOCTEXT("MirrorSoftRegion", "Create mirrored region"))]
+					.OnGetMenuContent_Lambda([this]()
+					{
+						FMenuBuilder Menu(true,nullptr);
+						for (int32 Axis = 0; Axis < 3; ++Axis)
+						{
+							Menu.AddMenuEntry(FText::FromString(FString::Chr(TEXT('X') + Axis)),
+								LOCTEXT("MirrorSoftRegionTip", "Create a new region across the component origin. Copy material slots, depth and elasticity. Paint and bone filters can be set independently."),
+								FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([this,Axis]()
+								{
+									const FScopedTransaction Transaction(LOCTEXT("MirrorSoftRegionTx", "Create mirrored soft body region"));
+									Deformer->Modify();
+									auto* Other = NewObject<UChiffonSetting>(Deformer, NAME_None, RF_Transactional);
+									Other->Mode = EChiffonCardMode::SoftBody;
+									Other->SwingName = Setting->SwingName + TEXT(" (Mirror)");
+									Other->MaterialSlots = Setting->MaterialSlots;
+									Other->SoftBodyDepth = Setting->SoftBodyDepth;
+									Other->SoftBackingDirection = Setting->SoftBackingDirection;
+									Other->SoftBackingDirection[Axis] *= -1;
+									Other->SoftBodySoftness = Setting->SoftBodySoftness;
+									Other->VolumePreservation = Setting->VolumePreservation;
+									Other->Damping = Setting->Damping;
+									Other->bLimitSoftRegion = true;
+									Other->SoftRegionRadii = Setting->SoftRegionRadii;
+									Other->SoftRegionCenter = Setting->SoftRegionCenter;
+									Other->SoftRegionCenter[Axis] *= -1;
+									Other->bSoftCapsuleRegion = Setting->bSoftCapsuleRegion;
+									Other->SoftCapsuleRadius = Setting->SoftCapsuleRadius;
+									Other->SoftCapsuleHalfAxis = Setting->SoftCapsuleHalfAxis;
+									Other->SoftCapsuleHalfAxis[Axis] *= -1;
+									Deformer->Settings.Add(Other);
+									SwingsChanged();
+									SelectSwing(Deformer->Settings.Num()-1);
+								})));
+						}
+						return Menu.MakeWidget();
+					})]
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SCheckBox)
+					.Visibility_Lambda([this]() { return Setting && Setting->Mode == EChiffonCardMode::SoftBody ? EVisibility::Visible : EVisibility::Collapsed; })
+					.IsChecked_Lambda([this]() { return bShowSoftVolume ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { bShowSoftVolume = S == ECheckBoxState::Checked; RedrawPreview(); })
+					[SNew(STextBlock).Text(LOCTEXT("SoftVolumeOverlay", "Show cooked volume in selection view"))]
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SHorizontalBox)
 					.Visibility_Lambda([this]() { return Setting && Setting->IsFollower() ? EVisibility::Visible : EVisibility::Collapsed; })
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)
 					[SNew(STextBlock).Text(LOCTEXT("FollowTarget", "Follow target"))]
@@ -153,7 +228,19 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 				+ SVerticalBox::Slot().AutoHeight()[BuildPinPanel()]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)[TabDetails[1].ToSharedRef()]
 			]
-			+ SWidgetSwitcher::Slot()[TabDetails[2].ToSharedRef()]
+			+ SWidgetSwitcher::Slot()
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SCheckBox)
+					.Visibility_Lambda([this]() { return Setting && Setting->Mode == EChiffonCardMode::SoftBody ? EVisibility::Visible : EVisibility::Collapsed; })
+					.IsChecked_Lambda([this]() { return bPressSoftBodies ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { EndClothGrab(); bPressSoftBodies = S == ECheckBoxState::Checked; })
+					[SNew(STextBlock).Text(LOCTEXT("SoftBodyPress", "Press with sphere in model view (drag to move, wheel to resize)"))]
+				]
+				+ SVerticalBox::Slot().AutoHeight()[TabDetails[2].ToSharedRef()]
+			]
 			+ SWidgetSwitcher::Slot()
 			[
 				SNew(SVerticalBox)

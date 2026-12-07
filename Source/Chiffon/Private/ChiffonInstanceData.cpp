@@ -19,7 +19,90 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 	Out->OriginalParticleCount = FMath::Max(Cook.OriginalParticleCount, Cook.Particles.Num());
 	Out->Name = Cache.GetName(); Out->RenderToParticle = Cook.RenderToParticle;
 	Out->NormalMapping = Cook.RenderNormalGroups.IsEmpty() ? Cook.RenderToParticle : Cook.RenderNormalGroups;
-	if (!Cook.ValidateFollowers()) return nullptr;
+	if (!Cook.ValidateFollowers() || !Cook.ValidateSoftBody()) return nullptr;
+	Out->SoftTets = Cook.SoftTets;
+	Out->SoftColorOffsets = Cook.SoftColorOffsets;
+	if (!Cook.SoftTets.IsEmpty())
+	{
+		for (int32 P=0; P<Cook.Particles.Num(); ++P)
+		{
+			if (Cook.SoftInvMass[P] > 0.f) Out->SoftParticles.Add(uint32(P));
+			const int32 V=Cook.Particles[P].RenderVertex;
+			const int32 Start=Out->SoftBoneWeights.Num();
+			if (Cook.SoftInvMass[P]>0 && Cook.CpuSkin.Ranges.IsValidIndex(V))
+			{
+				const auto Range=Cook.CpuSkin.Ranges[V];
+				if (Range.X<0 || Range.Y<0 || int64(Range.X)+Range.Y>Cook.CpuSkin.Influences.Num()) return nullptr;
+				if (Range.Y>0) Out->SoftBoneWeights.Append(Cook.CpuSkin.Influences.GetData()+Range.X,Range.Y);
+			}
+			Out->SoftBoneRanges.Emplace(Start, Out->SoftBoneWeights.Num()-Start);
+		}
+		// CSR adjacency for the two sets of mobile nodes; the third layer is kinematic.
+		Out->SoftNodeRanges.SetNumZeroed(2 * Cook.Particles.Num());
+		for (const auto& T : Cook.SoftTets)
+			for (int32 K = 0; K < 4; ++K) if (Out->SoftNodeRanges.IsValidIndex(T.Nodes[K])) ++Out->SoftNodeRanges[T.Nodes[K]].Y;
+		uint32 Total = 0;
+		for (auto& Range : Out->SoftNodeRanges)
+		{
+			Range.X = Total;
+			Total += Range.Y;
+			Range.Y = 0;
+		}
+		Out->SoftNodeCorners.SetNumUninitialized(Total);
+		for (int32 I = 0; I < Cook.SoftTets.Num(); ++I)
+			for (int32 K = 0; K < 4; ++K)
+			{
+				const uint32 Node = Cook.SoftTets[I].Nodes[K];
+				if (!Out->SoftNodeRanges.IsValidIndex(Node)) continue;
+				auto& Range = Out->SoftNodeRanges[Node];
+				Out->SoftNodeCorners[Range.X + Range.Y++] = 4 * I + K;
+			}
+	}
+	Out->SoftBacking = Cook.SoftBacking;
+	Out->SoftInvMass = Cook.SoftInvMass;
+	if (!Cook.SoftTets.IsEmpty() && Out->SoftInvMass.Num() == 2 * Cook.Particles.Num())
+	{
+		// Soft-body inverse masses are inverse lumped volumes (cm^-3, i.e. g^-1 at 1 g/cm^3 tissue density).
+		// Store negative area-weighted inverse masses (0.05 g/cm^2 fabric areal density) for cloth particles so
+		// two-way cloth/tissue contacts stay dimensionally consistent and resolution-independent.
+		constexpr float ClothArealDensity = 0.05f;
+		TArray<float> LumpedArea;
+		LumpedArea.Init(0.f, Cook.Particles.Num());
+		TArray<double> GroupAreaSum;
+		TArray<int32> GroupAreaCount;
+		GroupAreaSum.Init(0.0, Deformer.Settings.Num());
+		GroupAreaCount.Init(0, Deformer.Settings.Num());
+		for (const FIntVector& T : Cook.Triangles)
+		{
+			if (!Cook.Particles.IsValidIndex(T.X) || !Cook.Particles.IsValidIndex(T.Y) || !Cook.Particles.IsValidIndex(T.Z)) continue;
+			const float ThirdArea = ((Cook.Particles[T.Y].Position - Cook.Particles[T.X].Position) ^
+				(Cook.Particles[T.Z].Position - Cook.Particles[T.X].Position)).Size() * (0.5f / 3.f);
+			LumpedArea[T.X] += ThirdArea;
+			LumpedArea[T.Y] += ThirdArea;
+			LumpedArea[T.Z] += ThirdArea;
+		}
+		for (int32 P = 0; P < Cook.Particles.Num(); ++P)
+		{
+			const int32 G = Cook.Particles[P].Group;
+			if (Out->SoftInvMass[P] == 0.f && GroupAreaSum.IsValidIndex(G) && LumpedArea[P] > 0.f)
+			{
+				GroupAreaSum[G] += LumpedArea[P];
+				++GroupAreaCount[G];
+			}
+		}
+		for (int32 P = 0; P < Cook.Particles.Num(); ++P)
+		{
+			if (Out->SoftInvMass[P] > 0.f) continue;
+			const int32 G = Cook.Particles[P].Group;
+			float Area = LumpedArea[P];
+			if (Area <= 0.f && GroupAreaCount.IsValidIndex(G) && GroupAreaCount[G] > 0)
+			{
+				Area = float(GroupAreaSum[G] / GroupAreaCount[G]);
+			}
+			if (Area <= 0.f) Area = 1.f;
+			Out->SoftInvMass[P] = -1.f / FMath::Max(ClothArealDensity * Area, 1.e-3f);
+		}
+	}
 	for (const auto& Binding : Cook.Followers)
 		if (Binding.Vertices.Y != INDEX_NONE) Out->Followers.Add(Binding);
 	Out->BindingWeights = Cook.RenderBindingWeights;

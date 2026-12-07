@@ -107,6 +107,21 @@ struct FChiffonFollowBinding
 	// Barycentric B and C at the closest point, then offsets along unit AB and its in-plane perpendicular.
 	UPROPERTY() FVector4f Coordinates = FVector4f(0, 0, 0, 0);
 	UPROPERTY() float NormalOffset = 0;
+	// Nonzero records the exterior normal direction for an animated-fit binding.
+	UPROPERTY() float AnimatedOutwardSign = 0;
+	UPROPERTY() float AnimatedClearance = 0;
+};
+
+/** Nodes index three layers of the same surface: skin, mobile interior, attached backing.
+ * XYZ of each row is a reference shape-function gradient. Row0.W is the reference volume in cm^3. */
+USTRUCT()
+struct FChiffonTet
+{
+	GENERATED_BODY()
+	UPROPERTY() FUintVector4 Nodes = FUintVector4(0, 0, 0, 0);
+	UPROPERTY() FVector4f Row0 = FVector4f(0, 0, 0, 0);
+	UPROPERTY() FVector4f Row1 = FVector4f(0, 0, 0, 0);
+	UPROPERTY() FVector4f Row2 = FVector4f(0, 0, 0, 0);
 };
 
 USTRUCT(BlueprintType)
@@ -121,6 +136,17 @@ struct CHIFFON_API FChiffonCookedData
 	UPROPERTY() FChiffonCpuSkinData CpuSkin;
 	UPROPERTY() TArray<FChiffonFollowBinding> Followers;
 	bool ValidateFollowers() const;
+	UPROPERTY() TArray<FChiffonTet> SoftTets;
+	UPROPERTY() TArray<int32> SoftColorOffsets;
+	/** Local offset to the attached backing. W is the dominant reference bone index (-1 for an unbound mesh). */
+	UPROPERTY() TArray<FVector4f> SoftBacking;
+	/** Inverse lumped volume of each mobile node, outer layer followed by the interior. */
+	UPROPERTY() TArray<float> SoftInvMass;
+	bool ValidateSoftBody() const;
+#if WITH_EDITOR
+	/** Render vertices highlighted by the editor after a failed volume cook. Never serialized. */
+	FIntVector SoftErrorVertices = FIntVector(INDEX_NONE);
+#endif
 	/** INDEX_NONE marks render vertices outside the selected simulation domain. */
 	UPROPERTY(BlueprintReadOnly, Category="Cook") TArray<int32> RenderToParticle;
 	/** Optional reduced simulation bindings; empty means original vertex simulation. */
@@ -167,7 +193,7 @@ class CHIFFON_API UChiffonCookCache : public UObject
 	GENERATED_BODY()
 public:
 	/** Caches built with any other version are rejected and must be rebuilt. */
-	static constexpr int32 CurrentFormatVersion = 10;
+	static constexpr int32 CurrentFormatVersion = 14;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Cloth Mesh", ToolTip="Skeletal mesh this cache is built for."))
 	TObjectPtr<USkeletalMesh> Mesh;

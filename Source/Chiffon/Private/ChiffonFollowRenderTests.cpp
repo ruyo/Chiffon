@@ -16,7 +16,7 @@ bool FChiffonFollowRenderTest::RunTest(const FString& Parameters)
 	{
 		FRDGBuilder Graph(Cmd);
 		// Stretch AB, rotate the reference XY triangle onto XZ, then translate it by +10 along X.
-		const FVector4f Skin[] = {FVector4f(0,0,0,1), FVector4f(4,0,0,1), FVector4f(0,4,0,1), FVector4f(1,1,-1,1), FVector4f(6,0,-1,1)};
+		const FVector4f Skin[] = {FVector4f(0,0,0,1), FVector4f(4,0,0,1), FVector4f(0,4,0,1), FVector4f(1,1,-1,1), FVector4f(6,0,-2,1)};
 		const float Solved[] = {10,0,0, 18,0,0, 10,0,4, 1,1,-1, 6,0,-1};
 		int16 Basis[40] = {};
 		Basis[24] = Basis[30] = Basis[31] = 32767;
@@ -28,6 +28,7 @@ bool FChiffonFollowRenderTest::RunTest(const FString& Parameters)
 		Records[1].Vertices = FIntVector4(4, 0, 1, 2);
 		Records[1].Coordinates = FVector4f(1, 0, 2, 0);
 		Records[1].NormalOffset = -1;
+		Records[1].AnimatedOutwardSign = -1;
 		auto* Bindings = CreateStructuredBuffer(Graph, TEXT("FollowTest.Binding"), sizeof(Binding), 2, Records, sizeof(Records));
 		auto* Targets = CreateStructuredBuffer(Graph, TEXT("FollowTest.Skin"), sizeof(FVector4f), 5, Skin, sizeof(Skin));
 		auto* Positions = Graph.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4, 15), TEXT("FollowTest.Positions"));
@@ -50,7 +51,7 @@ bool FChiffonFollowRenderTest::RunTest(const FString& Parameters)
 	});
 	FlushRenderingCommands();
 	TestTrue(TEXT("One centimetre gap rotates with the translated face"), Result.Equals(FVector3f(12, 1, 1), .0001f));
-	TestTrue(TEXT("Offset past the edge stays two centimetres as the face stretches"), EdgeResult.Equals(FVector3f(20, 1, 0), .0001f));
+	TestTrue(TEXT("Animated garment offset rotates and preserves its skin depth as the face stretches"), EdgeResult.Equals(FVector3f(20, 2, 0), .0001f));
 	TestTrue(TEXT("Lining shading follows the rotation"), NormalY < -32760);
 	return true;
 }

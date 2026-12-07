@@ -39,6 +39,7 @@ struct FShapeStripOptions
 	bool bStressSkinning = false;
 	bool bEndpointTransition = false;
 	TOptional<FVector2f> SkinRange;
+	float TipVariationAmplitude = 0.f;
 	FIntPoint SpringIterations = FIntPoint(-1, -1);
 	bool bProxy = false;
 	/** Remesh data: particle 0 takes its skin from two extra render vertices, and one render vertex carries detail. */
@@ -239,6 +240,11 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 			if (Options.bEndpointTransition) Frame.ShapeStiffness[0] = Tick >= 13 && Tick < 31 ? 1.f : 0.5f;
 			const float Local = Frame.ShapeStiffness[0];
 			Frame.SkinPositionRanges = { Options.SkinRange.Get(FVector2f(Local, Local)) };
+			if (Options.TipVariationAmplitude > 0.f)
+			{
+				const float Time = Tick * Options.DeltaSeconds;
+				Frame.TipVariation = {FVector4f(Options.TipVariationAmplitude, .1f, Time, .713f * Time)};
+			}
 			Result.Shapes.Add(Frame.SkinPositionRanges[0].Y);
 			auto& Expected = Result.ExpectedSkin.AddDefaulted_GetRef();
 			for (const FVector4f& V : Skin) Expected.Add(FVector3f(V));
@@ -277,6 +283,41 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 	FlushRenderingCommands();
 	return Result;
 }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonTipVariationTest, "Chiffon.Solver.TipVariation", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonTipVariationTest::RunTest(const FString& Parameters)
+{
+	FChiffonFrame Frame;
+	Frame.SkinPositionRanges = {FVector2f(1.f, .5f)};
+	const FVector3f Left(-6.f, 0.f, 0.f), Right(6.f, 0.f, 0.f);
+	TestEqual(TEXT("Off uses the authored multiplier"), Frame.ParticleSkinStrength(0, 1.f, Left), .5f);
+	Frame.TipVariation = {FVector4f(.2f, .05f, 0.f, 0.f)};
+	const float First = Frame.ParticleSkinStrength(0, 1.f, Left);
+	TestTrue(TEXT("Opposite sides of one card can differ"), FMath::Abs(First - Frame.ParticleSkinStrength(0, 1.f, Right)) > .01f);
+	Frame.TipVariation[0].Z += .25f;
+	TestTrue(TEXT("Response at a fixed position changes with time"), FMath::Abs(First - Frame.ParticleSkinStrength(0, 1.f, Left)) > .01f);
+	TestEqual(TEXT("Root strength is preserved"), Frame.ParticleSkinStrength(0, 0.f, Left), 1.f);
+
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) return false;
+	FShapeStripOptions Options;
+	Options.SkinRange = FVector2f(1.f, 1.f);
+	Options.FrameCount = 12;
+	Options.Gravity = FVector3f(0, 0, -980);
+	const auto Baseline = RunShapeStrip(0.f, 2, true, true, .02f, Options);
+	Options.TipVariationAmplitude = .8f;
+	const auto Varied = RunShapeStrip(0.f, 2, true, true, .02f, Options);
+	if (!TestTrue(TEXT("Both GPU runs returned all frames"), Baseline.bReadbackOK && Varied.bReadbackOK &&
+		Baseline.Frames.Num() == Options.FrameCount + 1 && Varied.Frames.Num() == Baseline.Frames.Num())) return false;
+	float MaxDifference = 0.f;
+	for (int32 Tick = 1; Tick < Varied.Frames.Num(); ++Tick)
+	{
+		TestTrue(TEXT("GPU root follows the reference"), Varied.Frames[Tick][0].Equals(Baseline.Frames[Tick][0], .001f));
+		for (int32 P = 2; P < ShapeVertices; ++P)
+			MaxDifference = FMath::Max(MaxDifference, FVector3f(Varied.Frames[Tick][P] - Baseline.Frames[Tick][P]).Size());
+	}
+	TestTrue(TEXT("Variation frees a tip even when its base multiplier is one"), MaxDifference > .01f);
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonLocalShapeTest, "Chiffon.Solver.LocalShape", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

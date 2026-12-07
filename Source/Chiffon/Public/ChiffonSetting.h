@@ -10,8 +10,9 @@ class UPhysicsAsset;
 UENUM(BlueprintType)
 enum class EChiffonCardMode : uint8
 {
-	Simulate UMETA(DisplayName="Simulate"),
-	Follow UMETA(DisplayName="Follow")
+	Simulate UMETA(DisplayName="Cloth"),
+	Follow UMETA(DisplayName="Follow"),
+	SoftBody UMETA(DisplayName="Soft Body")
 };
 
 UENUM(BlueprintType)
@@ -146,6 +147,12 @@ struct FChiffonTuningPreset
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Max Swing Distance (cm)", ToolTip="Negative = keep the current value when the preset is applied."))
 	float MaxDistance = -1;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", ToolTip="Negative keeps the current soft body softness."))
+	float SoftBodySoftness = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", ToolTip="Negative keeps the current soft body volume preservation."))
+	float VolumePreservation = -1.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1"))
 	float Stiffness = 0.9f;
 
@@ -163,6 +170,18 @@ struct FChiffonTuningPreset
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", ToolTip="Strength multiplier at mask 1 (free tip). Interpolates from full strength at mask 0."))
 	float SkinPositionTipMultiplier = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Tip Variation", ToolTip="Vary the free-tip skin position multiplier smoothly over rest position and time."))
+	bool bEnableTipVariation = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Variation Amplitude", ToolTip="Maximum additive change to the tip multiplier. The resulting multiplier stays between 0 and 1.", EditCondition="bEnableTipVariation", ClampMin="0", ClampMax="1"))
+	float TipVariationAmplitude = 0.08f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Time Scale", ToolTip="Characteristic cycle duration. Larger values make the response change more slowly.", EditCondition="bEnableTipVariation", ClampMin="0.01", Units="s"))
+	float TipVariationTimeScale = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Spatial Scale", ToolTip="Characteristic wavelength in reference-mesh space. Larger values make broader areas respond together.", EditCondition="bEnableTipVariation", ClampMin="0.1", Units="cm"))
+	float TipVariationSpatialScale = 20.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="32", ToolTip="Per-card override of Solver > Skin Position Iterations. -1 inherits the solver value; 0 disables this correction."))
 	int32 SkinPositionIterations = -1;
@@ -202,6 +221,38 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Mode", CookInput))
 	EChiffonCardMode Mode = EChiffonCardMode::Simulate;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Limit to Region", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides))
+	bool bLimitSoftRegion = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Region Center (cm)", EditCondition="Mode == EChiffonCardMode::SoftBody && bLimitSoftRegion", EditConditionHides))
+	FVector SoftRegionCenter = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Use Capsule Region", EditCondition="Mode == EChiffonCardMode::SoftBody && bLimitSoftRegion", EditConditionHides))
+	bool bSoftCapsuleRegion = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Capsule Half Axis (cm)", EditCondition="Mode == EChiffonCardMode::SoftBody && bLimitSoftRegion && bSoftCapsuleRegion", EditConditionHides))
+	FVector SoftCapsuleHalfAxis = FVector(0, 0, 10);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Capsule Radius (cm)", ClampMin="0.01", EditCondition="Mode == EChiffonCardMode::SoftBody && bLimitSoftRegion && bSoftCapsuleRegion", EditConditionHides))
+	float SoftCapsuleRadius = 5.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Region Radii (cm)", ClampMin="0.01", EditCondition="Mode == EChiffonCardMode::SoftBody && bLimitSoftRegion && !bSoftCapsuleRegion", EditConditionHides))
+	FVector SoftRegionRadii = FVector(10);
+
+	/** Depth from the visible surface to the bone-driven backing of the volume. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Soft Body Depth (cm)", ClampMin="0.05", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides, CookInput))
+	float SoftBodyDepth = 2.f;
+
+	/** Component-space inward direction. Zero follows local surface normals. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Backing Direction", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides, CookInput))
+	FVector SoftBackingDirection = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides))
+	float SoftBodySoftness = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides))
+	float VolumePreservation = 0.9f;
+
 	bool IsFollower() const { return Mode == EChiffonCardMode::Follow; }
 	/** False for cards that own no particles: turned off, or following another card. */
 	bool IsSimulated() const { return bEnabled && !IsFollower(); }
@@ -215,6 +266,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category="Swing", meta=(DisplayName="Maximum Follow Distance (cm)", ClampMin="0", CookInput,
 		EditCondition="Mode == EChiffonCardMode::Follow", EditConditionHides, ToolTip="Maximum reference-pose distance to the target surface. 0 searches the entire target. Unbound vertices follow their skin."))
 	float MaxFollowDistance = 0;
+
+	/** Optional exterior spacing from the driven triangle. Zero preserves the authored signed offset. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category="Swing", meta=(DisplayName="Minimum Outside Clearance (cm)", ToolTip="Keep this much space on the outside of the target surface. Zero keeps the original offset.", ClampMin="0", CookInput,
+		EditCondition="Mode == EChiffonCardMode::Follow", EditConditionHides))
+	float MinimumFollowClearance = 0;
+
+	/** Transfer simulation relative to the currently skinned garment and target. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Follow Animated Fit", CookInput,
+		EditCondition="Mode == EChiffonCardMode::Follow", EditConditionHides))
+	bool bFollowAnimatedFit = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Swing", meta=(DisplayName="Enabled", ToolTip="Off = this swing is not simulated; its vertices follow the skin, or belong to a swing below that also claims them.", CookInput))
 	bool bEnabled = true;
@@ -260,32 +321,32 @@ public:
 		ToolTip="Evaluated top to bottom. Painted Value layers are evaluated after all other layers."))
 	TArray<FChiffonMaskLayer> MaskLayers;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Tether Anchors At Or Below", ClampMin="0", ClampMax="1",
-		ToolTip="Vertices whose final mask is at or below this value anchor the stretch limit. The most pinned vertices of each connected piece are always anchors. Changing it needs a cache rebuild.", EditCondition="bUseTethers", CookInput))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate && bUseTethers", EditConditionHides, DisplayName="Tether Anchors At Or Below", ClampMin="0", ClampMax="1",
+		ToolTip="Vertices whose final mask is at or below this value anchor the stretch limit. The most pinned vertices of each connected piece are always anchors. Changing it needs a cache rebuild.", CookInput))
 	float TetherAnchorMask = 0.05f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Mask", AdvancedDisplay, meta=(DisplayName="UV Seam Merge", ToolTip="How vertices that share a position (UV seams) agree on one value."))
 	EChiffonWeldMask WeldMask = EChiffonWeldMask::Minimum;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to stretching. 1 = inextensible."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate", EditConditionHides, DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to stretching. 1 = inextensible."))
 	float Stiffness = 1.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Limit Stretch",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate", EditConditionHides, DisplayName="Limit Stretch",
 		ToolTip="Limits stretching to Allowed Stretch: every vertex stays within its rest surface distance of its anchor (tether), and every edge is shortened back to at most its rest length plus Allowed Stretch. Works even with few iterations."))
 	bool bUseTethers = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Allowed Stretch", ClampMin="0", ClampMax="1",
-		ToolTip="How much longer than at rest edges and anchor distances may get. 0.05 = 5%.", EditCondition="bUseTethers"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate && bUseTethers", EditConditionHides, DisplayName="Allowed Stretch", ClampMin="0", ClampMax="1",
+		ToolTip="How much longer than at rest edges and anchor distances may get. 0.05 = 5%."))
 	float MaxStretch = 0.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to folding. 0 = folds freely."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate", EditConditionHides, DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to folding. 0 = folds freely."))
 	float BendStiffness = 1.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1",
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate", EditConditionHides, DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1",
 		ToolTip="Restores the local direction of connected edges relative to the animated shape. 0 disables the local shape constraint."))
 	float ShapeStiffness = 0.6f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="-1", ClampMax="32", ToolTip="Per-card override of Solver > Shape Iterations. -1 inherits the solver value; 0 disables this correction."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate", EditConditionHides, ClampMin="-1", ClampMax="32", ToolTip="Per-card override of Solver > Shape Iterations. -1 inherits the solver value; 0 disables this correction."))
 	int32 ShapeIterations = -1;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="0", ClampMax="1", ToolTip="Spring strength toward the animated skin position. 0 disables this spring; 1 follows the skin exactly at full strength."))
@@ -293,6 +354,18 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="0", ClampMax="1", ToolTip="Strength multiplier at mask 1 (free tip). Interpolates from full strength at mask 0."))
 	float SkinPositionTipMultiplier = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Tip Variation", ToolTip="Vary the free-tip skin position multiplier smoothly over rest position and time."))
+	bool bEnableTipVariation = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Variation Amplitude", ToolTip="Maximum additive change to the tip multiplier. The resulting multiplier stays between 0 and 1.", EditCondition="bEnableTipVariation", ClampMin="0", ClampMax="1"))
+	float TipVariationAmplitude = 0.08f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Time Scale", ToolTip="Characteristic cycle duration. Larger values make the response change more slowly.", EditCondition="bEnableTipVariation", ClampMin="0.01", Units="s"))
+	float TipVariationTimeScale = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Spatial Scale", ToolTip="Characteristic wavelength in reference-mesh space. Larger values make broader areas respond together.", EditCondition="bEnableTipVariation", ClampMin="0.1", Units="cm"))
+	float TipVariationSpatialScale = 20.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="-1", ClampMax="32", ToolTip="Per-card override of Solver > Skin Position Iterations. -1 inherits the solver value; 0 disables this correction."))
 	int32 SkinPositionIterations = -1;

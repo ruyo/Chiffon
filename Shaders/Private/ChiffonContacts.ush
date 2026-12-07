@@ -1,7 +1,20 @@
 // Bounded multi-patch contact manifolds with swept point/triangle detection.
 // Build once per substep, clamp to time of impact, then solve both sides together.
 // Integer accumulation avoids float atomics; all readers see the same positions.
-float ContactMass(uint P) { return Active(P) ? InvMass(P) : 0; }
+float ContactMass(uint P)
+{
+	float W = Active(P) ? InvMass(P) : 0;
+	if (HasSoftContacts != 0)
+	{
+		float Tissue = abs(SoftInvMass[P]);
+		if (Tissue > 0) W *= Tissue;
+	}
+	return W;
+}
+bool ContactMovesTarget(uint Receiver, uint Target)
+{
+	return CollisionRules[Meta[Receiver].y*(GroupCount+2)+Meta[Target].y+1] != 2;
+}
 float3 ContactBarycentric(float3 Q, float3 A, float3 B, float3 C)
 {
 	float3 U = B - A, V = C - A, W = Q - A;
@@ -122,7 +135,19 @@ void BuildClothContacts(uint I)
 	float Radius=ContactMargin(I);
 	bool CCD=ContinuousContacts[G]!=0;
 	float3 X=Positions[I].xyz, X0=CCD?PreviousPositions[I].xyz:X;
-	if (Active(I) && InvMass(I)>0 && Radius>0)
+	bool HasTargetOverlap = true;
+	if (UseGroupBounds != 0)
+	{
+		HasTargetOverlap = false;
+		float3 QLo = min(X, X0) - Radius, QHi = max(X, X0) + Radius;
+		for (uint T = 0; T < GroupCount; ++T)
+			if (CollisionRules[G * (GroupCount + 2) + T + 1] != 0 && GroupOverlapsBox(T, QLo, QHi))
+			{
+				HasTargetOverlap = true;
+				break;
+			}
+	}
+	if (Active(I) && InvMass(I)>0 && Radius>0 && HasTargetOverlap)
 	{
 		FContactNeighbors Neighbors = LoadContactNeighbors(I);
 		if (CountContacts) InterlockedAdd(ContactTotals[5],1);
@@ -267,7 +292,7 @@ void BuildClothContacts(uint I)
 					float3 Relative=(X-X0)-((A-OldA)*Bary.x+(B-OldB)*Bary.y+(C-OldC)*Bary.z);
 					float SafeTime=saturate(TOI-Gap/max(abs(dot(Relative,N)),1.e-6)-1.e-5);
 					uint4 P=uint4(I,PA,PB,PC);
-					[unroll] for (uint K=0; K<4; ++K) if (ContactMass(P[K])>0) InterlockedMin(ContactTimes[P[K]],asuint(SafeTime));
+					[unroll] for (uint K=0; K<4; ++K) if ((K == 0 || ContactMovesTarget(P.x,P.y)) && ContactMass(P[K])>0) InterlockedMin(ContactTimes[P[K]],asuint(SafeTime));
 				}
 			}
 #if !CJ_CONTACT_REGIONS
@@ -291,7 +316,7 @@ void BuildClothContacts(uint I)
 		if (Chosen[K]==0xffffffffu) continue;
 		ContactNormals[Slot]=Normals[K]; ContactBarycentrics[Slot]=float4(Barys[K],0);
 		uint4 F=Faces[Chosen[K]]; uint4 P=uint4(I,Mapping[F.x],Mapping[F.y],Mapping[F.z]);
-		[unroll] for (uint J=0; J<4; ++J) if (ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
+		[unroll] for (uint J=0; J<4; ++J) if ((J == 0 || ContactMovesTarget(P.x,P.y)) && ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
 		if (CountContacts) InterlockedAdd(ContactTotals[8],1);
 	}
 }
@@ -312,6 +337,7 @@ void SolveClothContact(uint Slot)
 	float3 Bary=ContactBarycentrics[Slot].xyz;
 	float4 Gradient=float4(1,-Bary);
 	float4 Mass=float4(ContactMass(P.x),ContactMass(P.y),ContactMass(P.z),ContactMass(P.w));
+	if (!ContactMovesTarget(P.x,P.y)) Mass.yzw = 0;
 	float4 Plane=ContactNormals[Slot];
 	float3 Q=Positions[P.y].xyz*Bary.x+Positions[P.z].xyz*Bary.y+Positions[P.w].xyz*Bary.z;
 	float C=dot(Positions[I].xyz-Q,Plane.xyz)-Plane.w;
@@ -320,7 +346,8 @@ void SolveClothContact(uint Slot)
 	float Den=dot(Mass,Gradient*Gradient)+Alpha;
 	float Old=ContactLambdas[Slot];
 	float Delta=max(0.,Old+(-C-Alpha*Old)/max(Den,1.e-8))-Old;
-	uint Degree=max(max(ContactDegrees[P.x],ContactDegrees[P.y]),max(ContactDegrees[P.z],ContactDegrees[P.w]));
+	uint Degree=ContactDegrees[P.x];
+	if (ContactMovesTarget(P.x,P.y)) Degree=max(Degree,max(ContactDegrees[P.y],max(ContactDegrees[P.z],ContactDegrees[P.w])));
 	Delta*=0.9/max(1u,Degree);
 	ContactLambdas[Slot]=Old+Delta;
 	[unroll] for (uint K=0; K<4; ++K) if (Mass[K]>0) AccumulateContact(P[K],Plane.xyz*(Mass[K]*Gradient[K]*Delta));

@@ -33,12 +33,7 @@ Steps 2 to 4 target 60 Hz and repeat according to the substep and iteration coun
 
 ## Lightweight Mode
 
-On by default. It skips the following:
-
-- Bend constraints
-- Self collision (can be enabled for each swing)
-- Collision with other swings
-- Collision with the body mesh
+Enabled by default. GPU Lightweight Mode skips cloth bend constraints, continuous collision detection (CCD) and edge-to-edge contacts. Configured body surfaces, spheres, capsules and other swings still participate in contact. Enable **Self Collision in Lightweight Mode** on a swing to include self contact. One-way and two-way soft body contacts are available.
 
 Set **Solver Mode** to **CPU Async** on the deformer to run Lightweight Mode on the CPU. With 1,024 or more particles, workers share particle updates and distance constraints with disjoint endpoints. Small cloths run on one worker. To compare both paths, play the same animation and watch **CPU solver** in the performance view while switching between `chiffon.CpuParallel 0` (serial) and `chiffon.CpuParallel 1` (allow parallel work, default).
 

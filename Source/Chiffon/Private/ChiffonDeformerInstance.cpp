@@ -104,6 +104,7 @@ void UChiffonDeformerInstance::OnBonesFinalized()
 	RefreshLevelWind(Component->GetWorld());
 	if (ResolveChiffonSolver(Deformer->SolverMode, Deformer->bUseMorphTargetsForSimulation) == EChiffonSolverMode::GPUNormal) return;
 	FChiffonFrame Frame = FrameBindings->Capture(*Component, *Deformer, GetWindVelocity());
+	if (Frame.SolverMode == EChiffonSolverMode::GPUNormal) return;
 	Frame.PoseFrame = GFrameCounter;
 	Frame.PoseSerial = ++EarlyPoseSerial;
 #if WITH_EDITOR
@@ -183,9 +184,20 @@ bool UChiffonDeformerInstance::GetPreviewGrabPositions(int32 LOD, TArray<FVector
 void UChiffonDeformerInstance::SetPreviewGrab(int32 ParticleIndex, const FVector3f& ComponentTarget,
 	TSharedPtr<const TArray<FChiffonPreviewGrabPoint>> Neighbors)
 {
+	PressGroup = INDEX_NONE;
 	GrabParticle = PreviewGrabSurface && !ComponentTarget.ContainsNaN() ? ParticleIndex : INDEX_NONE;
 	GrabNeighbors = GrabParticle != INDEX_NONE ? MoveTemp(Neighbors) : nullptr;
 	GrabTarget = GrabParticle != INDEX_NONE ? ComponentTarget : FVector3f::ZeroVector;
+}
+
+void UChiffonDeformerInstance::SetPreviewPress(int32 Group, const FVector4f& Sphere)
+{
+	SetPreviewGrab(INDEX_NONE, FVector3f::ZeroVector);
+	if (PreviewGrabSurface && !Sphere.ContainsNaN() && Sphere.W > 0)
+	{
+		PressGroup = Group;
+		PressSphere = Sphere;
+	}
 }
 
 void UChiffonDeformerInstance::CapturePreviewGrab(FChiffonFrame& Frame)
@@ -194,6 +206,8 @@ void UChiffonDeformerInstance::CapturePreviewGrab(FChiffonFrame& Frame)
 	if (GrabSnapshotFrame != GFrameCounter)
 	{
 		GrabSnapshotFrame = GFrameCounter;
+		SnapshotPressGroup = PressGroup;
+		SnapshotPressSphere = PressSphere;
 		SnapshotGrabParticle = GrabParticle;
 		SnapshotGrabTarget = GrabTarget;
 		SnapshotGrabNeighbors = GrabNeighbors;
@@ -202,6 +216,7 @@ void UChiffonDeformerInstance::CapturePreviewGrab(FChiffonFrame& Frame)
 	Frame.PreviewGrabTarget = SnapshotGrabTarget;
 	Frame.PreviewGrabNeighbors = SnapshotGrabNeighbors;
 	Frame.PreviewGrabSurface = PreviewGrabSurface;
+	Frame.AddPressSphere(SnapshotPressGroup, SnapshotPressSphere);
 }
 
 void UChiffonDeformerInstance::TakePreviewFrames(TArray<FChiffonPreviewFrame>& Out)

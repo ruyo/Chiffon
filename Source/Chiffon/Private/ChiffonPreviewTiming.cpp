@@ -8,49 +8,120 @@ namespace
 {
 using namespace UE::RHI::GPUProfiler;
 
-// The GPU profiler deletes a per-scope stat after delivering every queue's result.
+// A queue may carry an active breadcrumb into its next profiler frame. Keep these
+// callback addresses stable even when a preview closes or its render state is replaced.
 class FChiffonTimingStat final : public FGPUStat
 {
 public:
-	explicit FChiffonTimingStat(TSharedRef<FChiffonGpuTime> InData)
-		: FGPUStat(TEXT("ChiffonTiming"), TEXT("Chiffon timing"), nullptr), Data(MoveTemp(InData))
+	FChiffonTimingStat()
+		: FGPUStat(TEXT("ChiffonTiming"), TEXT("Chiffon timing"), nullptr)
 	{
 		bEmitToEngineStats = false;
 	}
-	~FChiffonTimingStat() { Data->Complete.store(true, std::memory_order_release); }
+
+	TSharedPtr<FChiffonGpuTime> Data;
+	TWeakPtr<FRHIBreadcrumbAllocator> Breadcrumbs;
+	TOptional<uint64> RetireAfterFrame;
+
+	void Finish()
+	{
+		FScopeLock Lock(&ResultsMutex);
+		Data->GraphicsBusy = GraphicsBusy;
+		Data->GraphicsWait = GraphicsWait;
+		Data->ComputeBusy = ComputeBusy;
+		Data->ComputeWait = ComputeWait;
+		Data->Complete.store(true, std::memory_order_release);
+		Data.Reset();
+		RetireAfterFrame.Reset();
+		GraphicsBusy = GraphicsWait = ComputeBusy = ComputeWait = 0;
+	}
+
+private:
+	FCriticalSection ResultsMutex;
+	double GraphicsBusy = 0, GraphicsWait = 0, ComputeBusy = 0, ComputeWait = 0;
 
 	EOnTimingResultsAction OnTimingResults(FQueue Queue, double Busy, double Idle, double Wait) override
 	{
+		FScopeLock Lock(&ResultsMutex);
 		if (Queue.GPU == 0 && Queue.Type == FQueue::EType::Graphics)
 		{
-			Data->GraphicsBusy += Busy;
-			Data->GraphicsWait += Wait;
+			GraphicsBusy += Busy;
+			GraphicsWait += Wait;
 		}
 		if (Queue.GPU == 0 && Queue.Type == FQueue::EType::Compute)
 		{
-			Data->ComputeBusy += Busy;
-			Data->ComputeWait += Wait;
+			ComputeBusy += Busy;
+			ComputeWait += Wait;
 		}
-		return EOnTimingResultsAction::Delete;
+		return EOnTimingResultsAction::Keep;
 	}
-private:
-	TSharedRef<FChiffonGpuTime> Data;
 };
+
+// Render-thread owned. An expired allocator means that no further breadcrumb events
+// can be generated. D3D12 processes all queues together at end of frame. Let the
+// in-progress results batch finish before publishing or reusing its storage.
+struct FChiffonTimingPool
+{
+	TArray<TUniquePtr<FChiffonTimingStat>> Stats;
+	FRHIGPUFrameTimeHistory::FState History;
+	uint64 CompletedFrames = 0;
+
+	void Collect()
+	{
+		uint64 Cycles;
+		while (History.PopFrameCycles(Cycles) != FRHIGPUFrameTimeHistory::EResult::Empty)
+		{
+			++CompletedFrames;
+		}
+		for (const auto& Stat : Stats)
+		{
+			if (!Stat->Data || Stat->Breadcrumbs.IsValid()) continue;
+			if (!Stat->RetireAfterFrame.IsSet())
+			{
+				Stat->RetireAfterFrame = CompletedFrames + 2;
+			}
+			else if (CompletedFrames >= Stat->RetireAfterFrame.GetValue())
+			{
+				Stat->Finish();
+			}
+		}
+	}
+
+	FChiffonTimingStat* Acquire(FRDGBuilder& Graph)
+	{
+		auto* Free = Stats.FindByPredicate([](const auto& Stat) { return !Stat->Data; });
+		if (!Free)
+		{
+			constexpr int32 MaxScopes = 256;
+			if (Stats.Num() >= MaxScopes) return nullptr;
+			Free = &Stats.Add_GetRef(MakeUnique<FChiffonTimingStat>());
+		}
+		FChiffonTimingStat* Stat = Free->Get();
+		Stat->Data = MakeShared<FChiffonGpuTime>();
+		Stat->Breadcrumbs = Graph.GetBreadcrumbAllocator().AsShared();
+		return Stat;
+	}
+};
+FChiffonTimingPool TimingPool;
 }
 
 TSharedPtr<FChiffonGpuTime> BeginChiffonTiming(FRDGBuilder& Graph, FChiffonTimingScope& Scope)
 {
 	constexpr auto Flags = ERDGScopeFlags::Stat | ERDGScopeFlags::AlwaysEnable;
 	if (!Graph.ShouldAllocScope(Scope, Flags)) return nullptr;
-	auto Data = MakeShared<FChiffonGpuTime>();
-	UE::RHI::GPUProfiler::FGPUStat* Stat = new FChiffonTimingStat(Data);
+	auto* Slot = TimingPool.Acquire(Graph);
+	if (!Slot) return nullptr;
+	UE::RHI::GPUProfiler::FGPUStat* Stat = Slot;
 	RDG_EVENT_SCOPE_CONSTRUCT(Scope, Graph, true, Flags, Stat, TEXT("ChiffonTiming"), nullptr);
-	return Data;
+	return Slot->Data;
 }
 #endif
 
 void FChiffonTimingMonitor::Collect(FChiffonRenderState& State, bool bLog)
 {
+#if HAS_GPU_STATS && WITH_RHI_BREADCRUMBS
+	TimingPool.Collect();
+#endif
 	const double Now = FPlatformTime::Seconds();
 	for (int32 I = 0; I < Pending.Num();)
 	{

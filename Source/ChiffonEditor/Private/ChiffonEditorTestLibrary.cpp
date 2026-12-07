@@ -3,6 +3,7 @@
 
 #include "Animation/AnimationAsset.h"
 #include "ChiffonDeformer.h"
+#include "ChiffonDeformerInstance.h"
 #include "ChiffonSetting.h"
 #include "ChiffonSettingEditor.h"
 #include "Editor.h"
@@ -19,6 +20,24 @@ FChiffonSettingEditor* FindEditor(UChiffonDeformer* Deformer)
 	IAssetEditorInstance* Instance = Editors && Deformer ? Editors->FindEditorForAsset(Deformer, false) : nullptr;
 	return Instance && Instance->GetEditorName() == TEXT("ChiffonEditor") ? static_cast<FChiffonSettingEditor*>(Instance) : nullptr;
 }
+}
+
+TArray<FVector> UChiffonEditorTestLibrary::SamplePreviewSurface(UChiffonDeformer* Deformer, int32 LOD, const TArray<int32>& Vertices)
+{
+	FChiffonSettingEditor* Editor = FindEditor(Deformer);
+	UChiffonDeformerInstance* Instance = Editor ? Editor->GetPreviewDeformerInstance() : nullptr;
+	if (!Instance) return {};
+	Instance->SetPreviewGrabPickingEnabled(!Vertices.IsEmpty());
+	TArray<FVector3f> Surface;
+	if (Vertices.IsEmpty() || !Instance->GetPreviewGrabPositions(LOD, Surface)) return {};
+	TArray<FVector> Result;
+	Result.Reserve(Vertices.Num());
+	for (int32 Vertex : Vertices)
+	{
+		if (!Surface.IsValidIndex(Vertex)) return {};
+		Result.Emplace(Surface[Vertex]);
+	}
+	return Result;
 }
 
 bool UChiffonEditorTestLibrary::MovePreviewPointer(UChiffonDeformer* Deformer, FVector2D Position)

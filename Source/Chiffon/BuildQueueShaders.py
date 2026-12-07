@@ -53,6 +53,8 @@ with tempfile.TemporaryDirectory(dir=output) as temp:
     (work / "Root.hlsl").write_text(f'#define ROOT "{root}"\n')
     subprocess.run([dxc, "-T", "rootsig_1_1", "-E", "ROOT", work / "Root.hlsl", "-Fo", work / "Root.bin"], check=True)
 
+    SKIN_PASS = 61
+
     def compile_shader(pair):
         p, bits = pair
         key = p + 64 * bits
@@ -61,20 +63,20 @@ with tempfile.TemporaryDirectory(dir=output) as temp:
         args = [f"-D{k}={(bits >> i) & 1}" for i, k in enumerate(names)]
         subprocess.run([dxc, "-T", "cs_6_0", "-E", "MainCS", f"-DCJ_PASS={p}", "-DCHIFFON_THREAD_GROUP_SIZE=64",
                         "-DCHIFFON_CONTACT_SLOTS=12", "-DCHIFFON_EDGE_CONTACT_SLOTS=4", "-DCHIFFON_EDGE_MAX_CANDIDATES=256",
-                        *args, source / "ChiffonQueueSkin.usf" if p == 60 else work / "Solver.hlsl",
+                        *args, source / "ChiffonQueueSkin.usf" if p == SKIN_PASS else work / "Solver.hlsl",
                         "-Fo", binary, "-Fc", asm, "-Qstrip_debug"], check=True)
         bindings = []
         for name, kind, slot in re.findall(r"^; (\w+)\s+(?:texture|UAV)\s+.*?\s+([tu])(\d+)\s+1\s*$", asm.read_text(), re.M):
             if int(slot) >= 32:
                 raise ValueError(f"{name} exceeds descriptor table")
-            if p != 60:
+            if p != SKIN_PASS:
                 bindings.append(f"  ChiffonQueue::Bind(P.{name}, {slot});\n")
-        if p != 60 and not bindings:
+        if p != SKIN_PASS and not bindings:
             raise ValueError(f"No reflected resource bindings for pass {p}")
         return key, binary.read_bytes(), "".join(bindings)
 
-    variants = [(p, bits) for p in range(51) for bits in range(128)
-                if valid(p, [(bits >> i) & 1 for i in range(7)])] + [(60, 0)]
+    variants = [(p, bits) for p in range(SKIN_PASS) for bits in range(128)
+                if valid(p, [(bits >> i) & 1 for i in range(7)])] + [(SKIN_PASS, 0)]
     with ThreadPoolExecutor(6) as pool:
         shaders = list(pool.map(compile_shader, variants))
     shaders.append((-1, (work / "Root.bin").read_bytes(), ""))
@@ -84,7 +86,7 @@ with tempfile.TemporaryDirectory(dir=output) as temp:
         data = [",".join(str(b) for b in blob[i:i+64]) for i in range(0, len(blob), 64)]
         code.append(f"static const uint8 {name}[] = {{\n" + ",\n".join(data) + "\n};\n")
         cases.append(f"case {key}: return MakeArrayView({name});\n")
-        if key not in (-1, 60):
+        if key not in (-1, SKIN_PASS):
             bindings.append(f"case {key}:\n{bind}  break;\n")
     write("Code", "".join(code) + "static TConstArrayView<uint8> GetCode(int32 Key) {\nswitch (Key) {\n" +
           "".join(cases) + "default: checkNoEntry(); return {}; } }\n")

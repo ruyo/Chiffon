@@ -502,6 +502,39 @@ int32 UChiffonCompatCommandlet::Main(const FString& Params)
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
+bool VerifyChiffonSoftPackage(UChiffonDeformer& Source, FString& Error)
+{
+	using namespace ChiffonCompat;
+	const FString Directory = IPluginManager::Get().FindPlugin(TEXT("Chiffon"))->GetBaseDir() / TEXT("Saved/SoftBodyRoundTrip");
+	IFileManager::Get().MakeDirectory(*Directory,true);
+	const FMount Mount(TEXT("/ChiffonSoftTest/"),FPaths::ConvertRelativePathToFull(Directory));
+	const FString TempName = TEXT("/ChiffonSoftTest/Soft") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	UPackage* Package = CreatePackage(*TempName);
+	auto* Copy = DuplicateObject(&Source,Package,TEXT("Character"));
+	Copy->SetFlags(RF_Public | RF_Standalone);
+	const bool bSaved = Save(Package, Copy);
+	ResetLoaders(Package);
+	Copy->ClearFlags(RF_Public | RF_Standalone);
+	Package->Rename(*MakeUniqueObjectName(nullptr, UPackage::StaticClass(), TEXT("/Temp/ChiffonSoftTest")).ToString(),nullptr,REN_DontCreateRedirectors | REN_NonTransactional);
+	Package->ClearDirtyFlag();
+	auto* Again = bSaved ? LoadObject<UChiffonDeformer>(nullptr,*(TempName + TEXT(".Character"))) : nullptr;
+	if (!Again || Again==Copy || Again->Settings.Num()!=Source.Settings.Num()) Error=TEXT("Soft body character package did not round-trip");
+	if (Again)
+	{
+		for (int32 G=0; Error.IsEmpty() && G<Source.Settings.Num(); ++G)
+		{
+			const auto Differences=Compare(Dump(Source.Settings[G]),Dump(Again->Settings[G]),false);
+			if (!Differences.IsEmpty()) Error=Differences[0];
+		}
+		if (Again->CookCaches.IsEmpty() || !Again->CookCaches[0]->Data.ValidateSoftBody() || Again->CookCaches[0]->Data.SoftTets.Num()!=Source.CookCaches[0]->Data.SoftTets.Num())
+			Error = TEXT("Serialized tetrahedra did not round-trip");
+		ResetLoaders(Again->GetPackage());
+		Again->ClearFlags(RF_Public | RF_Standalone);
+	}
+	IFileManager::Get().Delete(*FPackageName::LongPackageNameToFilename(TempName,FPackageName::GetAssetPackageExtension()));
+	return Error.IsEmpty();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCompatFormatTest, "Chiffon.Compat.Format", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonCompatFormatTest::RunTest(const FString& Parameters)
 {

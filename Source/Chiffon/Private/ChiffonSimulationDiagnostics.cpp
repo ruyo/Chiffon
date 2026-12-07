@@ -74,7 +74,7 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 			const uint32 Group = ReadData.Particles[P].Y;
 			const float RenderMask=ReadData.BindingWeights.IsEmpty()?FMath::AsFloat(ReadData.Particles[P].Z):ReadData.BindingWeights[V].W;
 			const float Radius = RenderMask * Sample.SolverGroups[Group * 2 + 1].Z;
-			if (Radius > 0 && Sample.SkinStrength(Group, RenderMask)<1)
+			if (Radius > 0 && Sample.ParticleSkinStrength(Group, RenderMask, ReadData.RestPositions[P])<1)
 			{
 				const auto& Motion = Sample.MotionGroups[Group];
 				float Depth = 0, SolidDepth = 0;

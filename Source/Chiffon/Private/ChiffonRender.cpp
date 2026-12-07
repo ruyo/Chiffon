@@ -358,7 +358,7 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 #endif
 	return A.bUseMorphTargets == B.bUseMorphTargets && A.CpuMorphs == B.CpuMorphs && A.SolverMode == B.SolverMode && A.AsyncCompute == B.AsyncCompute && A.PoseFrame == B.PoseFrame && A.PoseSerial == B.PoseSerial && A.Transform.Equals(B.Transform)
 		&& A.BoneRows == B.BoneRows && A.SolverGroups == B.SolverGroups && A.MotionGroups == B.MotionGroups
-		&& A.Capsules == B.Capsules && A.CapsuleAssets == B.CapsuleAssets && A.CollisionRules == B.CollisionRules && A.ShapeStiffness == B.ShapeStiffness && A.SkinPositionRanges == B.SkinPositionRanges && A.SpringIterations == B.SpringIterations
+		&& A.Capsules == B.Capsules && A.CapsuleAssets == B.CapsuleAssets && A.CollisionRules == B.CollisionRules && A.SoftMaterials == B.SoftMaterials && A.ShapeStiffness == B.ShapeStiffness && A.SkinPositionRanges == B.SkinPositionRanges && A.TipVariation == B.TipVariation && A.SpringIterations == B.SpringIterations
 		&& A.Thickness == B.Thickness && A.TetherSlack == B.TetherSlack && A.EdgeContacts == B.EdgeContacts
 		&& A.ContinuousContacts == B.ContinuousContacts && A.bBendConstraints == B.bBendConstraints && A.bColored == B.bColored && A.Iterations == B.Iterations
 		&& A.bCoarseToFineStretch == B.bCoarseToFineStretch && A.MaxStretchIterations == B.MaxStretchIterations && A.CapsulePushOutIterations == B.CapsulePushOutIterations
@@ -787,7 +787,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		{
 			FRDGBufferRef BoneRows = nullptr;
 			const uint32 NumRefBones = uint32(Work.Frame.BoneRows.Num() / 3);
-			if (NumRefBones > 0 && Work.Frame.UsesBodyMesh() && !(*Data)->BodyRest.IsEmpty())
+			if (NumRefBones > 0 && (!(*Data)->SoftTets.IsEmpty() || (Work.Frame.UsesBodyMesh() && !(*Data)->BodyRest.IsEmpty())))
 			{
 				// Start from the game-thread render matrices (covers bones this LOD does not skin), then
 				// overwrite every bone the cloth sections use with the render bone buffers.

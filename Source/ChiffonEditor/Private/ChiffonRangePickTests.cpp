@@ -87,7 +87,7 @@ bool FChiffonRangePickTest::RunTest(const FString& Parameters)
 	Old->Selection = EChiffonSelection::ManualVertices;
 	Old->SelectedVertices = {0, 1, 2};
 	Editor.Deformer->Settings.Add(Old);
-	Editor.BeginRangePick();
+	Editor.BeginRangePick(EChiffonCardMode::SoftBody);
 	Click(0);
 	TestEqual(TEXT("Claimed vertices marked as overlap"), Editor.Pick.Overlap, 3);
 	TestFalse(TEXT("Cannot create an entirely overridden swing by accident"), Editor.Pick.CanConfirm());
@@ -100,6 +100,17 @@ bool FChiffonRangePickTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Pin step opened"), Editor.ActiveTab == 1 && Editor.View == EChiffonMaskView::FinalMask);
 	TestTrue(TEXT("Cooked pin preview uses only the new front island"),
 		Editor.bPreviewValid && Editor.Preview.Selected.Num() == 9 && Editor.Preview.Selected[0] && !Editor.Preview.Selected[3] && !Editor.Preview.Selected[6]);
+	TestTrue(TEXT("Model selection creates a soft body"), Editor.Setting->Mode == EChiffonCardMode::SoftBody);
+	Editor.SwingFilter = int32(EChiffonCardMode::Simulate);
+	Editor.RefreshSwingList();
+	TestTrue(TEXT("Cloth category selects original cloth using its actual priority index"),
+		Editor.SwingItems.Num() == 1 && *Editor.SwingItems[0] == 1 && Editor.Setting == Old);
+	Editor.SwingFilter = int32(EChiffonCardMode::Follow);
+	Editor.RefreshSwingList();
+	TestTrue(TEXT("Empty category clears selection"), Editor.SwingItems.IsEmpty() && !Editor.Setting);
+	Editor.AddSwing(INDEX_NONE, EChiffonCardMode::SoftBody);
+	TestTrue(TEXT("Adding a soft body selects it in its own category"),
+		Editor.SwingItems.Num() == 2 && Editor.SelectedSwing == 2 && Editor.Setting && Editor.Setting->Mode == EChiffonCardMode::SoftBody);
 	return !HasAnyErrors();
 }
 #endif

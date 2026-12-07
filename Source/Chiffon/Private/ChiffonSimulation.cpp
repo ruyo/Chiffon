@@ -117,6 +117,31 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, BindingWeights)
 		SHADER_PARAMETER(uint32, HasBindingOffsets)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, BindingOffsets)
+		SHADER_PARAMETER(uint32, HasSoftContacts)
+		SHADER_PARAMETER(uint32, UseGroupBounds)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, GroupBoundsIn)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, GroupBoundsOut)
+		SHADER_PARAMETER(uint32, SoftBoneCount)
+		SHADER_PARAMETER(uint32, SoftLocalLimit)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, SoftBoneRanges)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftBoneWeights)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftParticles)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, SoftNodeRanges)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftNodeCorners)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, SoftDeltas)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, SoftSafeFraction)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<FSoftTet>, SoftTets)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, SoftBacking)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, PreviousSoftOffsets)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, OldSoftInterior)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, OldSoftPrevious)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, OldSoftOffsets)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, SoftInvMass)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, SoftMaterials)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, SoftInterior)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, SoftPrevious)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, SoftOffsets)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<FVector2f>, SoftLambdas)
 		SHADER_PARAMETER(uint32, HasParticleSkin)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, ParticleSkinVertices)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, ParticleSkinWeights)
@@ -207,6 +232,10 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, CapsuleMargins)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, TetherSlack)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Springs)
+		SHADER_PARAMETER(uint32, HasTipVariation)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, VariationGroups)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float>, OutTipStrength)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, TipStrength)
 		SHADER_PARAMETER(float, FrameStep)
 		SHADER_PARAMETER(float, FirstVelocityScale)
 		SHADER_PARAMETER(FVector3f, ComponentDelta)
@@ -321,11 +350,32 @@ static FRDGBufferSRVRef UploadSprings(FRDGBuilder& Graph, const FChiffonFrame& F
 		Springs.GetData(), Springs.Num() * sizeof(FVector4f)));
 }
 
+// Compute once per particle and reuse in the spring, collision and output passes.
+static void BindTipVariation(FRDGBuilder& Graph,
+	const FChiffonSimulationState& State, const FChiffonFrame& Frame,
+	FChiffonSimulationCS::FParameters& Common)
+{
+	Common.HasTipVariation = !Frame.TipVariation.IsEmpty();
+	if (!Common.HasTipVariation)
+	{
+		Common.TipStrength = Graph.CreateSRV(Graph.RegisterExternalBuffer(State.Static->PinDistances));
+		return;
+	}
+
+	const int32 Count = State.Data->Particles.Num();
+	auto* Output = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(float), Count), TEXT("Chiffon.TipStrength"));
+	Common.RestPositions = Graph.CreateSRV(Graph.RegisterExternalBuffer(State.Static->RestPositions));
+	Common.VariationGroups = Graph.CreateSRV(ChiffonQueue::Upload(Graph, TEXT("Chiffon.TipVariation"), sizeof(FVector4f),
+		Frame.TipVariation.Num(), Frame.TipVariation.GetData(), Frame.TipVariation.Num() * sizeof(FVector4f)));
+	Common.OutTipStrength = Graph.CreateUAV(Output);
+	Common.TipStrength = Graph.CreateSRV(Output);
+}
+
 static bool NeedsClothTangents(const FChiffonSimulationState& State, const FChiffonFrame& Frame)
 {
 	if (!State.Static || State.Data->Corners.IsEmpty() || !CVarSimulate.GetValueOnRenderThread()) return false;
 	for (int32 Group = 0; Group < Frame.MotionGroups.Num(); ++Group)
-		if (Frame.SkinStrength(Group, 0.f) < 1.f || Frame.SkinStrength(Group, 1.f) < 1.f) return true;
+		if (Frame.SkinStrength(Group, 0.f) < 1.f || Frame.MinimumTipStrength(Group) < 1.f) return true;
 	return false;
 }
 
@@ -352,6 +402,18 @@ void AddChiffonPublishedTangents(FRDGBuilder& Graph, ERHIFeatureLevel::Type Feat
 	P->HasRenderBindings = !State.Data->BindingParticles.IsEmpty();
 	P->BindingWeights = Read(Buffers.BindingWeights);
 	P->Springs = UploadSprings(Graph, Frame, Frame.Iterations);
+	BindTipVariation(Graph, State, Frame, *P);
+	if (P->HasTipVariation)
+	{
+		auto* V = Graph.AllocParameters<FChiffonSimulationCS::FParameters>();
+		*V = *P;
+		V->NumParticles = State.Data->Particles.Num();
+		const FIntVector Groups = FComputeShaderUtils::GetGroupCountWrapped(V->NumParticles, ThreadGroupSize);
+		V->DispatchStride = Groups.X * ThreadGroupSize;
+		Permutation.Set<FChiffonSimulationCS::FPass>(ChiffonPass::TipVariation);
+		TShaderMapRef<FChiffonSimulationCS> VariationShader(GetGlobalShaderMap(FeatureLevel), Permutation);
+		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Chiffon.TipVariation"), Frame.PassFlags, VariationShader, V, Groups);
+	}
 	P->SkinPositions = Graph.CreateSRV(Skin);
 	P->OutputPositions = Graph.CreateUAV(Position, PF_R32_FLOAT);
 	P->OutputTangents = Graph.CreateUAV(Tangent, PF_R16G16B16A16_SNORM);
@@ -376,6 +438,7 @@ struct FChiffonContactPasses
 	bool bContactCache;
 	bool bRegions;
 	bool bEdgeManifold;
+	bool bGroupBounds;
 
 	void Pass(int32 Type, uint32 Count, uint32 Start = 0)
 	{
@@ -383,6 +446,11 @@ struct FChiffonContactPasses
 	}
 	void Build(bool bFirstBuild)
 	{
+		if (bGroupBounds)
+		{
+			ChiffonQueue::Clear(GraphBuilder, Common.GroupBoundsOut, 0u, PassFlags);
+			Pass(ChiffonPass::GroupBounds, ParticleCount);
+		}
 		ChiffonQueue::Clear(GraphBuilder, Common.Heads, MAX_uint32, PassFlags);
 		Pass(ChiffonPass::Hash, FaceCount);
 		ChiffonQueue::Clear(GraphBuilder, Common.ContactTimes, 0x3f800000u, PassFlags);
@@ -462,11 +530,18 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	State.LastLocation = Location;
 	const TArray<int32>* Transfer = State.Data && State.Data != Data && !bTeleport ? Data->TransferFrom.Find(State.Data->Name) : nullptr;
 	FRDGBufferRef OldPosition = nullptr, OldPrevious = nullptr, OldTargets = nullptr;
+	FRDGBufferRef OldSoftInterior = nullptr, OldSoftPrevious = nullptr, OldSoftOffsets = nullptr;
 	if (Transfer && State.Positions.IsValid())
 	{
 		OldPosition = GraphBuilder.RegisterExternalBuffer(State.Positions);
 		OldPrevious = GraphBuilder.RegisterExternalBuffer(State.PreviousPositions);
 		OldTargets = GraphBuilder.RegisterExternalBuffer(State.LastTargets);
+		if (State.SoftInterior.IsValid() && State.SoftPrevious.IsValid() && State.PreviousSoftOffsets.IsValid())
+		{
+			OldSoftInterior = GraphBuilder.RegisterExternalBuffer(State.SoftInterior);
+			OldSoftPrevious = GraphBuilder.RegisterExternalBuffer(State.SoftPrevious);
+			OldSoftOffsets = GraphBuilder.RegisterExternalBuffer(State.PreviousSoftOffsets);
+		}
 	}
 	if (bReset)
 	{
@@ -476,6 +551,15 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		State.Positions = Persistent(TEXT("Chiffon.SimPosition")); State.PreviousPositions = Persistent(TEXT("Chiffon.SimPrevious")); State.LastTargets = Persistent(TEXT("Chiffon.LastTargets"));
 		State.PreviousOffsets = Persistent(TEXT("Chiffon.PreviousOffsets"));
 		State.FrameTargets = Persistent(TEXT("Chiffon.FrameTargets"));
+		State.SoftInterior.SafeRelease();
+		State.SoftPrevious.SafeRelease();
+		State.PreviousSoftOffsets.SafeRelease();
+		if (!Data->SoftTets.IsEmpty())
+		{
+			State.SoftInterior = Persistent(TEXT("Chiffon.SoftInterior"));
+			State.SoftPrevious = Persistent(TEXT("Chiffon.SoftPrevious"));
+			State.PreviousSoftOffsets = Persistent(TEXT("Chiffon.PreviousSoftOffsets"));
+		}
 		State.Static = GetChiffonStaticBuffers(GraphBuilder, Data);
 		UE_LOG(LogChiffonSolver, Display, TEXT("M3 allocated: %s particles=%u constraints=%u"), *Data->Name, ParticleCount, ConstraintCount);
 	}
@@ -504,6 +588,36 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		return GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder, Name, sizeof(FVector4f), FMath::Max(1, Array.Num()),
 			Array.IsEmpty() ? &Dummy : Array.GetData(), FMath::Max(1, Array.Num()) * sizeof(FVector4f)));
 	};
+	FRDGBufferUAVRef SoftLocalFractions = nullptr, SoftGroupFractions = nullptr;
+	FRDGBufferRef SoftOffsetsBuffer = nullptr, PrevSoftOffsetsBuffer = nullptr;
+	const bool bSoftBody = !Data->SoftTets.IsEmpty() && Frame.SoftMaterials.Num() == Data->NumGroups;
+	const uint32 NumSoftParticles = bSoftBody ? uint32(Data->SoftParticles.Num()) : 0u;
+	Common.HasSoftContacts = bSoftBody;
+	if (!bSoftBody) Common.SoftInvMass = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->PinDistances));
+	if (bSoftBody)
+	{
+		Common.SoftBoneRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftBoneRanges));
+		Common.SoftBoneWeights = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftBoneWeights));
+		Common.SoftParticles = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftParticles));
+		Common.SoftNodeRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftNodeRanges));
+		Common.SoftNodeCorners = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftNodeCorners));
+		Common.SoftDeltas = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, 4 * Data->SoftTets.Num()), TEXT("Chiffon.SoftDeltas")));
+		SoftGroupFractions = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, Data->NumGroups), TEXT("Chiffon.SoftGroupFractions")));
+		SoftLocalFractions = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, ParticleCount), TEXT("Chiffon.SoftLocalFractions")));
+		Common.SoftBoneCount = Frame.BoneRows.Num() / 3;
+		Common.BoneRows = BoneRows ? GraphBuilder.CreateSRV(BoneRows) : UploadFrame(Frame.BoneRows, TEXT("Chiffon.SoftBones"));
+		Common.SoftMaterials = UploadFrame(Frame.SoftMaterials, TEXT("Chiffon.SoftMaterials"));
+		Common.SoftTets = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftTets));
+		Common.SoftBacking = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftBacking));
+		Common.SoftInvMass = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftInvMass));
+		Common.SoftInterior = GraphBuilder.CreateUAV(GraphBuilder.RegisterExternalBuffer(State.SoftInterior));
+		Common.SoftPrevious = GraphBuilder.CreateUAV(GraphBuilder.RegisterExternalBuffer(State.SoftPrevious));
+		SoftOffsetsBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, ParticleCount), TEXT("Chiffon.SoftOffsets"));
+		PrevSoftOffsetsBuffer = GraphBuilder.RegisterExternalBuffer(State.PreviousSoftOffsets);
+		Common.SoftOffsets = GraphBuilder.CreateUAV(SoftOffsetsBuffer);
+		Common.PreviousSoftOffsets = GraphBuilder.CreateSRV(PrevSoftOffsetsBuffer);
+		Common.SoftLambdas = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector2f), Data->SoftTets.Num()), TEXT("Chiffon.SoftLambdas")));
+	}
 	const bool bCollisionEnabled = CVarCollision.GetValueOnRenderThread() != 0;
 	{
 		TArray<FVector4f> Motion = Frame.MotionGroups;
@@ -576,6 +690,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.TetherSlack = GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder, TEXT("Chiffon.TetherSlack"), sizeof(float), FMath::Max(1, Slack.Num()),
 			Slack.IsEmpty() ? nullptr : Slack.GetData(), Slack.Num() * sizeof(float)));
 		Common.Springs = UploadSprings(GraphBuilder, Frame, NumIterations);
+		BindTipVariation(GraphBuilder, State, Frame, Common);
 	}
 	Common.InterpolationAlpha = Common.ResetState ? 1.0f : Plan.InterpolationAlpha();
 	FRDGBufferRef Totals = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,18),TEXT("Chiffon.ContactTotals"));
@@ -693,14 +808,21 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 	// Bound also on the baseline path; only the compact collision shader permutations read it.
 	Common.CollisionWork = CollisionWorkSRV ? CollisionWorkSRV : GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Mapping));
-	// Body vertices are skinned only while a group collides with them (never in Lightweight Mode, whose rules omit the body).
+	// Body vertices are skinned only while a group collides with them.
 	const uint32 BodyVertexCount = Frame.UsesBodyMesh() ? uint32(Data->BodyRest.Num()) : 0u;
 	const uint32 SurfaceVertexCount = Data->RenderToParticle.Num() + BodyVertexCount;
 	if (!bTriangles) State.FrameSkin.SafeRelease();
 	bool bInitFrameSkin = false;
 	FRDGBufferRef Heads = nullptr;
+	const bool bGroupBounds = bStableContacts && Frame.Thickness.Num() > 1 && !bRegions && !bContactCache && !(bClothEdges && !bEdgeManifold);
+	Common.UseGroupBounds = bGroupBounds;
 	if (bTriangles)
 	{
+		FRDGBufferRef GroupBoundsBuffer = GraphBuilder.CreateBuffer(
+			FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), FMath::Max(1, Frame.Thickness.Num()) * 6), TEXT("Chiffon.GroupBounds"));
+		Common.GroupBoundsOut = GraphBuilder.CreateUAV(GroupBoundsBuffer);
+		Common.GroupBoundsIn = GraphBuilder.CreateSRV(GroupBoundsBuffer);
+		if (!bGroupBounds) ChiffonQueue::Clear(GraphBuilder, Common.GroupBoundsOut, 0u, PassFlags);
 		Common.BodySkinned = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16,FMath::Max(1u,BodyVertexCount)), TEXT("Chiffon.BodySkinned")));
 		Common.RestPositions = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->RestPositions));
 		if (BodyVertexCount)
@@ -912,7 +1034,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 #if PLATFORM_WINDOWS
 		if (ChiffonQueue::Recording())
 		{
-			static_assert(ChiffonPassCount == 51 && ThreadGroupSize == 64 && MaxEdgeCandidates == 256, "Update BuildQueueShaders.py for changed solver dimensions");
+			static_assert(ChiffonPassCount == 61 && ThreadGroupSize == 64 && MaxEdgeCandidates == 256, "Update BuildQueueShaders.py for changed solver dimensions");
 			const int32 Flags = (int32(Permutation.Get<FChiffonSimulationCS::FCompactCollision>()) << 0)
 				| (int32(Permutation.Get<FChiffonSimulationCS::FCandidateCache>()) << 1)
 				| (int32(Permutation.Get<FChiffonSimulationCS::FEarlyStiffness>()) << 2)
@@ -955,13 +1077,39 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	if (bTriangles && BodyVertexCount) Pass(ChiffonPass::BodySkin, BodyVertexCount);
 	if (SkinStages && (bInitFrameSkin || Ticks == 0)) SkinStages->CompleteRenderSkin();
 	if (bInitFrameSkin) Pass(ChiffonPass::StoreFrameSkin, SurfaceVertexCount);
+	if (Common.HasTipVariation) Pass(ChiffonPass::TipVariation, ParticleCount);
 	Pass(ChiffonPass::Targets, ParticleCount);
+	if (bSoftBody)
+	{
+		Pass(ChiffonPass::SoftPrepare, NumSoftParticles);
+		if (Common.ResetState) ChiffonQueue::Copy(GraphBuilder, PrevSoftOffsetsBuffer, SoftOffsetsBuffer);
+	}
 	if (OldPosition && bEnabled)
 	{
 		Common.TransferMap = GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder, TEXT("Chiffon.TransferMap"), sizeof(int32), Transfer->Num(), Transfer->GetData(), Transfer->Num() * sizeof(int32)));
 		Common.OldPositions = GraphBuilder.CreateSRV(OldPosition);
 		Common.OldPrevious = GraphBuilder.CreateSRV(OldPrevious);
 		Common.OldTargets = GraphBuilder.CreateSRV(OldTargets);
+		if (OldSoftInterior)
+		{
+			Common.OldSoftInterior = GraphBuilder.CreateSRV(OldSoftInterior);
+			Common.OldSoftPrevious = GraphBuilder.CreateSRV(OldSoftPrevious);
+			Common.OldSoftOffsets = GraphBuilder.CreateSRV(OldSoftOffsets);
+		}
+		else
+		{
+			TArray<FVector4f> ZeroOffsets;
+			ZeroOffsets.Init(FVector4f(0, 0, 0, 0), OldPosition->Desc.NumElements);
+			Common.OldSoftInterior = Common.OldPositions;
+			Common.OldSoftPrevious = Common.OldPrevious;
+			Common.OldSoftOffsets = UploadFrame(ZeroOffsets, TEXT("Chiffon.ZeroSoftOffsets"));
+		}
+		if (!bSoftBody)
+		{
+			Common.SoftInterior = Common.Targets;
+			Common.SoftPrevious = Common.Targets;
+			Common.SoftOffsets = Common.Targets;
+		}
 		Pass(ChiffonPass::LODTransfer, ParticleCount);
 		UE_LOG(LogChiffonSolver, Display, TEXT("LOD history transferred to %s"), *Data->Name);
 	}
@@ -970,7 +1118,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	Common.ClothReach = bClothContacts && CVarClothContacts.GetValueOnRenderThread() >= 2 ? Common.MaxThickness : 0.0f;
 	Common.HashPad = Common.MaxThickness + Common.ClothReach + Common.ContactCacheMargin;
 	FChiffonContactPasses Contacts{ GraphBuilder, Common, PassFlags, Pass, ParticleCount,
-		uint32(Data->Faces.Num()), bContactCache, bRegions, bEdgeManifold };
+		uint32(Data->Faces.Num()), bContactCache, bRegions, bEdgeManifold, bGroupBounds };
 	auto ApplyCoarseStretchLevel = [&](int32 Level)
 	{
 		const uint32 Base = Level * ParticleCount;
@@ -1018,6 +1166,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		if (!Common.ResetState && !Common.ComponentDelta.IsZero())
 		{
 			Pass(ChiffonPass::InertiaShift, ParticleCount);
+			if (bSoftBody) Pass(ChiffonPass::SoftInertiaShift, NumSoftParticles);
 		}
 	};
 	// Where each tick ends between the previous frame's pose (0) and this frame's pose (1). Using this
@@ -1046,6 +1195,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			else Pass(ChiffonPass::Verlet, ParticleCount);
 			if (SkinStages && Tick == 0 && Sub == 0) SkinStages->CompleteRenderSkin();
 			if (!bFuseVerlet) Pass(ChiffonPass::ResetLambda, ConstraintCount);
+			if (bSoftBody) Pass(ChiffonPass::SoftIntegrate, NumSoftParticles);
 #if WITH_EDITOR
 			if (bGrab) ApplyGrab(false, true);
 #endif
@@ -1076,6 +1226,19 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 					continue;
 				}
 				Common.ContactIteration = Iteration;
+				if (bSoftBody && !bColored)
+				{
+					Pass(ChiffonPass::SoftJacobi, Data->SoftTets.Num());
+					Pass(ChiffonPass::SoftGather, NumSoftParticles * 2);
+				}
+				else if (bSoftBody)
+				{
+					for (int32 Color = 0; Color + 1 < Data->SoftColorOffsets.Num(); ++Color)
+					{
+						const int32 Start = Data->SoftColorOffsets[Color];
+						Pass(ChiffonPass::SoftElastic, Data->SoftColorOffsets[Color + 1] - Start, Start);
+					}
+				}
 				if (bColored)
 				{
 					for (int32 Color = 0; Color < NumConstraintColors; ++Color)
@@ -1158,6 +1321,19 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 				if (bGrab) ApplyGrab(false);
 #endif
 			}
+			if (bSoftBody)
+			{
+				// Repair locally first. A single slender element must not freeze the rest of a moving limb.
+				// The last sweep has a common interpolation factor so all tetrahedra satisfy the bounds together.
+				for (int32 Sweep = 0; Sweep < 3; ++Sweep)
+				{
+					Common.SoftLocalLimit = Sweep < 2;
+					Common.SoftSafeFraction = Common.SoftLocalLimit ? SoftLocalFractions : SoftGroupFractions;
+					ChiffonQueue::Clear(GraphBuilder, Common.SoftSafeFraction, 0x3f800000u, PassFlags);
+					Pass(ChiffonPass::SoftVolumeBounds, Data->SoftTets.Num());
+					Pass(ChiffonPass::SoftVolumeLimit, NumSoftParticles);
+				}
+			}
 		}
 	}
 	if (Position != PersistentPosition)
@@ -1198,6 +1374,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	if (bGrab) ApplyGrab(true);
 #endif
 	Pass(ChiffonPass::StoreFrameTargets, ParticleCount);
+	if (bSoftBody) ChiffonQueue::Copy(GraphBuilder, PrevSoftOffsetsBuffer, SoftOffsetsBuffer);
 	if (bTriangles) Pass(ChiffonPass::StoreFrameSkin, SurfaceVertexCount);
 	Pass(ChiffonPass::Output, Data->RenderToParticle.Num());
 	if (OutputTangents && NeedsClothTangents(State, Frame))

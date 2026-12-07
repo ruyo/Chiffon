@@ -40,6 +40,15 @@ bool FChiffonFollowCookTest::RunTest(const FString& Parameters)
 	if (!TestEqual(TEXT("All selected lining vertices accounted for"), Data.Followers.Num(), 3)) return false;
 	TestTrue(TEXT("Signed gap and barycentric location"), Data.Followers[0].Coordinates.Equals(FVector4f(.25f, .25f, 0, 0)) && FMath::IsNearlyEqual(Data.Followers[0].NormalOffset, -1.f));
 	TestEqual(TEXT("Too distant stays skinned"), Data.Followers[2].Vertices.Y, INDEX_NONE);
+	Lining->MinimumFollowClearance = .2f;
+	for (int32 I = 0; I < 3; ++I) Mesh.Vertices[I].Normal = FVector3f::ZAxisVector;
+	FChiffonCookedData Outside;
+	if (!TestTrue(TEXT("Cook with exterior clearance"), FChiffonCooker::Cook(Mesh, nullptr, {Lining, Outer}, 0, Outside, Error))) return false;
+	TestEqual(TEXT("A point inside moves outside"), Outside.Followers[0].NormalOffset, .2f);
+	for (int32 I = 0; I < 3; ++I) Mesh.Vertices[I].Normal *= -1;
+	if (!TestTrue(TEXT("Cook opposite exterior"), FChiffonCooker::Cook(Mesh, nullptr, {Lining, Outer}, 0, Outside, Error))) return false;
+	TestEqual(TEXT("Existing sufficient gap survives reversed winding"), Outside.Followers[0].NormalOffset, -1.f);
+	Lining->MinimumFollowClearance = 0;
 	auto* Disabled = NewObject<UChiffonSetting>(Asset);
 	Disabled->bEnabled = false;
 	Lining->FollowTarget = 2;

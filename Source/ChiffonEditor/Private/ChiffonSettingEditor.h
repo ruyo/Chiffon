@@ -117,6 +117,8 @@ public:
 	void ScaleBrush(float Factor);
 	/** Step 1 with Pick in Preview on: a click adds or removes the bone under the mouse. */
 	bool IsBonePickEnabled() const;
+	bool CanPlaceSoftRegion() const;
+	void PlaceSoftRegionAtHover();
 	/** Adds the bone that moves the vertex under the mouse most to Only Vertices Weighted To, or removes it when it is listed. False when the mouse is not over the mesh. */
 	bool PickHoverBone(bool bWithChildren);
 	/** Diagnostics for automated checks: saves the preview viewport as PNG and describes the editor state. */
@@ -160,7 +162,7 @@ private:
 	void LoadMesh();
 	void RefreshMask();
 	void RebuildOverlayColors();
-	void BeginRangePick();
+	void BeginRangePick(EChiffonCardMode Mode = EChiffonCardMode::Simulate);
 	void ConfirmRangePick();
 	bool PickAtHover();
 	void RefreshPickedVertices();
@@ -169,6 +171,7 @@ private:
 
 	struct FRangePick
 	{
+		EChiffonCardMode Mode = EChiffonCardMode::Simulate;
 		EChiffonMaskView PreviousView = EChiffonMaskView::Model;
 		TArray<int32> Islands;
 		TArray<bool> Claimed, Selected;
@@ -249,7 +252,7 @@ private:
 	void SelectSwing(int32 Index, bool bForce = false);
 	void RefreshSwingList();
 	/** Template: an EChiffonMaskTemplate value, or INDEX_NONE for an empty swing. */
-	void AddSwing(int32 Template);
+	void AddSwing(int32 Template, EChiffonCardMode Mode = EChiffonCardMode::Simulate);
 	void DuplicateSwing(const UChiffonSetting* Source);
 	void RemoveSwing(int32 Index);
 	void MoveSwing(int32 From, int32 InsertBefore);
@@ -369,6 +372,8 @@ private:
 	TArray<TArray<int32>> Neighbors;
 	TArray<FVector3f> Normals;
 	/** Swing list: one item per swing (its index). */
+	void RebuildSwingItems();
+	int32 SwingFilter = INDEX_NONE;
 	TArray<TSharedPtr<int32>> SwingItems;
 	TSharedPtr<SListView<TSharedPtr<int32>>> SwingList;
 	TSharedPtr<IDetailsView> CharacterDetails;
@@ -428,6 +433,9 @@ private:
 	TArray<float> GrabSurfaceDistances;
 	TSharedPtr<const TArray<FChiffonPreviewGrabPoint>> GrabNeighbors;
 	bool bGrabToolEnabled = true;
+	bool bPressSoftBodies = true, bShowSoftVolume = true;
+	int32 SoftPressGroup = INDEX_NONE;
+	float SoftPressRadius = 2.f;
 	TWeakObjectPtr<UChiffonDeformerInstance> GrabSource;
 	int32 GrabParticle = INDEX_NONE;
 	FVector GrabPlaneOrigin = FVector::ZeroVector;

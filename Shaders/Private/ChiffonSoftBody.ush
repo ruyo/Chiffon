@@ -1,0 +1,265 @@
+struct FSoftTet
+{
+	uint4 Nodes;
+	float4 Row0;
+	float4 Row1;
+	float4 Row2;
+};
+StructuredBuffer<FSoftTet> SoftTets;
+StructuredBuffer<float4> SoftMaterials;
+StructuredBuffer<float4> SoftBacking;
+StructuredBuffer<float4> PreviousSoftOffsets;
+StructuredBuffer<float4> OldSoftInterior;
+StructuredBuffer<float4> OldSoftPrevious;
+StructuredBuffer<float4> OldSoftOffsets;
+RWStructuredBuffer<float4> SoftInterior;
+RWStructuredBuffer<float4> SoftPrevious;
+RWStructuredBuffer<float4> SoftOffsets;
+RWStructuredBuffer<float2> SoftLambdas;
+uint SoftBoneCount;
+uint SoftLocalLimit;
+StructuredBuffer<uint2> SoftBoneRanges;
+StructuredBuffer<uint> SoftBoneWeights;
+StructuredBuffer<uint> SoftParticles;
+StructuredBuffer<uint2> SoftNodeRanges;
+StructuredBuffer<uint> SoftNodeCorners;
+RWStructuredBuffer<float4> SoftDeltas;
+RWStructuredBuffer<uint> SoftSafeFraction;
+
+float3 BackingOffset(uint P)
+{
+	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(P).w);
+	float3 Prev = PreviousSoftOffsets[P].xyz, Cur = SoftOffsets[P].xyz;
+	float3 Blended = lerp(Prev, Cur, Time);
+	float Len = length(Blended);
+	return Len > 1.e-6 ? Blended * (lerp(length(Prev), length(Cur), Time) / Len) : Cur;
+}
+
+// The Jacobian determinant J(t) = det(F(t)) between the skinned and solved poses is a cubic.
+// Its four Bernstein coefficients bound the entire [0, Fraction] interval against rest volume.
+bool SoftVolumeInterval(float4 Polynomial, float Fraction, float2 Limits)
+{
+	float3 C = Polynomial.yzw * float3(Fraction, Fraction*Fraction, Fraction*Fraction*Fraction);
+	float4 Bounds = Polynomial.x + float4(0, C.x/3, (2*C.x+C.y)/3, C.x+C.y+C.z);
+	return all(Bounds > Limits.x) && all(Bounds < Limits.y);
+}
+
+void BoundSoftVolume(uint I)
+{
+	FSoftTet Tet = SoftTets[I];
+	uint Rep = Tet.Nodes.x % NumParticles;
+	if (!Active(Rep)) return;
+	float3 Base[4], Move[4];
+	[unroll] for (uint K=0; K<4; ++K)
+	{
+		uint P = Tet.Nodes[K] % NumParticles;
+		uint Layer = Tet.Nodes[K] / NumParticles;
+		Base[K] = Anchor(P) + BackingOffset(P) * (.5 * Layer);
+		float3 X = Base[K];
+		if (Layer == 0) X = Positions[P].xyz;
+		else if (Layer == 1) X = SoftInterior[P].xyz;
+		Move[K] = X - Base[K];
+	}
+	float3 A=Base[1]-Base[0], B=Base[2]-Base[0], C=Base[3]-Base[0];
+	float3 U=Move[1]-Move[0], V=Move[2]-Move[0], W=Move[3]-Move[0];
+	float3 H0=cross(B,C), H1=cross(B,W)+cross(V,C), H2=cross(V,W);
+	float InvDet = dot(Tet.Row0.xyz, cross(Tet.Row1.xyz, Tet.Row2.xyz));
+	float4 Poly = float4(dot(A,H0), dot(U,H0)+dot(A,H1), dot(U,H1)+dot(A,H2), dot(U,H2)) * InvDet;
+	float2 Limits = SoftMaterials[Meta[Rep].y].zw;
+	if (Poly.x <= 1.e-3)
+	{
+		// Keep a solved element if XPBD un-inverted or improved a degenerate skinned pose.
+		float SolvedJ = dot(Poly, 1);
+		if (SolvedJ > max(Poly.x, 1.e-3)) return;
+		if (Poly.x <= 1.e-5) return;
+	}
+	float2 EffectiveLimits = float2(min(Limits.x, Poly.x * 0.95), max(Limits.y, Poly.x * 1.05));
+	if (SoftVolumeInterval(Poly, 1, EffectiveLimits)) return;
+	float Low=0, High=1;
+	[unroll] for (uint Iter=0; Iter<12; ++Iter)
+	{
+		float Middle = .5 * (Low+High);
+		if (SoftVolumeInterval(Poly, Middle, EffectiveLimits)) Low=Middle;
+		else High=Middle;
+	}
+	if (SoftLocalLimit != 0)
+	{
+		[unroll] for (uint Corner=0; Corner<4; ++Corner)
+			if (Tet.Nodes[Corner] < 2*NumParticles) InterlockedMin(SoftSafeFraction[Tet.Nodes[Corner]%NumParticles],asuint(Low));
+	}
+	else InterlockedMin(SoftSafeFraction[Meta[Rep].y],asuint(Low));
+}
+
+void PrepareSoftBody(uint P)
+{
+	if (P >= NumParticles || SoftInvMass[P] <= 0) return;
+	float4 B = SoftBacking[P];
+	float3 Offset = B.xyz;
+	int Bone = (int)B.w;
+	float3 Weighted = 0;
+	float WeightedLength = 0;
+	uint Sum = 0;
+	uint2 Span = SoftBoneRanges[P];
+	for (uint I=0; I<Span.y; ++I)
+	{
+		uint Packed = SoftBoneWeights[Span.x+I], Index = Packed >> 16, Weight = Packed & 65535u;
+		if (Index >= SoftBoneCount || Weight == 0) continue;
+		uint Row = Index * 3;
+		float3 Rotated = float3(dot(BoneRows[Row].xyz,B.xyz),dot(BoneRows[Row+1].xyz,B.xyz),dot(BoneRows[Row+2].xyz,B.xyz));
+		Weighted += Weight * Rotated;
+		WeightedLength += Weight * length(Rotated);
+		Sum += Weight;
+	}
+	if (Sum > 0)
+	{
+		float BlendedLength = length(Weighted);
+		if (BlendedLength > 1.e-6) Offset = Weighted * ((WeightedLength / Sum) / BlendedLength);
+		else if (Bone >= 0 && (uint)Bone < SoftBoneCount)
+		{
+			uint Row = 3 * Bone;
+			Offset = float3(dot(BoneRows[Row].xyz, B.xyz), dot(BoneRows[Row+1].xyz, B.xyz), dot(BoneRows[Row+2].xyz, B.xyz));
+		}
+	}
+	else if (Bone >= 0 && (uint)Bone < SoftBoneCount)
+	{
+		uint Row = 3 * Bone;
+		Offset = float3(dot(BoneRows[Row].xyz, B.xyz), dot(BoneRows[Row+1].xyz, B.xyz), dot(BoneRows[Row+2].xyz, B.xyz));
+	}
+	SoftOffsets[P] = float4(Offset, 0);
+	if (ResetState != 0 || FollowsSkin(P))
+	{
+		float4 Mid = float4(Targets[P].xyz + Offset * 0.5, 1);
+		SoftInterior[P] = Mid;
+		SoftPrevious[P] = Mid;
+	}
+}
+
+void IntegrateSoftBody(uint P)
+{
+	if (P >= NumParticles || !Active(P) || SoftInvMass[P] <= 0) return;
+	float4 G = Groups[Meta[P].y * 2];
+	float Dt = FrameStep / GroupParams(P).w;
+	float3 X = SoftInterior[P].xyz;
+	float3 Prev = SoftPrevious[P].xyz;
+	float Scale = TickIndex == 0 && Substep == 0 ? FirstVelocityScale : 1;
+	float3 Mid = Anchor(P) + BackingOffset(P) * 0.5;
+	float3 Next = X + (X - Prev) * Scale * pow(saturate(1-G.w), Dt * 60) + G.xyz * Dt * Dt;
+	float Limit = MotionGroups[Meta[P].y].y * Dt;
+	if (InvMass(P) > 0 && Limit > 0)
+	{
+		float3 Step = Next - X;
+		Next = X + Step * min(1.0, Limit / max(length(Step), 1.e-8));
+	}
+	if (InvMass(P) == 0) { X = Mid; Next = Mid; }
+	else Next = ProjectPin(P, Next, Mid);
+	SoftPrevious[P] = float4(X, 1);
+	SoftInterior[P] = float4(Next, 1);
+}
+
+// Split Stable Neo-Hookean elasticity into a well-conditioned shape constraint (fixed bulk ratio 4/3,
+// zero energy and zero impulse at rest) and an independent signed hydrostatic constraint C_H = J - 1.
+void SolveSoftTet(uint Index)
+{
+	FSoftTet Tet = SoftTets[Index];
+	uint Representative = Tet.Nodes.x % NumParticles;
+	if (!Active(Representative)) return;
+#if CJ_PASS == 58
+	[unroll] for (uint Corner=0; Corner<4; ++Corner) SoftDeltas[4*Index+Corner] = 0;
+#endif
+	float3 D[4] = {-(Tet.Row0.xyz + Tet.Row1.xyz + Tet.Row2.xyz), Tet.Row0.xyz, Tet.Row1.xyz, Tet.Row2.xyz};
+	float3 X0[4], X[4];
+	float W[4];
+	[unroll] for (uint K=0; K<4; ++K)
+	{
+		uint Node = Tet.Nodes[K], P = Node % NumParticles;
+		uint Layer = Node / NumParticles;
+		if (Layer == 0) X[K] = Positions[P].xyz;
+		else if (Layer == 1) X[K] = SoftInterior[P].xyz;
+		else X[K] = Anchor(P) + BackingOffset(P);
+		X0[K] = X[K];
+		W[K] = 0;
+		if (Layer < 2) W[K] = max(SoftInvMass[Node], 0.0) * InvMass(P);
+	}
+	float2 Material = SoftMaterials[Meta[Representative].y].xy;
+	float BulkRatio = Material.y / Material.x;
+	float Dt = FrameStep / GroupParams(Representative).w;
+	float Volume = Tet.Row0.w;
+	float2 Old = ContactIteration == 0 ? 0 : SoftLambdas[Index];
+	float2 NextLambda = Old;
+
+	{
+		float3 F0=0, F1=0, F2=0;
+		[unroll] for (uint J=1; J<4; ++J)
+		{
+			float3 Edge = X[J] - X[0];
+			F0 += Edge*D[J].x; F1 += Edge*D[J].y; F2 += Edge*D[J].z;
+		}
+		float3 H0=cross(F1,F2), H1=cross(F2,F0), H2=cross(F0,F1);
+		float JminusOne = dot(F0,H0) - 1.0;
+		float I1 = dot(F0,F0) + dot(F1,F1) + dot(F2,F2);
+		float ShapeRatio = min(BulkRatio, 4.0 / 3.0);
+		float EnergyD = max(0.0, I1 - 3.0 - 2.0 * JminusOne + ShapeRatio * JminusOne * JminusOne);
+		float CD = sqrt(EnergyD);
+		if (CD >= 1.e-4)
+		{
+			float PressureD = ShapeRatio * JminusOne - 1.0;
+			float3 P0 = F0 + PressureD * H0, P1 = F1 + PressureD * H1, P2 = F2 + PressureD * H2;
+			float AlphaD = rcp(Material.x * Dt * Dt * Volume);
+			float3 GradD[4];
+			float DenomD = AlphaD;
+			[unroll] for (uint J=0; J<4; ++J)
+			{
+				GradD[J] = (P0*D[J].x + P1*D[J].y + P2*D[J].z) / CD;
+				DenomD += W[J] * dot(GradD[J], GradD[J]);
+			}
+			float DeltaD = (-CD - AlphaD * Old.x) / DenomD;
+			NextLambda.x = Old.x + DeltaD;
+			[unroll] for (uint J=0; J<4; ++J)
+				if (W[J] > 0) X[J] += W[J] * (GradD[J] * DeltaD);
+		}
+		else NextLambda.x = 0;
+	}
+
+	float ExtraBulk = Material.y - Material.x * (4.0 / 3.0);
+	if (ExtraBulk > 0.0)
+	{
+		float3 F0=0, F1=0, F2=0;
+		[unroll] for (uint J=1; J<4; ++J)
+		{
+			float3 Edge = X[J] - X[0];
+			F0 += Edge*D[J].x; F1 += Edge*D[J].y; F2 += Edge*D[J].z;
+		}
+		float3 H0=cross(F1,F2), H1=cross(F2,F0), H2=cross(F0,F1);
+		float CH = dot(F0,H0) - 1.0;
+		float AlphaH = rcp(ExtraBulk * Dt * Dt * Volume);
+		float3 GradH[4];
+		float DenomH = AlphaH;
+		[unroll] for (uint J=0; J<4; ++J)
+		{
+			GradH[J] = H0*D[J].x + H1*D[J].y + H2*D[J].z;
+			DenomH += W[J] * dot(GradH[J], GradH[J]);
+		}
+		if (DenomH > 1.e-12 && (abs(CH) >= 1.e-5 || Old.y != 0.0))
+		{
+			float DeltaH = (-CH - AlphaH * Old.y) / DenomH;
+			NextLambda.y = Old.y + DeltaH;
+			[unroll] for (uint J=0; J<4; ++J)
+				if (W[J] > 0) X[J] += W[J] * (GradH[J] * DeltaH);
+		}
+	}
+	else NextLambda.y = 0;
+
+	SoftLambdas[Index] = NextLambda;
+	[unroll] for (uint J=0; J<4; ++J)
+	{
+		if (W[J] <= 0) continue;
+		uint Node = Tet.Nodes[J];
+#if CJ_PASS == 58
+		SoftDeltas[4*Index+J] = float4(X[J] - X0[J], 0);
+#else
+		float4 Updated = float4(X[J], 1);
+		if (Node < NumParticles) Positions[Node] = Updated;
+		else SoftInterior[Node-NumParticles] = Updated;
+#endif
+	}
+}

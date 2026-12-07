@@ -126,6 +126,11 @@ RWStructuredBuffer<float4> PreviousOffsets;
 float InterpolationAlpha;
 StructuredBuffer<int2> Tethers;
 StructuredBuffer<float> PinDistances;
+StructuredBuffer<float> SoftInvMass;
+uint HasSoftContacts;
+uint UseGroupBounds;
+StructuredBuffer<uint> GroupBoundsIn;
+RWStructuredBuffer<uint> GroupBoundsOut;
 StructuredBuffer<float> CapsuleMargins;
 StructuredBuffer<float> TetherSlack;
 StructuredBuffer<float4> Springs; // local edge stiffness, skin spring at mask 0 and 1, packed iteration counts
@@ -167,9 +172,15 @@ float4 ParticleSkin(uint P)
 	return float4(W.x * SkinPositions[V.x].xyz + W.y * SkinPositions[V.y].xyz + W.z * SkinPositions[V.z].xyz, 1);
 }
 float Mask(uint P) { return asfloat(Meta[P].z); }
+uint HasTipVariation;
+StructuredBuffer<float4> VariationGroups;
+RWStructuredBuffer<float> OutTipStrength;
+StructuredBuffer<float> TipStrength;
+
 float SkinStrengthAtMask(uint P, float Weight)
 {
 	float2 Range = Springs[Meta[P].y].yz;
+	if (HasTipVariation != 0) Range.y = TipStrength[P];
 	return lerp(Range.x, Range.y, saturate(Weight));
 }
 float SkinStrength(uint P) { return SkinStrengthAtMask(P, Mask(P)); }
@@ -322,6 +333,28 @@ float3 SimPreviousPosition(uint V)
 	return SimPosition(V);
 }
 bool ClothFace(uint4 F) { return F.w >= 1 && F.w <= GroupCount; }
+uint FloatToSortableUint(float V)
+{
+	uint U = asuint(V);
+	return (U & 0x80000000u) != 0 ? ~U : (U | 0x80000000u);
+}
+float SortableUintToFloat(uint U)
+{
+	return asfloat((U & 0x80000000u) != 0 ? (U & 0x7fffffffu) : ~U);
+}
+bool GroupOverlapsBox(uint G, float3 Lo, float3 Hi)
+{
+	uint Base = 6 * G;
+	uint HX = GroupBoundsIn[Base + 3];
+	if (HX == 0) return false;
+	float3 GLo = float3(SortableUintToFloat(~GroupBoundsIn[Base + 0]),
+		SortableUintToFloat(~GroupBoundsIn[Base + 1]),
+		SortableUintToFloat(~GroupBoundsIn[Base + 2]));
+	float3 GHi = float3(SortableUintToFloat(HX),
+		SortableUintToFloat(GroupBoundsIn[Base + 4]),
+		SortableUintToFloat(GroupBoundsIn[Base + 5]));
+	return all(Hi >= GLo) && all(Lo <= GHi);
+}
 uint CellHash(int3 Cell, uint Level)
 {
 	uint3 C = asuint(Cell);
@@ -569,8 +602,16 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 }
 #endif
 
+#include "/Plugin/Chiffon/Private/ChiffonSoftBody.ush"
+
+#if CJ_PASS == 60
+groupshared uint SharedBoundsGroup[2];
+groupshared uint3 SharedBoundsLo[CHIFFON_THREAD_GROUP_SIZE];
+groupshared uint3 SharedBoundsHi[CHIFFON_THREAD_GROUP_SIZE];
+#endif
+
 [numthreads(CHIFFON_THREAD_GROUP_SIZE, 1, 1)]
-void MainCS(uint3 ThreadId : SV_DispatchThreadID)
+void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupIndex)
 {
 	uint I = ThreadId.x + ThreadId.y * DispatchStride;
 #if CJ_PASS == 10 || CJ_PASS == 11 || CJ_PASS == 19 || CJ_PASS == 20
@@ -579,7 +620,126 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	I = CollisionWork[RangeStart + I];
 #endif
 #endif
-#if CJ_PASS == 0 // Gather representative skin targets. Initialize Verlet history once.
+#if CJ_PASS == 60
+	bool Valid = I < NumParticles;
+	uint G = Valid ? Meta[I].y : 0u;
+	uint3 EncLo = 0u, EncHi = 0u;
+	if (Valid)
+	{
+		float3 X1 = Positions[I].xyz;
+		float3 X0 = Active(I) ? PreviousPositions[I].xyz : X1;
+		float3 Lo = min(X0, X1), Hi = max(X0, X1);
+		EncLo = uint3(~FloatToSortableUint(Lo.x), ~FloatToSortableUint(Lo.y), ~FloatToSortableUint(Lo.z));
+		EncHi = uint3(FloatToSortableUint(Hi.x), FloatToSortableUint(Hi.y), FloatToSortableUint(Hi.z));
+	}
+	if (GroupIndex == 0)
+	{
+		SharedBoundsGroup[0] = 0xffffffffu;
+		SharedBoundsGroup[1] = 0u;
+	}
+	SharedBoundsLo[GroupIndex] = EncLo;
+	SharedBoundsHi[GroupIndex] = EncHi;
+	GroupMemoryBarrierWithGroupSync();
+	if (Valid)
+	{
+		InterlockedMin(SharedBoundsGroup[0], G);
+		InterlockedMax(SharedBoundsGroup[1], G);
+	}
+	GroupMemoryBarrierWithGroupSync();
+	if (SharedBoundsGroup[0] <= SharedBoundsGroup[1])
+	{
+		if (SharedBoundsGroup[0] == SharedBoundsGroup[1])
+		{
+			[unroll] for (uint Stride = CHIFFON_THREAD_GROUP_SIZE / 2; Stride > 0; Stride >>= 1)
+			{
+				if (GroupIndex < Stride)
+				{
+					SharedBoundsLo[GroupIndex] = max(SharedBoundsLo[GroupIndex], SharedBoundsLo[GroupIndex + Stride]);
+					SharedBoundsHi[GroupIndex] = max(SharedBoundsHi[GroupIndex], SharedBoundsHi[GroupIndex + Stride]);
+				}
+				GroupMemoryBarrierWithGroupSync();
+			}
+			if (GroupIndex == 0)
+			{
+				uint Base = 6 * SharedBoundsGroup[0];
+				InterlockedMax(GroupBoundsOut[Base + 0], SharedBoundsLo[0].x);
+				InterlockedMax(GroupBoundsOut[Base + 1], SharedBoundsLo[0].y);
+				InterlockedMax(GroupBoundsOut[Base + 2], SharedBoundsLo[0].z);
+				InterlockedMax(GroupBoundsOut[Base + 3], SharedBoundsHi[0].x);
+				InterlockedMax(GroupBoundsOut[Base + 4], SharedBoundsHi[0].y);
+				InterlockedMax(GroupBoundsOut[Base + 5], SharedBoundsHi[0].z);
+			}
+		}
+		else if (Valid)
+		{
+			uint Base = 6 * G;
+			InterlockedMax(GroupBoundsOut[Base + 0], EncLo.x);
+			InterlockedMax(GroupBoundsOut[Base + 1], EncLo.y);
+			InterlockedMax(GroupBoundsOut[Base + 2], EncLo.z);
+			InterlockedMax(GroupBoundsOut[Base + 3], EncHi.x);
+			InterlockedMax(GroupBoundsOut[Base + 4], EncHi.y);
+			InterlockedMax(GroupBoundsOut[Base + 5], EncHi.z);
+		}
+	}
+#elif CJ_PASS == 52
+	if (I < RangeCount) PrepareSoftBody(SoftParticles[I]);
+#elif CJ_PASS == 53
+	if (I < RangeCount) IntegrateSoftBody(SoftParticles[I]);
+#elif CJ_PASS == 58
+	if (I < RangeCount) SolveSoftTet(I);
+#elif CJ_PASS == 59
+	if (I >= RangeCount) return;
+	uint Half = RangeCount >> 1;
+	uint P = SoftParticles[I < Half ? I : I - Half];
+	if (!Active(P)) return;
+	uint Node = I < Half ? P : P + NumParticles;
+	uint2 Span = SoftNodeRanges[Node];
+	if (Span.y == 0) return;
+	float3 Sum = 0;
+	for (uint K=0; K<Span.y; ++K) Sum += SoftDeltas[SoftNodeCorners[Span.x+K]].xyz;
+	float3 Correction = Sum / Span.y;
+	if (I < Half) Positions[P].xyz += Correction;
+	else SoftInterior[P].xyz += Correction;
+#elif CJ_PASS == 56
+	if (I < RangeCount) BoundSoftVolume(I);
+#elif CJ_PASS == 57
+	if (I >= RangeCount) return;
+	uint P = SoftParticles[I];
+	if (!Active(P)) return;
+	float Fraction = asfloat(SoftSafeFraction[SoftLocalLimit != 0 ? P : Meta[P].y]);
+	float3 Base = Anchor(P);
+	float3 Mid = Base + BackingOffset(P) * .5;
+	if (Fraction < 1)
+	{
+		Positions[P].xyz = lerp(Base, Positions[P].xyz, Fraction);
+		SoftInterior[P].xyz = lerp(Mid, SoftInterior[P].xyz, Fraction);
+	}
+	if (InvMass(P) > 0) SoftInterior[P].xyz = ProjectPin(P, SoftInterior[P].xyz, Mid);
+	else SoftInterior[P].xyz = Mid;
+#elif CJ_PASS == 55
+	if (I >= RangeCount) return;
+	uint P = SoftParticles[I];
+	if (InvMass(P) == 0) return;
+	float4 Shift = float4(ComponentDelta * MotionGroups[Meta[P].y].x, 0);
+	SoftInterior[P] -= Shift;
+	SoftPrevious[P] -= Shift;
+#elif CJ_PASS == 54
+	if (I < RangeCount) SolveSoftTet(RangeStart + I);
+#elif CJ_PASS == 51 // Sample the free-tip skin spring in reference-mesh space.
+	if (I >= NumParticles) return;
+	uint Group = Meta[I].y;
+	float4 V = VariationGroups[Group];
+	float2 Range = Springs[Group].yz;
+	float Tip = Range.y;
+	if (V.x > 0)
+	{
+		float3 P = RestPositions[I] * V.y;
+		float Wave = .6 * sin(6.2831853 * (dot(P, float3(.8,.48,.36)) + V.z))
+			+ .4 * sin(6.2831853 * (dot(P, float3(-.36,.8,-.48)) + V.w + .23));
+		Tip = clamp(Tip + V.x * Wave, 0, Range.x);
+	}
+	OutTipStrength[I] = Tip;
+#elif CJ_PASS == 0 // Gather representative skin targets. Initialize Verlet history once.
 	if (I >= NumParticles) return;
 	float4 Target = ParticleSkin(I);
 	Targets[I] = Target;
@@ -972,6 +1132,17 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 		float3 OA=SimPreviousPosition(F.x),OB=SimPreviousPosition(F.y),OC=SimPreviousPosition(F.z);
 		Lo=min(Lo,min(OA,min(OB,OC))-HashPad); Hi=max(Hi,max(OA,max(OB,OC))+HashPad);
 	}
+	if (UseGroupBounds != 0 && ClothFace(F))
+	{
+		bool OverlapsReceiver = false;
+		for (uint G = 0; G < GroupCount; ++G)
+			if (CollisionRules[G * (GroupCount + 2) + F.w] != 0 && GroupOverlapsBox(G, Lo, Hi))
+			{
+				OverlapsReceiver = true;
+				break;
+			}
+		if (!OverlapsReceiver) return;
+	}
 	float3 Extent=Hi-Lo;
 	uint Level=(uint)clamp(ceil(log2(max(1.,max(Extent.x,max(Extent.y,Extent.z))/1.))),0.,15.);
 	if (HashSlotShift == 3) InterlockedAnd(Heads[HashMask+1], ~(1u<<Level));
@@ -1024,6 +1195,13 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID)
 	Positions[I]=float4(ProjectPin(I,Center+OldPositions[Old].xyz-Base,Center),1);
 	PreviousPositions[I]=float4(ProjectPin(I,Center+OldPrevious[Old].xyz-Base,Center),1);
 	PreviousOffsets[I]=float4(Positions[I].xyz-Center,0);
+	if (HasSoftContacts != 0 && SoftInvMass[I] > 0)
+	{
+		float3 MidCenter = Center + SoftOffsets[I].xyz * 0.5;
+		float3 OldMidBase = Base + OldSoftOffsets[Old].xyz * 0.5;
+		SoftInterior[I] = float4(ProjectPin(I, MidCenter + OldSoftInterior[Old].xyz - OldMidBase, MidCenter), 1);
+		SoftPrevious[I] = float4(ProjectPin(I, MidCenter + OldSoftPrevious[Old].xyz - OldMidBase, MidCenter), 1);
+	}
 #elif CJ_PASS == 13
 	if(I>=RangeCount) return;
 	int2 Range=BodyRanges[I]; float4 Rest=BodyRest[I]; float3 X=0;

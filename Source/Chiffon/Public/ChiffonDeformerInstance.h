@@ -71,6 +71,7 @@ public:
 
 #if WITH_EDITOR
 	/** Opt in to asynchronous snapshots of the displayed vertices for viewport hit testing. */
+	void SetPreviewPress(int32 Group, const FVector4f& Sphere);
 	void SetPreviewGrabPickingEnabled(bool bEnabled);
 	bool GetPreviewGrabPositions(int32 LOD, TArray<FVector3f>& OutComponentRenderPositions) const;
 	/** The transient grab is local to this preview instance. INDEX_NONE releases it. */
@@ -112,6 +113,8 @@ private:
 	FVector3f GrabTarget = FVector3f::ZeroVector;
 	TSharedPtr<const TArray<FChiffonPreviewGrabPoint>> GrabNeighbors, SnapshotGrabNeighbors;
 	uint64 GrabSnapshotFrame = MAX_uint64;
+	int32 PressGroup = INDEX_NONE, SnapshotPressGroup = INDEX_NONE;
+	FVector4f PressSphere = FVector4f(0,0,0,0), SnapshotPressSphere = FVector4f(0,0,0,0);
 	int32 SnapshotGrabParticle = INDEX_NONE;
 	FVector3f SnapshotGrabTarget = FVector3f::ZeroVector;
 	void CapturePreviewGrab(struct FChiffonFrame& Frame);

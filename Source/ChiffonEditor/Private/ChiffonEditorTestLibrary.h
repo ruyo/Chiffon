@@ -16,6 +16,9 @@ public:
 	/** Saves the preview viewport of the open editor of Deformer as PNG (View: 0 model, 1 final mask, 2 presets, 3 painted, 4 simulated, 5 skin weight). */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool CapturePreview(UChiffonDeformer* Deformer, int32 View, const FString& Path, FString& Info);
+	/** Returns the latest completed GPU surface sample in component space. Poll until ready; pass no vertices to release the readback. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
+	static TArray<FVector> SamplePreviewSurface(UChiffonDeformer* Deformer, int32 LOD, const TArray<int32>& Vertices);
 	/** Dispatches a passive mouse move and cursor query in the preview at normalized viewport coordinates. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool MovePreviewPointer(UChiffonDeformer* Deformer, FVector2D Position);

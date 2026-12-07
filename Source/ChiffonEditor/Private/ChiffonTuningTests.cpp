@@ -68,10 +68,18 @@ bool FChiffonTuningPresetTest::RunTest(const FString& Parameters)
 	FChiffonTuningPreset Custom = Presets[1].Value;
 	Custom.ShapeIterations = 8; Custom.SkinPositionIterations = 0;
 	Custom.WindResponse = 1.75f;
+	Custom.bEnableTipVariation = true;
+	Custom.TipVariationAmplitude = .2f;
+	Custom.TipVariationTimeScale = .7f;
+	Custom.TipVariationSpatialScale = 17.f;
 	Custom.Gravity = FVector(4, 5, 6); Custom.Substeps = 32;
 	UChiffonCookLibrary::ApplyTuningPreset(*Setting, Custom);
 	TestEqual(TEXT("Custom shape iterations"), Setting->ShapeIterations, 8);
 	TestEqual(TEXT("Custom skin iterations"), Setting->SkinPositionIterations, 0);
+	TestTrue(TEXT("Preset enables tip variation"), Setting->bEnableTipVariation);
+	TestEqual(TEXT("Variation amplitude"), Setting->TipVariationAmplitude, Custom.TipVariationAmplitude);
+	TestEqual(TEXT("Variation time scale"), Setting->TipVariationTimeScale, Custom.TipVariationTimeScale);
+	TestEqual(TEXT("Variation spatial scale"), Setting->TipVariationSpatialScale, Custom.TipVariationSpatialScale);
 	TestEqual(TEXT("Preset restores wind response"), Setting->WindResponse, Custom.WindResponse);
 	TestTrue(TEXT("Custom gravity is applied"), Setting->Gravity.Equals(Custom.Gravity));
 	TestEqual(TEXT("Old preset substeps are limited to 16"), Setting->Substeps, 16);
@@ -118,6 +126,53 @@ bool FChiffonLightweightCardDetailsTest::RunTest(const FString& Parameters)
 			TestEqual(*Pair.Key.ToString(), Pair.Value->IsEnabled(), !bLightweight || BothModes.Contains(Pair.Key));
 		}
 	}
+	return !HasAnyErrors();
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSoftBodyCardDetailsTest, "Chiffon.Editor.SoftBodyCardDetails",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonSoftBodyCardDetailsTest::RunTest(const FString& Parameters)
+{
+	auto* Owner = NewObject<UChiffonDeformer>();
+	auto* Card = NewObject<UChiffonSetting>(Owner);
+	auto& Properties = FModuleManager::LoadModuleChecked<FPropertyEditorModule>(TEXT("PropertyEditor"));
+	auto Rows = Properties.CreatePropertyRowGenerator(FPropertyRowGeneratorArgs());
+	for (EChiffonCardMode Mode : {EChiffonCardMode::Simulate, EChiffonCardMode::SoftBody, EChiffonCardMode::Simulate})
+	{
+		Card->Mode = Mode;
+		Rows->SetObjects({Card});
+		TSet<FName> Visible;
+		auto Pending = Rows->GetRootTreeNodes();
+		while (!Pending.IsEmpty())
+		{
+			auto Node = Pending.Pop();
+			if (Node->GetNodeType() == EDetailNodeType::Item)
+			{
+				Visible.Add(Node->GetNodeName());
+			}
+			else
+			{
+				TArray<TSharedRef<IDetailTreeNode>> Children;
+				Node->GetChildren(Children);
+				Pending.Append(Children);
+			}
+		}
+		for (FName Field : {FName("Stiffness"), FName("BendStiffness"), FName("ShapeStiffness"), FName("ShapeIterations"),
+			FName("bUseTethers"), FName("MaxStretch"), FName("TetherAnchorMask")})
+			TestEqual(*Field.ToString(), Visible.Contains(Field), Mode == EChiffonCardMode::Simulate);
+		for (FName Field : {FName("SoftBodySoftness"), FName("VolumePreservation")})
+			TestEqual(*Field.ToString(), Visible.Contains(Field), Mode == EChiffonCardMode::SoftBody);
+		for (FName Field : {FName("Damping"), FName("MaxDistance"), FName("SkinPositionStiffness"), FName("Substeps"), FName("bPhysicsAssetCollision")})
+			TestTrue(*Field.ToString(), Visible.Contains(Field));
+	}
+	Card->Mode = EChiffonCardMode::SoftBody;
+	Card->ShapeIterations = 19;
+	Card->BendStiffness = 0.19f;
+	const auto& Preset = UChiffonCookLibrary::GetBuiltInTuningPresets()[0];
+	UChiffonCookLibrary::ApplyTuningPreset(*Card, Preset.Value);
+	TestEqual(TEXT("Soft body preset preserves hidden iterations"), Card->ShapeIterations, 19);
+	TestEqual(TEXT("Soft body preset preserves hidden bend"), Card->BendStiffness, 0.19f);
+	TestFalse(TEXT("Hidden cloth values do not make the soft body preset custom"),
+		UChiffonCookLibrary::FindMatchingTuningPreset(*Card).IsEmpty());
 	return !HasAnyErrors();
 }
 #endif

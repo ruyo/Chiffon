@@ -405,9 +405,16 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 		// Only cook inputs are baked into the cooked data; the other motion and collision values are read live.
 		if (Event.GetMemberPropertyName() == GET_MEMBER_NAME_CHECKED(UChiffonSetting, Mode))
 		{
-			RebuildCollisionGroups();
+			if (Object == Setting && SwingFilter != INDEX_NONE) SwingFilter = int32(Setting->Mode);
+			RefreshSwingList();
 			if (Object == Setting && Setting->IsFollower()) SetActiveTab(0);
-			if (TabDetails[0]) TabDetails[0]->ForceRefresh();
+			if (Object == Setting)
+			{
+				for (const auto& Details : TabDetails)
+				{
+					if (Details) Details->RequestForceRefresh();
+				}
+			}
 		}
 		const FProperty* Member = Event.MemberProperty;
 		if (!Member || FChiffonCooker::IsCookInput(Member))

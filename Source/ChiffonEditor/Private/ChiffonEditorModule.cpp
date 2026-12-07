@@ -94,27 +94,30 @@ private:
 				return;
 			}
 			const FAssetData Asset = Context->SelectedAssets[0];
-			InSection.AddSubMenu("CreateChiffonCloth", LOCTEXT("CreateChiffon", "Chiffon Cloth"),
-				LOCTEXT("CreateChiffonTip", "Creates a Chiffon Cloth asset for this mesh with a first swing, and opens it."),
+			InSection.AddSubMenu("CreateChiffonCloth", LOCTEXT("ChiffonSection", "Chiffon"),
+				LOCTEXT("CreateChiffonDeformerTip", "Create and open a Chiffon deformer for this mesh."),
 				FNewToolMenuDelegate::CreateLambda([Asset](UToolMenu* SubMenu)
 				{
-					FToolMenuSection& Kinds = SubMenu->AddSection("Kinds", LOCTEXT("ChiffonKinds", "First Swing"));
-					auto Add = [&Kinds, Asset](FName Name, const FText& Label, const FText& Tip, int32 Template)
+					FToolMenuSection& Kinds = SubMenu->AddSection("Kinds", StaticEnum<EChiffonCardMode>()->GetDisplayNameTextByValue(int64(EChiffonCardMode::Simulate)));
+					auto Add = [Asset](FToolMenuSection& Section, FName Name, const FText& Label, const FText& Tip, int32 Template, EChiffonCardMode Mode = EChiffonCardMode::Simulate)
 					{
-						Kinds.AddMenuEntry(Name, Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([Asset, Template]()
+						Section.AddMenuEntry(Name, Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([Asset, Template, Mode]()
 						{
-							SetUpMesh(Cast<USkeletalMesh>(Asset.GetAsset()), Template);
+							SetUpMesh(Cast<USkeletalMesh>(Asset.GetAsset()), Template, Mode);
 						})));
 					};
-					Add("Skirt", LOCTEXT("KindSkirt", "Skirt"), LOCTEXT("KindSkirtTip", "Pinned at the top, free from 60% of its height down."), int32(EChiffonMaskTemplate::Skirt));
-					Add("Long", LOCTEXT("KindLong", "Cape / Long Cloth"), LOCTEXT("KindLongTip", "Pinned only near the top."), int32(EChiffonMaskTemplate::LongCloth));
-					Add("Edges", LOCTEXT("KindEdges", "Frills / Free Edges"), LOCTEXT("KindEdgesTip", "Open edges are free; the inside is pinned."), int32(EChiffonMaskTemplate::FreeEdges));
-					Add("Empty", LOCTEXT("KindEmpty", "No Swing Yet"), LOCTEXT("KindEmptyTip", "Only the asset; add swings in the editor."), -2);
+					Add(Kinds, "Skirt", LOCTEXT("KindSkirt", "Skirt"), LOCTEXT("KindSkirtTip", "Pinned at the top, free from 60% of its height down."), int32(EChiffonMaskTemplate::Skirt));
+					Add(Kinds, "Long", LOCTEXT("KindLong", "Cape / Long Cloth"), LOCTEXT("KindLongTip", "Pinned only near the top."), int32(EChiffonMaskTemplate::LongCloth));
+					Add(Kinds, "Edges", LOCTEXT("KindEdges", "Frills / Free Edges"), LOCTEXT("KindEdgesTip", "Open edges are free; the inside is pinned."), int32(EChiffonMaskTemplate::FreeEdges));
+					FToolMenuSection& Soft = SubMenu->AddSection("SoftBody", StaticEnum<EChiffonCardMode>()->GetDisplayNameTextByValue(int64(EChiffonCardMode::SoftBody)));
+					Add(Soft, "NewSoftBody", LOCTEXT("NewSoftBody", "New Soft Body"), FText::GetEmpty(), INDEX_NONE, EChiffonCardMode::SoftBody);
+					FToolMenuSection& Empty = SubMenu->AddSection("Empty");
+					Add(Empty, "Empty", LOCTEXT("KindEmpty", "No Swing Yet"), LOCTEXT("KindEmptyTip", "Only the asset; add swings in the editor."), -2);
 				}));
 		}));
 	}
 
-	static void SetUpMesh(USkeletalMesh* Mesh, int32 Template)
+	static void SetUpMesh(USkeletalMesh* Mesh, int32 Template, EChiffonCardMode Mode)
 	{
 		if (!Mesh || !GEditor)
 		{
@@ -135,7 +138,7 @@ private:
 		IAssetEditorInstance* Instance = Editors->FindEditorForAsset(Deformer, false);
 		if (Template >= -1 && Instance && Instance->GetEditorName() == TEXT("ChiffonEditor"))
 		{
-			static_cast<FChiffonSettingEditor*>(Instance)->AddSwing(Template);
+			static_cast<FChiffonSettingEditor*>(Instance)->AddSwing(Template, Mode);
 		}
 		// The mesh asset is only changed when the user says so.
 		const FText Question = FText::Format(LOCTEXT("SetUpAssign",

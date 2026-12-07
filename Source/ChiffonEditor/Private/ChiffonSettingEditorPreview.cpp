@@ -146,6 +146,23 @@ void FChiffonSettingEditor::DragWindDirection(FIntPoint PixelDelta)
 	RedrawPreview();
 }
 
+bool FChiffonSettingEditor::CanPlaceSoftRegion() const
+{
+	return ActiveTab == 0 && View == EChiffonMaskView::Selection && Setting && Setting->Mode == EChiffonCardMode::SoftBody;
+}
+
+void FChiffonSettingEditor::PlaceSoftRegionAtHover()
+{
+	if (!bHover || !CanPlaceSoftRegion()) return;
+	const FScopedTransaction Tx(LOCTEXT("PlaceSoftRegion", "Place soft body region"));
+	Setting->Modify();
+	Setting->SoftRegionCenter = HoverPoint;
+	Setting->bLimitSoftRegion = true;
+	if (Setting->MaterialSlots.IsEmpty() && CookMesh.Vertices.IsValidIndex(HoverVertex))
+		Setting->MaterialSlots.Add(CookMesh.Vertices[HoverVertex].MaterialSlot);
+	Setting->PostEditChange();
+}
+
 void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 {
 	if (IsWindArrowVisible())
@@ -171,6 +188,46 @@ void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 			PDI->DrawLine(Foot, Tip, Guide, SDPG_Foreground, 1.f);
 		}
 		DrawDirectionalArrow(PDI, Arrow.ToMatrixNoScale(), FLinearColor(0.1f, 0.8f, 1.f), Length, Length * 0.16, SDPG_Foreground, 2.f);
+	}
+	if (CanPlaceSoftRegion() && Setting->bLimitSoftRegion)
+	{
+		if (Setting->bSoftCapsuleRegion)
+		{
+			const FVector Z = Setting->SoftCapsuleHalfAxis.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+			FVector X, Y;
+			Z.FindBestAxisVectors(X, Y);
+			DrawWireCapsule(PDI, Setting->SoftRegionCenter, X, Y, Z, FLinearColor::Yellow, Setting->SoftCapsuleRadius,
+				Setting->SoftCapsuleHalfAxis.Size() + Setting->SoftCapsuleRadius, 36, SDPG_Foreground);
+		}
+		else
+		{
+			const FTransform Region(FQuat::Identity, Setting->SoftRegionCenter, Setting->SoftRegionRadii);
+			DrawWireSphere(PDI, Region, FLinearColor::Yellow, 1, 36, SDPG_Foreground);
+		}
+	}
+	if (bCacheProblem && Cache && View == EChiffonMaskView::Selection)
+	{
+		const FIntVector Invalid = Cache->Data.SoftErrorVertices;
+		for (int32 K=0; K<3; ++K) if (CookMesh.Vertices.IsValidIndex(Invalid[K]))
+			PDI->DrawPoint(FVector(CookMesh.Vertices[Invalid[K]].Position), FLinearColor::Red, 12, SDPG_Foreground);
+	}
+	if (bShowSoftVolume && !bCacheProblem && bPreviewValid && Cache && Setting && Setting->Mode == EChiffonCardMode::SoftBody && View == EChiffonMaskView::Selection)
+	{
+		const auto& Data = Cache->Data;
+		const int32 Count = Data.Particles.Num();
+		for (const FChiffonTet& Tet : Data.SoftTets)
+		{
+			if (!Count || Data.Particles[Tet.Nodes.X % Count].Group != SelectedSwing) continue;
+			FVector Points[4];
+			const uint32 Nodes[] = {Tet.Nodes.X, Tet.Nodes.Y, Tet.Nodes.Z, Tet.Nodes.W};
+			for (int32 K = 0; K < 4; ++K)
+			{
+				const uint32 P = Nodes[K] % Count;
+				Points[K] = FVector(Data.Particles[P].Position + FVector3f(Data.SoftBacking[P]) * (0.5f * (Nodes[K] / Count)));
+			}
+			for (int32 K = 0; K < 4; ++K)
+				for (int32 J = 0; J < K; ++J) PDI->DrawLine(Points[J], Points[K], FLinearColor(0.1f,0.7f,1.f), SDPG_Foreground, 0.5f);
+		}
 	}
 	if (bPreviewValid && Setting && Setting->IsFollower() && View == EChiffonMaskView::Selection)
 	{

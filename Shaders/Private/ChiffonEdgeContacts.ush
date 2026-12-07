@@ -91,7 +91,7 @@ bool EvaluateEdgeContact(uint A,uint B,uint C,uint D,out float4 Weights,out floa
 	if (Swept)
 	{
 		uint4 P=uint4(A,B,C,D); float SafeTime=max(0,TOI-1.e-5);
-		[unroll] for (uint K=0; K<4; ++K) if (ContactMass(P[K])>0) InterlockedMin(ContactTimes[P[K]],asuint(SafeTime));
+		[unroll] for (uint K=0; K<4; ++K) if ((K < 2 || ContactMovesTarget(P.x,P.z)) && ContactMass(P[K])>0) InterlockedMin(ContactTimes[P[K]],asuint(SafeTime));
 		if (CountContacts) { InterlockedAdd(ContactTotals[11],1); if (Conservative) InterlockedAdd(ContactTotals[9],1); }
 	}
 	return true;
@@ -170,7 +170,7 @@ void BuildEdgeContacts(uint I)
 		uint Slot=K*NumQueryEdges+I; uint4 P=Chosen[K];
 		if (P.x==0xffffffffu) continue;
 		EdgeContactParticles[Slot]=P; EdgeContactWeights[Slot]=Weights[K]; EdgeContactPlanes[Slot]=Planes[K]; EdgeContactLambdas[Slot]=0;
-		[unroll] for (uint J=0; J<4; ++J) if (ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
+		[unroll] for (uint J=0; J<4; ++J) if ((J < 2 || ContactMovesTarget(P.x,P.z)) && ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
 		if (CountContacts) InterlockedAdd(ContactTotals[10],1);
 	}
 }
@@ -217,7 +217,7 @@ void BuildParallelEdgeContacts(uint I,uint Lane)
 		EvaluateEdgeContact(Source.x,Source.y,Target.x,Target.y,W,Plane,Score);
 		uint Slot=Lane*NumQueryEdges+I; uint4 P=uint4(Source,Target);
 		EdgeContactParticles[Slot]=P; EdgeContactWeights[Slot]=W; EdgeContactPlanes[Slot]=Plane; EdgeContactLambdas[Slot]=0;
-		[unroll] for (uint J=0; J<4; ++J) if (ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
+		[unroll] for (uint J=0; J<4; ++J) if ((J < 2 || ContactMovesTarget(P.x,P.z)) && ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
 		if (CountContacts) InterlockedAdd(ContactTotals[10],1);
 	}
 }
@@ -228,12 +228,14 @@ void SolveEdgeContact(uint Slot)
 	uint4 P=EdgeContactParticles[Slot]; if (P.x==0xffffffffu) return;
 	float4 W=EdgeContactWeights[Slot], Plane=EdgeContactPlanes[Slot];
 	float4 Mass=float4(ContactMass(P.x),ContactMass(P.y),ContactMass(P.z),ContactMass(P.w));
+	if (!ContactMovesTarget(P.x,P.z)) Mass.zw = 0;
 	float3 Relative=Positions[P.x].xyz*W.x+Positions[P.y].xyz*W.y+Positions[P.z].xyz*W.z+Positions[P.w].xyz*W.w;
 	float C=dot(Relative,Plane.xyz)-Plane.w;
 	float Dt=FrameStep/GroupParams(P.x).w, Alpha=1.e-7/(Dt*Dt);
 	float Old=EdgeContactLambdas[Slot];
 	float Delta=max(0.,Old+(-C-Alpha*Old)/max(dot(Mass,W*W)+Alpha,1.e-8))-Old;
-	uint Degree=max(max(ContactDegrees[P.x],ContactDegrees[P.y]),max(ContactDegrees[P.z],ContactDegrees[P.w]));
+	uint Degree=max(ContactDegrees[P.x],ContactDegrees[P.y]);
+	if (ContactMovesTarget(P.x,P.z)) Degree=max(Degree,max(ContactDegrees[P.z],ContactDegrees[P.w]));
 	Delta*=0.9/max(1u,Degree); EdgeContactLambdas[Slot]=Old+Delta;
 	[unroll] for (uint K=0; K<4; ++K) if (Mass[K]>0) AccumulateContact(P[K],Plane.xyz*(Mass[K]*W[K]*Delta));
 }
