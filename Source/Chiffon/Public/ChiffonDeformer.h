@@ -120,6 +120,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", AdvancedDisplay, meta=(DisplayName="Use Colored Solver", ToolTip="Gauss-Seidel by constraint colors (converges faster) instead of Jacobi (fewer dispatches)."))
 	bool bUseColoredSolver = false;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", AdvancedDisplay, meta=(DisplayName="Use Colored Soft Body Solver", ToolTip="Solve soft-body prisms by conflict-free colors (Gauss-Seidel across each column and across the surface) so forces cross the part in fewer iterations, even when cloth uses Jacobi."))
+	bool bUseColoredSoftBodySolver = true;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", AdvancedDisplay, meta=(DisplayName="Large Edge Candidate Lists",
 		ToolTip="Edge Contacts: an edge with more than 64 nearby edges borrows a list of up to 256 from a shared pool, instead of falling back to the slow complete search. Same result, faster in crowded places (skirts, folds). Uses a little more GPU memory (under 1 MB for 1,000 particles)."))
 	bool bLargeEdgeCandidateLists = true;

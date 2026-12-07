@@ -16,6 +16,14 @@ enum class EChiffonCardMode : uint8
 };
 
 UENUM(BlueprintType)
+enum class EChiffonSoftBacking : uint8
+{
+	RootPlane UMETA(DisplayName="Root Plane", ToolTip="Project the backing onto the base plane of each connected piece (for example the rib cage behind the chest). Thicker at the center so the whole volume swings together."),
+	BoneAxis UMETA(DisplayName="Bone Axis", ToolTip="Project the backing radially inward toward the central bone segment (for example upper arms, thighs, tails)."),
+	SurfaceDepth UMETA(DisplayName="Uniform Depth", ToolTip="Place the backing at a uniform Soft Body Depth behind every surface vertex.")
+};
+
+UENUM(BlueprintType)
 enum class EChiffonSelection : uint8
 {
 	MaterialSections UMETA(DisplayName="Material Sections", ToolTip="Simulate every vertex of the listed material slots (all slots when the list is empty)."),
@@ -153,6 +161,9 @@ struct FChiffonTuningPreset
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", ToolTip="Negative keeps the current soft body volume preservation."))
 	float VolumePreservation = -1.f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", ToolTip="Negative keeps the current soft body cohesion."))
+	float SoftBodyViscosity = -1.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1"))
 	float Stiffness = 0.9f;
 
@@ -239,19 +250,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Region Radii (cm)", ClampMin="0.01", EditCondition="Mode == EChiffonCardMode::SoftBody && bLimitSoftRegion && !bSoftCapsuleRegion", EditConditionHides))
 	FVector SoftRegionRadii = FVector(10);
 
-	/** Depth from the visible surface to the bone-driven backing of the volume. */
+	/** How the attached backing surface is constructed behind the visible skin. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Backing Shape", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides, CookInput))
+	EChiffonSoftBacking SoftBackingMode = EChiffonSoftBacking::RootPlane;
+
+	/** Depth from the visible surface (or minimum embed depth at the base rim for Root Plane) to the bone-driven backing. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Soft Body Depth (cm)", ClampMin="0.05", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides, CookInput))
 	float SoftBodyDepth = 2.f;
 
-	/** Component-space inward direction. Zero follows local surface normals. */
+	/** Component-space inward direction. Zero follows local surface normals (or the piece average for Root Plane). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Backing Direction", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides, CookInput))
 	FVector SoftBackingDirection = FVector::ZeroVector;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
+		ToolTip="Logarithmic softness from firm muscle (0) to very soft tissue (1). Higher values lower the natural frequency for slower, larger swings."))
 	float SoftBodySoftness = 0.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides))
 	float VolumePreservation = 0.9f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Soft Body Cohesion", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
+		ToolTip="Damps relative velocity between neighboring tissue nodes so fine surface ripples disappear while whole-part swings continue freely."))
+	float SoftBodyViscosity = 0.4f;
 
 	bool IsFollower() const { return Mode == EChiffonCardMode::Follow; }
 	/** False for cards that own no particles: turned off, or following another card. */

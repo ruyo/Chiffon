@@ -45,6 +45,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	Frame.MeshPushOutIterations = FMath::Clamp(Deformer.MeshPushOutIterations, 0, 32);
 	Frame.bCoarseToFineStretch = Deformer.bCoarseToFineStretch;
 	Frame.bColored = Deformer.bUseColoredSolver;
+	Frame.bSoftColored = Deformer.bUseColoredSolver || Deformer.bUseColoredSoftBodySolver;
 	Frame.bLargeEdgeCandidateLists = Deformer.bLargeEdgeCandidateLists;
 	const USkeletalMesh* BodyMesh = nullptr;
 	for (const UChiffonCookCache* Cache : Deformer.CookCaches)
@@ -97,12 +98,16 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		const int32 Group = Frame.MotionGroups.Num();
 		if (Setting->IsSimulated() && Setting->Mode == EChiffonCardMode::SoftBody)
 		{
-			if (Frame.SoftMaterials.IsEmpty()) Frame.SoftMaterials.SetNumZeroed(GroupCount);
-			const float Mu = FMath::Lerp(200000.f, 500.f, FMath::Clamp(Setting->SoftBodySoftness, 0.f, 1.f));
-			const float BulkRatio = FMath::Exp2(1.f + 8.f * FMath::Clamp(Setting->VolumePreservation, 0.f, 1.f));
+			if (Frame.SoftMaterials.IsEmpty()) Frame.SoftMaterials.SetNumZeroed(GroupCount * 2);
+			const float Softness = FMath::Clamp(Setting->SoftBodySoftness, 0.f, 1.f);
+			// Logarithmic stiffness from 100,000 dyn/cm^2 (firm muscle) down to 100 dyn/cm^2 (very soft),
+			// placing 0.5 at ~3,162 dyn/cm^2 so parts swing coherently at a few Hz instead of vibrating at ~40 Hz.
+			const float Mu = 100000.f * FMath::Pow(100.f / 100000.f, Softness);
 			const float Preservation = FMath::Clamp(Setting->VolumePreservation, 0.f, 1.f);
-			Frame.SoftMaterials[Group] = FVector4f(Mu, Mu * BulkRatio,
+			const float BulkRatio = FMath::Exp2(1.f + 8.f * Preservation);
+			Frame.SoftMaterials[2 * Group] = FVector4f(Mu, Mu * BulkRatio,
 				FMath::Lerp(.05f, .92f, Preservation), FMath::Lerp(4.f, 1.08f, Preservation));
+			Frame.SoftMaterials[2 * Group + 1] = FVector4f(FMath::Clamp(Setting->SoftBodyViscosity, 0.f, 1.f), 0.f, 0.f, 0.f);
 			// A contact island shares particle state, so mixed cards run on the GPU together.
 			if (Frame.SolverMode == EChiffonSolverMode::CPUAsync) Frame.SolverMode = EChiffonSolverMode::GPUNormal;
 		}
@@ -243,7 +248,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			{
 				if (!Neighbors.IsValidIndex(Other) || G == Other || !Deformer.Settings[Other]->IsSimulated()) continue;
 				uint32& Rule = Frame.CollisionRules[G * (GroupCount + 2) + Other + 1];
-				if (!Rule || (Frame.SoftMaterials[G].X == 0 && Frame.SoftMaterials[Other].X == 0)) continue;
+				if (!Rule || (Frame.SoftMaterials[2 * G].X == 0 && Frame.SoftMaterials[2 * Other].X == 0)) continue;
 				if (!Frame.CollisionRules[Other * (GroupCount + 2) + G + 1]) Rule = 2;
 				Neighbors[G].AddUnique(Other);
 				Neighbors[Other].AddUnique(G);

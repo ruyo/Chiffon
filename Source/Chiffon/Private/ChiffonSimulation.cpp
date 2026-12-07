@@ -126,6 +126,7 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, SoftBoneRanges)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftBoneWeights)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftParticles)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftPrismTets)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, SoftNodeRanges)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftNodeCorners)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, SoftDeltas)
@@ -590,18 +591,22 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	};
 	FRDGBufferUAVRef SoftLocalFractions = nullptr, SoftGroupFractions = nullptr;
 	FRDGBufferRef SoftOffsetsBuffer = nullptr, PrevSoftOffsetsBuffer = nullptr;
-	const bool bSoftBody = !Data->SoftTets.IsEmpty() && Frame.SoftMaterials.Num() == Data->NumGroups;
+	const bool bSoftBody = !Data->SoftTets.IsEmpty() && Frame.SoftMaterials.Num() == Data->NumGroups * 2;
 	const uint32 NumSoftParticles = bSoftBody ? uint32(Data->SoftParticles.Num()) : 0u;
+	bool bHasSoftViscosity = false;
 	Common.HasSoftContacts = bSoftBody;
 	if (!bSoftBody) Common.SoftInvMass = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->PinDistances));
 	if (bSoftBody)
 	{
+		for (int32 G = 0; G < Data->NumGroups; ++G) bHasSoftViscosity |= Frame.SoftMaterials[2 * G + 1].X > 0.f;
 		Common.SoftBoneRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftBoneRanges));
 		Common.SoftBoneWeights = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftBoneWeights));
 		Common.SoftParticles = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftParticles));
+		Common.SoftPrismTets = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftPrismTets));
 		Common.SoftNodeRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftNodeRanges));
 		Common.SoftNodeCorners = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftNodeCorners));
-		Common.SoftDeltas = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, 4 * Data->SoftTets.Num()), TEXT("Chiffon.SoftDeltas")));
+		const int32 SoftDeltaCount = FMath::Max(4 * Data->SoftTets.Num(), 2 * int32(NumSoftParticles));
+		Common.SoftDeltas = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, FMath::Max(1, SoftDeltaCount)), TEXT("Chiffon.SoftDeltas")));
 		SoftGroupFractions = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, Data->NumGroups), TEXT("Chiffon.SoftGroupFractions")));
 		SoftLocalFractions = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, ParticleCount), TEXT("Chiffon.SoftLocalFractions")));
 		Common.SoftBoneCount = Frame.BoneRows.Num() / 3;
@@ -936,7 +941,9 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	const bool bProfileEdges = bEdgeManifold && Ticks > 0 &&
 		ChiffonDiagnostics::BeginEdgeProfile(State, Ticks, Ticks * MaxSubsteps, NumIterations * MeshSweeps, Common.EdgeLeafBase);
 #endif
-	const int32 Mode = CVarSolverMode.GetValueOnRenderThread(); const bool bColored = Mode < 0 ? Frame.bColored : Mode != 0;
+	const int32 Mode = CVarSolverMode.GetValueOnRenderThread();
+	const bool bColored = Mode < 0 ? Frame.bColored : Mode != 0;
+	const bool bSoftColored = Mode < 0 ? Frame.bSoftColored : bColored;
 	const FIntPoint SpringCounts = Frame.MaxSpringIterations(NumIterations);
 	const int32 ShapeIterations = SpringCounts.X, PoseIterations = SpringCounts.Y;
 	const int32 FirstRound = NumIterations - FMath::Max3(NumIterations, ShapeIterations, PoseIterations);
@@ -1034,7 +1041,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 #if PLATFORM_WINDOWS
 		if (ChiffonQueue::Recording())
 		{
-			static_assert(ChiffonPassCount == 61 && ThreadGroupSize == 64 && MaxEdgeCandidates == 256, "Update BuildQueueShaders.py for changed solver dimensions");
+			static_assert(ChiffonPassCount == 63 && ThreadGroupSize == 64 && MaxEdgeCandidates == 256, "Update BuildQueueShaders.py for changed solver dimensions");
 			const int32 Flags = (int32(Permutation.Get<FChiffonSimulationCS::FCompactCollision>()) << 0)
 				| (int32(Permutation.Get<FChiffonSimulationCS::FCandidateCache>()) << 1)
 				| (int32(Permutation.Get<FChiffonSimulationCS::FEarlyStiffness>()) << 2)
@@ -1226,17 +1233,17 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 					continue;
 				}
 				Common.ContactIteration = Iteration;
-				if (bSoftBody && !bColored)
+				if (bSoftBody && !bSoftColored)
 				{
 					Pass(ChiffonPass::SoftJacobi, Data->SoftTets.Num());
 					Pass(ChiffonPass::SoftGather, NumSoftParticles * 2);
 				}
 				else if (bSoftBody)
 				{
-					for (int32 Color = 0; Color + 1 < Data->SoftColorOffsets.Num(); ++Color)
+					for (int32 Color = 0; Color + 1 < Data->SoftPrismColorOffsets.Num(); ++Color)
 					{
-						const int32 Start = Data->SoftColorOffsets[Color];
-						Pass(ChiffonPass::SoftElastic, Data->SoftColorOffsets[Color + 1] - Start, Start);
+						const int32 Start = Data->SoftPrismColorOffsets[Color];
+						Pass(ChiffonPass::SoftElastic, Data->SoftPrismColorOffsets[Color + 1] - Start, Start);
 					}
 				}
 				if (bColored)
@@ -1332,6 +1339,11 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 					ChiffonQueue::Clear(GraphBuilder, Common.SoftSafeFraction, 0x3f800000u, PassFlags);
 					Pass(ChiffonPass::SoftVolumeBounds, Data->SoftTets.Num());
 					Pass(ChiffonPass::SoftVolumeLimit, NumSoftParticles);
+				}
+				if (bHasSoftViscosity)
+				{
+					Pass(ChiffonPass::SoftViscosity, NumSoftParticles);
+					Pass(ChiffonPass::SoftViscosityApply, NumSoftParticles);
 				}
 			}
 		}

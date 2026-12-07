@@ -453,7 +453,7 @@ void Skin(uint32 Base, uint32 Count, bool bWeight16, TConstArrayView<FRDGBufferR
 		Current->Buffers.Add(Solved, Current->Slot->Solved);
 	}
 	uint32 Params[] = {Base, Count, uint32(bWeight16)};
-	FMemory::Memcpy(Prepare(61), Params, sizeof(Params));
+	FMemory::Memcpy(Prepare(63), Params, sizeof(Params));
 	for (int32 I = 0; I < Inputs.Num(); ++I) SetView(Inputs[I], I, false, PF_Unknown);
 	SetView(Skin, 0, true, PF_Unknown);
 	SetView(Solved, 1, true, PF_R32_FLOAT);

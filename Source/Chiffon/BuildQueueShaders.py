@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(dir=output) as temp:
     (work / "Root.hlsl").write_text(f'#define ROOT "{root}"\n')
     subprocess.run([dxc, "-T", "rootsig_1_1", "-E", "ROOT", work / "Root.hlsl", "-Fo", work / "Root.bin"], check=True)
 
-    SKIN_PASS = 61
+    SKIN_PASS = 63
 
     def compile_shader(pair):
         p, bits = pair

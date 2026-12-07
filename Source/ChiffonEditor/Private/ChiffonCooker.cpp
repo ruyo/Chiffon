@@ -1504,6 +1504,7 @@ void UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting& Setting, const FChi
 	{
 		if (Preset.SoftBodySoftness >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodySoftness), Setting.SoftBodySoftness, FMath::Clamp(Preset.SoftBodySoftness, 0.f, 1.f));
 		if (Preset.VolumePreservation >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, VolumePreservation), Setting.VolumePreservation, FMath::Clamp(Preset.VolumePreservation, 0.f, 1.f));
+		if (Preset.SoftBodyViscosity >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodyViscosity), Setting.SoftBodyViscosity, FMath::Clamp(Preset.SoftBodyViscosity, 0.f, 1.f));
 	}
 	if (Preset.MaxDistance >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance), Setting.MaxDistance, Preset.MaxDistance);
 	if (Setting.Mode != EChiffonCardMode::SoftBody)
@@ -1548,6 +1549,7 @@ static FChiffonTuningPreset ReadCardTuning(const UChiffonSetting& Setting)
 	{
 		Values.SoftBodySoftness = Setting.SoftBodySoftness;
 		Values.VolumePreservation = Setting.VolumePreservation;
+		Values.SoftBodyViscosity = Setting.SoftBodyViscosity;
 	}
 	Values.Stiffness = Setting.Stiffness;
 	Values.BendStiffness = Setting.BendStiffness;
@@ -1606,6 +1608,7 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 		return (Preset.MaxDistance < 0 || FMath::IsNearlyEqual(Preset.MaxDistance, Current.MaxDistance, 1.e-3f))
 			&& (Preset.SoftBodySoftness < 0 || FMath::IsNearlyEqual(Preset.SoftBodySoftness, Current.SoftBodySoftness, 1.e-4f))
 			&& (Preset.VolumePreservation < 0 || FMath::IsNearlyEqual(Preset.VolumePreservation, Current.VolumePreservation, 1.e-4f))
+			&& (Preset.SoftBodyViscosity < 0 || FMath::IsNearlyEqual(Preset.SoftBodyViscosity, Current.SoftBodyViscosity, 1.e-4f))
 			&& (bSoftBody || (FMath::IsNearlyEqual(Preset.Stiffness, Current.Stiffness, 1.e-4f)
 				&& FMath::IsNearlyEqual(Preset.BendStiffness, Current.BendStiffness, 1.e-4f)
 				&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Current.ShapeStiffness, 1.e-4f)

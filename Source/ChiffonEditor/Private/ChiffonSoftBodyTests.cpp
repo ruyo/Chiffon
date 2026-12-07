@@ -44,6 +44,59 @@ bool FChiffonSoftCookTest::RunTest(const FString& Parameters)
 	Data = {};
 	if (!FChiffonCooker::Cook(Mesh, nullptr, {Card}, 0, Data, Error)) { AddError(Error); return false; }
 	TestTrue(TEXT("Cloth allocates no volumetric data"), Data.SoftTets.IsEmpty() && Data.SoftBacking.IsEmpty());
+
+	{
+		// RootPlane projects a protruding mound down to its rim base plane so the whole mound shares one deep volume.
+		FChiffonCookMesh Mound;
+		for (const FVector3f P : {FVector3f(0,0,0), FVector3f(4,0,0), FVector3f(4,4,0), FVector3f(0,4,0), FVector3f(2,2,3)})
+		{
+			auto& V = Mound.Vertices.AddDefaulted_GetRef();
+			V.Position = P;
+			V.Normal = FVector3f(0,0,1);
+		}
+		Mound.Triangles = {FIntVector(0,1,4), FIntVector(1,2,4), FIntVector(2,3,4), FIntVector(3,0,4)};
+		Card->Mode = EChiffonCardMode::SoftBody;
+		Card->SoftBackingMode = EChiffonSoftBacking::RootPlane;
+		Card->SoftBodyDepth = 2.f;
+		FChiffonCookedData PlaneData;
+		if (!FChiffonCooker::Cook(Mound, nullptr, {Card}, 0, PlaneData, Error)) { AddError(Error); return false; }
+		const int32 ApexParticle = PlaneData.RenderToParticle[4];
+		const int32 RimParticle = PlaneData.RenderToParticle[0];
+		const float ApexBackZ = PlaneData.Particles[ApexParticle].Position.Z + PlaneData.SoftBacking[ApexParticle].Z;
+		const float RimBackZ = PlaneData.Particles[RimParticle].Position.Z + PlaneData.SoftBacking[RimParticle].Z;
+		TestTrue(TEXT("RootPlane thickens mound center down to the rim plane"),
+			PlaneData.SoftBacking[ApexParticle].Z < -4.5f && FMath::IsNearlyEqual(ApexBackZ, RimBackZ, 1.e-3f));
+
+		// BoneAxis projects limb skin radially 80% of the way toward the central bone segment.
+		FChiffonCookMesh Limb;
+		Limb.BoneNames = {TEXT("UpperArm"), TEXT("ForeArm")};
+		Limb.BonePositions = {FVector3f(0,0,0), FVector3f(8,0,0)};
+		Limb.BoneParents = {INDEX_NONE, 0};
+		const float Angles[3] = {-30.f, 0.f, 30.f};
+		for (float X : {2.f, 6.f})
+		{
+			for (float Deg : Angles)
+			{
+				const float Rad = FMath::DegreesToRadians(Deg);
+				const FVector3f Radial(0.f, FMath::Sin(Rad), FMath::Cos(Rad));
+				auto& V = Limb.Vertices.AddDefaulted_GetRef();
+				V.Position = FVector3f(X, 0.f, 0.f) + Radial * 5.f;
+				V.Normal = Radial;
+				V.Weights = {{0, 1.f}};
+			}
+		}
+		Limb.Triangles = {
+			FIntVector(0,3,4), FIntVector(0,4,1),
+			FIntVector(1,4,5), FIntVector(1,5,2)
+		};
+		Card->SoftBackingMode = EChiffonSoftBacking::BoneAxis;
+		FChiffonCookedData LimbData;
+		if (!FChiffonCooker::Cook(Limb, nullptr, {Card}, 0, LimbData, Error)) { AddError(Error); return false; }
+		const int32 CenterLimb = LimbData.RenderToParticle[1];
+		TestTrue(TEXT("BoneAxis projects deep toward bone axis"),
+			FMath::IsNearlyEqual(FVector3f(LimbData.SoftBacking[CenterLimb]).Size(), 4.f, 0.15f)
+			&& LimbData.SoftBacking[CenterLimb].Z < -3.8f);
+	}
 	return true;
 }
 
@@ -368,8 +421,9 @@ bool FChiffonSoftRegionTest::RunTest(const FString& Parameters)
 	auto Preset = FChiffonTuningPreset();
 	Preset.SoftBodySoftness = .72f;
 	Preset.VolumePreservation = .85f;
+	Preset.SoftBodyViscosity = .65f;
 	UChiffonCookLibrary::ApplyTuningPreset(*Left,Preset);
-	TestTrue(TEXT("Material preset updates both soft body controls"),Left->SoftBodySoftness==.72f && Left->VolumePreservation==.85f);
+	TestTrue(TEXT("Material preset updates soft body controls"),Left->SoftBodySoftness==.72f && Left->VolumePreservation==.85f && Left->SoftBodyViscosity==.65f);
 	Left->bLimitSoftRegion = Right->bLimitSoftRegion = true;
 	Left->SoftRegionRadii = Right->SoftRegionRadii = FVector(4);
 	Left->SoftRegionCenter = FVector(0,-4,0);
@@ -696,6 +750,100 @@ bool FChiffonSoftMotionTest::RunTest(const FString& Parameters)
 			AddInfo(FString::Printf(TEXT("SoftMotion %s %s peakMedian=%.4f stopPeak=%.4f residual=%.4f minJ=%.4f cm"), *Asset->GetName(), *Card->SwingName, PeakMedian, StopPeak, Residual, MinJ));
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSoftWholeJiggleTest, "Chiffon.SoftBody.WholeJiggle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonSoftWholeJiggleTest::RunTest(const FString& Parameters)
+{
+	FChiffonCookMesh Mound;
+	constexpr int32 Grid = 5;
+	for (int32 Y = 0; Y < Grid; ++Y)
+	{
+		for (int32 X = 0; X < Grid; ++X)
+		{
+			const float FX = (X - 2) * 1.5f;
+			const float FY = (Y - 2) * 1.5f;
+			const float R2 = (FX * FX + FY * FY) / 9.f;
+			auto& V = Mound.Vertices.AddDefaulted_GetRef();
+			V.Position = FVector3f(FX, FY, 2.5f * FMath::Max(0.f, 1.f - R2));
+			V.Normal = FVector3f(0.f, 0.f, 1.f);
+			V.MaterialSlot = TEXT("Mound");
+		}
+	}
+	for (int32 Y = 0; Y + 1 < Grid; ++Y)
+	{
+		for (int32 X = 0; X + 1 < Grid; ++X)
+		{
+			const int32 A = Y * Grid + X;
+			Mound.Triangles.Emplace(A, A + 1, A + Grid + 1);
+			Mound.Triangles.Emplace(A, A + Grid + 1, A + Grid);
+		}
+	}
+
+	auto RunWithViscosity = [&](float Viscosity, TArray<FChiffonSoftTestReadback>& OutFrames)
+	{
+		auto* Asset = NewObject<UChiffonDeformer>();
+		Asset->SolverIterations = 4;
+		auto* Card = AddCard(*Asset, TEXT("Mound"), EChiffonCardMode::SoftBody);
+		Card->SoftBackingMode = EChiffonSoftBacking::RootPlane;
+		Card->SoftBodySoftness = 0.6f;
+		Card->SoftBodyViscosity = Viscosity;
+		Card->Damping = 0.05f;
+		auto& Rim = Card->MaskLayers.AddDefaulted_GetRef();
+		Rim.Source = EChiffonMaskSource::VertexColor;
+		Rim.Blend = EChiffonMaskBlend::Override;
+		for (int32 Y = 0; Y < Grid; ++Y)
+		{
+			for (int32 X = 0; X < Grid; ++X)
+			{
+				const bool bBorder = X == 0 || Y == 0 || X + 1 == Grid || Y + 1 == Grid;
+				Rim.PaintPositions.Add(Mound.Vertices[Y * Grid + X].Position);
+				Rim.PaintValues.Add(bBorder ? 0.f : 1.f);
+			}
+		}
+		FString Error;
+		if (!BakeFixture(*Asset, Mound, Error)) { AddError(Error); return false; }
+		auto Steps = StepsAtRest(Mound, 18);
+		// Induce a localized poke on one off-center vertex plus a whole-component drop so both ripple and whole-mound modes are excited.
+		for (int32 F = 2; F < 5; ++F)
+		{
+			Steps[F].PressGroup = 0;
+			Steps[F].Sphere = FVector4f(-1.5f, 0.f, Mound.Vertices[2 * Grid + 1].Position.Z + 0.55f, 0.95f);
+			Steps[F].ComponentLocation.Z = -1.2f * (F - 1);
+		}
+		for (int32 F = 5; F < Steps.Num(); ++F) Steps[F].ComponentLocation.Z = -3.6f;
+		return RunChiffonSoftBodyFixture(*Asset, *NewObject<USkeletalMeshComponent>(), Steps, OutFrames);
+	};
+
+	TArray<FChiffonSoftTestReadback> Unviscous, Viscous;
+	if (!RunWithViscosity(0.f, Unviscous) || !RunWithViscosity(0.75f, Viscous))
+	{
+		AddError(TEXT("WholeJiggle GPU readback failed"));
+		return false;
+	}
+	auto MeasureRoughness = [&](const TArray<FChiffonSoftTestReadback>& Samples, float& OutMinJ)
+	{
+		OutMinJ = 1.f;
+		float Roughness = 0.f;
+		for (int32 F = 6; F < Samples.Num(); ++F)
+		{
+			OutMinJ = FMath::Min(OutMinJ, Samples[F].MinJacobian);
+			const float DzLeft = Samples[F].Surface[2 * Grid + 1].Z - Mound.Vertices[2 * Grid + 1].Position.Z;
+			const float DzCenter = Samples[F].Surface[2 * Grid + 2].Z - Mound.Vertices[2 * Grid + 2].Position.Z;
+			const float DzRight = Samples[F].Surface[2 * Grid + 3].Z - Mound.Vertices[2 * Grid + 3].Position.Z;
+			Roughness += FMath::Abs((DzLeft - DzCenter) - (DzCenter - DzRight));
+		}
+		return Roughness;
+	};
+	float MinJ0 = 1.f, MinJ1 = 1.f;
+	const float Rough0 = MeasureRoughness(Unviscous, MinJ0);
+	const float Rough1 = MeasureRoughness(Viscous, MinJ1);
+	AddInfo(FString::Printf(TEXT("WholeJiggle ripple curvature sum: viscosity 0.0 -> %.4f (minJ %.4f), viscosity 0.75 -> %.4f (minJ %.4f)"),
+		Rough0, MinJ0, Rough1, MinJ1));
+	TestTrue(TEXT("Positive tetrahedral volume maintained"), MinJ0 > 0.f && MinJ1 > 0.f);
+	TestTrue(TEXT("Internal viscosity suppresses neighbor ripple roughness"), Rough1 < Rough0 * 0.85f);
 	return true;
 }
 #endif

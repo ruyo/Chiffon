@@ -724,7 +724,11 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	SoftInterior[P] -= Shift;
 	SoftPrevious[P] -= Shift;
 #elif CJ_PASS == 54
-	if (I < RangeCount) SolveSoftTet(RangeStart + I);
+	if (I < RangeCount) SolveSoftPrism(RangeStart + I);
+#elif CJ_PASS == 61
+	if (I < RangeCount) ComputeSoftViscosity(I);
+#elif CJ_PASS == 62
+	if (I < RangeCount) ApplySoftViscosity(I);
 #elif CJ_PASS == 51 // Sample the free-tip skin spring in reference-mesh space.
 	if (I >= NumParticles) return;
 	uint Group = Meta[I].y;

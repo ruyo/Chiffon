@@ -159,7 +159,7 @@ bool FChiffonSoftBodyCardDetailsTest::RunTest(const FString& Parameters)
 		for (FName Field : {FName("Stiffness"), FName("BendStiffness"), FName("ShapeStiffness"), FName("ShapeIterations"),
 			FName("bUseTethers"), FName("MaxStretch"), FName("TetherAnchorMask")})
 			TestEqual(*Field.ToString(), Visible.Contains(Field), Mode == EChiffonCardMode::Simulate);
-		for (FName Field : {FName("SoftBodySoftness"), FName("VolumePreservation")})
+		for (FName Field : {FName("SoftBodySoftness"), FName("VolumePreservation"), FName("SoftBodyViscosity")})
 			TestEqual(*Field.ToString(), Visible.Contains(Field), Mode == EChiffonCardMode::SoftBody);
 		for (FName Field : {FName("Damping"), FName("MaxDistance"), FName("SkinPositionStiffness"), FName("Substeps"), FName("bPhysicsAssetCollision")})
 			TestTrue(*Field.ToString(), Visible.Contains(Field));

@@ -57,6 +57,94 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 				auto& Range = Out->SoftNodeRanges[Node];
 				Out->SoftNodeCorners[Range.X + Range.Y++] = 4 * I + K;
 			}
+		// Group the 6 tetrahedra of each surface prism so one thread solves inner-to-outer along the column,
+		// cutting Gauss-Seidel color dispatches from ~6x vertex valence down to triangle vertex-conflict colors.
+		const int32 Count = Cook.Particles.Num();
+		struct FPrismBucket
+		{
+			TArray<int32, TInlineAllocator<4>> Columns;
+			TArray<uint32, TInlineAllocator<6>> Tets;
+			int32 DegreeSum = 0;
+		};
+		TMap<FIntVector4, TArray<uint32>> Grouped;
+		for (int32 I = 0; I < Cook.SoftTets.Num(); ++I)
+		{
+			const auto& Tet = Cook.SoftTets[I];
+			TArray<int32, TInlineAllocator<4>> Base;
+			for (uint32 Node : {Tet.Nodes.X, Tet.Nodes.Y, Tet.Nodes.Z, Tet.Nodes.W})
+				Base.AddUnique(int32(Node % uint32(Count)));
+			Base.Sort();
+			FIntVector4 Key(INDEX_NONE, INDEX_NONE, INDEX_NONE, INDEX_NONE);
+			for (int32 K = 0; K < Base.Num() && K < 4; ++K) Key[K] = Base[K];
+			Grouped.FindOrAdd(Key).Add(uint32(I));
+		}
+		TArray<FPrismBucket> Prisms;
+		TArray<int32> ColumnDegree;
+		ColumnDegree.Init(0, Count);
+		for (auto& Pair : Grouped)
+		{
+			// Solve inner (bone-attached Layer 2) tets before outer (visible Layer 0) tets within each prism.
+			Pair.Value.StableSort([&](uint32 A, uint32 B)
+			{
+				auto MaxLayer = [&](uint32 Index)
+				{
+					const auto& N = Cook.SoftTets[Index].Nodes;
+					return FMath::Max(FMath::Max(N.X, N.Y), FMath::Max(N.Z, N.W)) / uint32(Count);
+				};
+				return MaxLayer(A) > MaxLayer(B);
+			});
+			TArray<int32, TInlineAllocator<4>> Columns;
+			for (int32 K = 0; K < 4; ++K) if (Pair.Key[K] != INDEX_NONE) Columns.Add(Pair.Key[K]);
+			for (int32 Offset = 0; Offset < Pair.Value.Num(); Offset += 6)
+			{
+				auto& Prism = Prisms.AddDefaulted_GetRef();
+				Prism.Columns = Columns;
+				const int32 Take = FMath::Min(6, Pair.Value.Num() - Offset);
+				for (int32 K = 0; K < Take; ++K) Prism.Tets.Add(Pair.Value[Offset + K]);
+				for (int32 Col : Columns) ++ColumnDegree[Col];
+			}
+		}
+		for (auto& Prism : Prisms)
+			for (int32 Col : Prism.Columns) Prism.DegreeSum += ColumnDegree[Col];
+		Prisms.StableSort([](const FPrismBucket& A, const FPrismBucket& B) { return A.DegreeSum > B.DegreeSum; });
+		TArray<TArray<uint64, TInlineAllocator<1>>> UsedColors;
+		UsedColors.SetNum(Count);
+		TArray<TArray<int32>> ColorBuckets;
+		for (int32 PIdx = 0; PIdx < Prisms.Num(); ++PIdx)
+		{
+			const auto& Prism = Prisms[PIdx];
+			int32 Word = 0;
+			uint64 Taken = 0;
+			for (;; ++Word)
+			{
+				Taken = 0;
+				for (int32 Col : Prism.Columns) if (UsedColors[Col].IsValidIndex(Word)) Taken |= UsedColors[Col][Word];
+				if (Taken != MAX_uint64) break;
+			}
+			const int32 Bit = int32(FMath::CountTrailingZeros64(~Taken));
+			const int32 Color = Word * 64 + Bit;
+			if (ColorBuckets.Num() <= Color) ColorBuckets.SetNum(Color + 1);
+			ColorBuckets[Color].Add(PIdx);
+			for (int32 Col : Prism.Columns)
+			{
+				if (UsedColors[Col].Num() <= Word) UsedColors[Col].SetNumZeroed(Word + 1);
+				UsedColors[Col][Word] |= uint64(1) << Bit;
+			}
+		}
+		int32 PrismCursor = 0;
+		for (const auto& Bucket : ColorBuckets)
+		{
+			if (Bucket.IsEmpty()) continue;
+			Out->SoftPrismColorOffsets.Add(PrismCursor);
+			for (int32 PIdx : Bucket)
+			{
+				const auto& Tets = Prisms[PIdx].Tets;
+				for (int32 K = 0; K < 6; ++K)
+					Out->SoftPrismTets.Add(Tets.IsValidIndex(K) ? Tets[K] : MAX_uint32);
+				++PrismCursor;
+			}
+		}
+		Out->SoftPrismColorOffsets.Add(PrismCursor);
 	}
 	Out->SoftBacking = Cook.SoftBacking;
 	Out->SoftInvMass = Cook.SoftInvMass;

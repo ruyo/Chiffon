@@ -24,7 +24,7 @@ struct FChiffonGPUConstraint
 
 struct FChiffonStaticBuffers
 {
-	TRefCountPtr<FRDGPooledBuffer> SoftTets, SoftBacking, SoftInvMass, SoftParticles, SoftNodeRanges, SoftNodeCorners, SoftBoneRanges, SoftBoneWeights;
+	TRefCountPtr<FRDGPooledBuffer> SoftTets, SoftPrismTets, SoftBacking, SoftInvMass, SoftParticles, SoftNodeRanges, SoftNodeCorners, SoftBoneRanges, SoftBoneWeights;
 	TRefCountPtr<FRDGPooledBuffer> ShapeRanges, DistanceOnlyRanges, CoarseRanges, CoarseAdjacency;
 	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves, BorderEdgeIndices;
 	uint32 BorderEdgeCount = 0;
@@ -64,6 +64,8 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	TMap<FString, TArray<int32>> TransferFrom;
 	TArray<FChiffonTet> SoftTets;
 	TArray<int32> SoftColorOffsets;
+	TArray<uint32> SoftPrismTets;
+	TArray<int32> SoftPrismColorOffsets;
 	TArray<uint32> SoftParticles;
 	TArray<FUintVector2> SoftNodeRanges;
 	TArray<uint32> SoftNodeCorners;
@@ -95,7 +97,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 };
 
 /** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
-constexpr int32 ChiffonPassCount = 61;
+constexpr int32 ChiffonPassCount = 63;
 
 #if WITH_DEV_AUTOMATION_TESTS
 /** Optional per-dispatch timestamps; the diagnostic owns these until the GPU completes. */
@@ -158,6 +160,7 @@ struct FChiffonFrame
 	/** Solve the cooked bend constraints. False skips them and their colors (Lightweight Mode or the deformer's Bend Constraints off), which also allows the parallel CPU solve. */
 	bool bBendConstraints = true;
 	bool bColored = false;
+	bool bSoftColored = true;
 	/** Edge contact candidate lists of 256 instead of 64 per edge (fewer edges fall back to the serial search). */
 	bool bLargeEdgeCandidateLists = true;
 	TArray<FVector4f> Capsules;

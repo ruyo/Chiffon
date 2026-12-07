@@ -173,11 +173,13 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 									Other->Mode = EChiffonCardMode::SoftBody;
 									Other->SwingName = Setting->SwingName + TEXT(" (Mirror)");
 									Other->MaterialSlots = Setting->MaterialSlots;
+									Other->SoftBackingMode = Setting->SoftBackingMode;
 									Other->SoftBodyDepth = Setting->SoftBodyDepth;
 									Other->SoftBackingDirection = Setting->SoftBackingDirection;
 									Other->SoftBackingDirection[Axis] *= -1;
 									Other->SoftBodySoftness = Setting->SoftBodySoftness;
 									Other->VolumePreservation = Setting->VolumePreservation;
+									Other->SoftBodyViscosity = Setting->SoftBodyViscosity;
 									Other->Damping = Setting->Damping;
 									Other->bLimitSoftRegion = true;
 									Other->SoftRegionRadii = Setting->SoftRegionRadii;

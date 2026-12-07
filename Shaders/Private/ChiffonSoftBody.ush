@@ -21,18 +21,24 @@ uint SoftLocalLimit;
 StructuredBuffer<uint2> SoftBoneRanges;
 StructuredBuffer<uint> SoftBoneWeights;
 StructuredBuffer<uint> SoftParticles;
+StructuredBuffer<uint> SoftPrismTets;
 StructuredBuffer<uint2> SoftNodeRanges;
 StructuredBuffer<uint> SoftNodeCorners;
 RWStructuredBuffer<float4> SoftDeltas;
 RWStructuredBuffer<uint> SoftSafeFraction;
 
-float3 BackingOffset(uint P)
+float3 BackingOffsetAt(uint P, float SubFrac)
 {
-	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(P).w);
+	float Time = lerp(TickStartFrac, TickEndFrac, SubFrac);
 	float3 Prev = PreviousSoftOffsets[P].xyz, Cur = SoftOffsets[P].xyz;
 	float3 Blended = lerp(Prev, Cur, Time);
 	float Len = length(Blended);
 	return Len > 1.e-6 ? Blended * (lerp(length(Prev), length(Cur), Time) / Len) : Cur;
+}
+
+float3 BackingOffset(uint P)
+{
+	return BackingOffsetAt(P, float(Substep + 1) / GroupParams(P).w);
 }
 
 // The Jacobian determinant J(t) = det(F(t)) between the skinned and solved poses is a cubic.
@@ -65,7 +71,7 @@ void BoundSoftVolume(uint I)
 	float3 H0=cross(B,C), H1=cross(B,W)+cross(V,C), H2=cross(V,W);
 	float InvDet = dot(Tet.Row0.xyz, cross(Tet.Row1.xyz, Tet.Row2.xyz));
 	float4 Poly = float4(dot(A,H0), dot(U,H0)+dot(A,H1), dot(U,H1)+dot(A,H2), dot(U,H2)) * InvDet;
-	float2 Limits = SoftMaterials[Meta[Rep].y].zw;
+	float2 Limits = SoftMaterials[2 * Meta[Rep].y].zw;
 	if (Poly.x <= 1.e-3)
 	{
 		// Keep a solved element if XPBD un-inverted or improved a degenerate skinned pose.
@@ -180,7 +186,7 @@ void SolveSoftTet(uint Index)
 		W[K] = 0;
 		if (Layer < 2) W[K] = max(SoftInvMass[Node], 0.0) * InvMass(P);
 	}
-	float2 Material = SoftMaterials[Meta[Representative].y].xy;
+	float2 Material = SoftMaterials[2 * Meta[Representative].y].xy;
 	float BulkRatio = Material.y / Material.x;
 	float Dt = FrameStep / GroupParams(Representative).w;
 	float Volume = Tet.Row0.w;
@@ -262,4 +268,78 @@ void SolveSoftTet(uint Index)
 		else SoftInterior[Node-NumParticles] = Updated;
 #endif
 	}
+}
+
+void SolveSoftPrism(uint PrismIndex)
+{
+	[unroll] for (uint Sub = 0; Sub < 6; ++Sub)
+	{
+		uint TetIndex = SoftPrismTets[6 * PrismIndex + Sub];
+		if (TetIndex != 0xffffffffu) SolveSoftTet(TetIndex);
+	}
+}
+
+void SoftBaseStep(uint Q, out float3 Delta0, out float3 Delta1)
+{
+	float InvSub = rcp(GroupParams(Q).w);
+	float Frac0 = float(Substep) * InvSub;
+	float Frac1 = float(Substep + 1) * InvSub;
+	float3 StartPose = TickStartTarget(Q);
+	float3 EndPose = lerp(FrameTargets[Q].xyz, Targets[Q].xyz, TickEndFrac);
+	Delta0 = lerp(StartPose, EndPose, Frac1) - lerp(StartPose, EndPose, Frac0);
+	float3 DeltaBack = BackingOffsetAt(Q, Frac1) - BackingOffsetAt(Q, Frac0);
+	Delta1 = Delta0 + 0.5 * DeltaBack;
+}
+
+void ComputeSoftViscosity(uint Slot)
+{
+	uint P = SoftParticles[Slot];
+	float4 OutPrev0 = PreviousPositions[P];
+	float4 OutPrev1 = SoftPrevious[P];
+	if (Active(P) && InvMass(P) > 0 && SoftInvMass[P] > 0)
+	{
+		float Viscosity = saturate(SoftMaterials[2 * Meta[P].y + 1].x);
+		if (Viscosity > 0)
+		{
+			float Dt = FrameStep / GroupParams(P).w;
+			float Beta = 0.5 * (1.0 - pow(1.0 - 0.95 * Viscosity, Dt * 180.0));
+			float3 Base0, Base1;
+			SoftBaseStep(P, Base0, Base1);
+			float3 RelV0 = (Positions[P].xyz - OutPrev0.xyz) - Base0;
+			float3 RelV1 = (SoftInterior[P].xyz - OutPrev1.xyz) - Base1;
+			float3 SumV0 = 0, SumV1 = 0;
+			float WeightSum = 0;
+			uint2 Span = SoftNodeRanges[P];
+			for (uint K = 0; K < Span.y; ++K)
+			{
+				uint4 TetNodes = SoftTets[SoftNodeCorners[Span.x + K] >> 2].Nodes;
+				if (TetNodes.z >= NumParticles) continue;
+				[unroll] for (uint C = 0; C < 3; ++C)
+				{
+					uint Q = TetNodes[C];
+					if (Q == P || InvMass(Q) <= 0) continue;
+					float3 QBase0, QBase1;
+					SoftBaseStep(Q, QBase0, QBase1);
+					SumV0 += (Positions[Q].xyz - PreviousPositions[Q].xyz) - QBase0;
+					SumV1 += (SoftInterior[Q].xyz - SoftPrevious[Q].xyz) - QBase1;
+					WeightSum += 1.0;
+				}
+			}
+			float3 NewRelV0 = WeightSum > 0 ? lerp(RelV0, SumV0 / WeightSum, Beta) : RelV0;
+			float3 NewRelV1 = WeightSum > 0 ? lerp(RelV1, SumV1 / WeightSum, Beta) : RelV1;
+			NewRelV1 = lerp(NewRelV1, 0.5 * NewRelV0, Beta);
+			OutPrev0 = float4(Positions[P].xyz - (Base0 + NewRelV0), 1);
+			OutPrev1 = float4(SoftInterior[P].xyz - (Base1 + NewRelV1), 1);
+		}
+	}
+	SoftDeltas[2 * Slot] = OutPrev0;
+	SoftDeltas[2 * Slot + 1] = OutPrev1;
+}
+
+void ApplySoftViscosity(uint Slot)
+{
+	uint P = SoftParticles[Slot];
+	if (!Active(P) || InvMass(P) == 0 || SoftInvMass[P] <= 0) return;
+	PreviousPositions[P] = SoftDeltas[2 * Slot];
+	SoftPrevious[P] = SoftDeltas[2 * Slot + 1];
 }
