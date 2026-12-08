@@ -1,6 +1,7 @@
 # Publish only the plugin itself: descriptor, code, shaders, config, translations.
 /*
 !/.gitignore
+!/AGENTS.md
 !/Chiffon.uplugin
 !/README.md
 !/README.en.md
