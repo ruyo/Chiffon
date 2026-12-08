@@ -70,6 +70,7 @@
 #include "Widgets/Input/SSegmentedControl.h"
 #include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Input/SSlider.h"
+#include "Application/ThrottleManager.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -451,6 +452,20 @@ public:
 		Editor = InEditor;
 		Scene = InScene;
 		SEditorViewport::Construct(SEditorViewport::FArguments());
+	}
+
+	virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override
+	{
+		SEditorViewport::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+		if (!FSlateThrottleManager::Get().IsAllowingExpensiveTasks())
+		{
+			// During UI interaction the engine only ticks and draws clients with a pending redraw.
+			const TSharedPtr<FChiffonSettingEditor> Owner = Editor.Pin();
+			if (Owner && Owner->IsMotionPreview())
+			{
+				Client->Invalidate(false, false);
+			}
+		}
 	}
 
 	TSharedPtr<FChiffonSettingViewportClient> GetClient() const { return Client; }

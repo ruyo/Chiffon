@@ -1,6 +1,7 @@
 #include "ChiffonSettingEditor.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "ChiffonSettingEditorPrivate.h"
 #include "Animation/AnimComposite.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/Skeleton.h"
@@ -99,7 +100,8 @@ bool FChiffonAnimationScrubTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonMaskEditingPreviewTest, "Chiffon.Editor.MaskEditingPreview", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
 {
-	FChiffonSettingEditor Editor;
+	const TSharedRef<FChiffonSettingEditor> Owner = MakeShared<FChiffonSettingEditor>();
+	FChiffonSettingEditor& Editor = Owner.Get();
 	Editor.Deformer = NewObject<UChiffonDeformer>();
 	GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->NotifyAssetOpened(Editor.Deformer, &Editor);
 	Editor.Mesh = NewObject<USkeletalMesh>();
@@ -185,6 +187,16 @@ bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Mask editing origin matches picking geometry"), Editor.PreviewComponent->GetComponentLocation().IsNearlyZero());
 		TestEqual(TEXT("Animation time retained"), Single->GetCurrentTime(), 0.5f);
 	}
+	Editor.GrabParticle = 0;
+	FProperty* Iterations = UChiffonDeformer::StaticClass()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(UChiffonDeformer, SolverIterations));
+	for (auto Change : {EPropertyChangeType::Interactive, EPropertyChangeType::ValueSet})
+	{
+		FPropertyChangedEvent Event(Iterations, Change);
+		Editor.OnObjectPropertyChanged(Editor.Deformer, Event);
+		TestTrue(TEXT("Editing solver iterations preserves the active cloth grab"), Editor.IsGrabbingCloth());
+	}
+	Editor.EndClothGrab();
+
 	Editor.SetView(EChiffonMaskView::FinalMask);
 	Editor.BrushRadius = 1.f;
 	Editor.BrushStrength = 1.f;
@@ -215,6 +227,28 @@ bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Disabled selected animation is not motion"), Editor.IsMotionPreview());
 	Editor.SetReferencePose(false);
 	TestTrue(TEXT("Enabled selected animation is motion"), Editor.IsMotionPreview());
+
+	const auto Scene = MakeShared<FAdvancedPreviewScene>(FPreviewScene::ConstructionValues());
+	const auto Widget = SNew(SChiffonSettingViewport, Owner, Scene);
+	const auto Client = Widget->GetClient();
+	FSlateThrottleManager& Throttle = FSlateThrottleManager::Get();
+	FThrottleRequest Request = Throttle.EnterResponsiveMode();
+	if (!Throttle.IsAllowingExpensiveTasks())
+	{
+		// The engine consumes bNeedsRedraw after each draw, even while the pointer stays down.
+		for (EChiffonMaskView View : {EChiffonMaskView::Model, EChiffonMaskView::Model, EChiffonMaskView::FinalMask})
+		{
+			Editor.View = View;
+			Client->bNeedsRedraw = false;
+			Widget->Tick(FGeometry(), FPlatformTime::Seconds(), 1.f / 60.f);
+			TestEqual(TEXT("Only a moving preview requests each throttled frame"), Client->bNeedsRedraw, View == EChiffonMaskView::Model);
+		}
+	}
+	else
+	{
+		AddInfo(TEXT("Slate throttling disabled externally, skipped responsive-mode redraw check."));
+	}
+	Throttle.LeaveResponsiveMode(Request);
 	return true;
 }
 #endif
