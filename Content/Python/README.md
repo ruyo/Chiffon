@@ -4,7 +4,7 @@ UE 5.8 loads this package from `init_unreal.py`. PythonScriptPlugin and ToolsetR
 
 Use `describe_toolset` for tool parameters, return fields, units, and editor prerequisites. Use standard object tools for reflected settings and standard asset tools for discovery, opening and saving. A swing belongs to its deformer. Use the returned object reference when names repeat. Use the swing ordering tools to keep collision and Follow references consistent. Save the owning deformer explicitly when requested.
 
-Load `ChiffonTuning` for diagnosing garment motion and Follow bindings, or `ChiffonOptimization` for interpreting timing and comparing reductions.
+Load `ChiffonTuning` for diagnosing cloth, hair, soft-body motion and Follow bindings, or `ChiffonOptimization` for interpreting timing and comparing reductions.
 
 ## Verification
 
