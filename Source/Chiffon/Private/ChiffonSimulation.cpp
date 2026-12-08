@@ -592,17 +592,27 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	FRDGBufferRef SoftOffsetsBuffer = nullptr, PrevSoftOffsetsBuffer = nullptr;
 	const bool bSoftBody = !Data->SoftTets.IsEmpty() && Frame.SoftMaterials.Num() == Data->NumGroups * 2;
 	const uint32 NumSoftParticles = bSoftBody ? uint32(Data->SoftParticles.Num()) : 0u;
+	int32 MaxSubsteps = 1;
+	for (int32 I = 1; I < Frame.SolverGroups.Num(); I += 2) MaxSubsteps = FMath::Max(MaxSubsteps, int32(Frame.SolverGroups[I].W));
 	bool bHasSoftViscosity = false;
-	int32 MaxLocalVolumeIterations = 0;
+	TArray<int32, TInlineAllocator<16>> LocalVolumeIterationsBySubstep;
 	Common.HasSoftContacts = bSoftBody;
 	if (!bSoftBody) Common.SoftInvMass = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->PinDistances));
 	if (bSoftBody)
 	{
+		// INDEX_NONE means no active soft body; zero still needs the interior pin pass.
+		LocalVolumeIterationsBySubstep.Init(INDEX_NONE, MaxSubsteps);
 		for (int32 G = 0; G < Data->NumGroups; ++G)
 		{
+			if (Frame.SoftMaterials[2 * G].X == 0.f) continue;
 			const FVector4f& Material = Frame.SoftMaterials[2 * G + 1];
 			bHasSoftViscosity |= Material.X > 0.f;
-			MaxLocalVolumeIterations = FMath::Max(MaxLocalVolumeIterations, int32(Material.Y));
+			// Use the effective count after contact islands synchronize their substeps.
+			const int32 GroupSubsteps = int32(Frame.SolverGroups[2 * G + 1].W);
+			for (int32 Sub = 0; Sub < GroupSubsteps; ++Sub)
+			{
+				LocalVolumeIterationsBySubstep[Sub] = FMath::Max(LocalVolumeIterationsBySubstep[Sub], int32(Material.Y));
+			}
 		}
 		Common.SoftBoneRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftBoneRanges));
 		Common.SoftBoneWeights = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftBoneWeights));
@@ -934,8 +944,6 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.ContactNeighborList = CVarContactNeighborList.GetValueOnRenderThread() != 0 ? 1u : 0u;
 	}
 	
-	int32 MaxSubsteps = 1;
-	for (int32 I = 1; I < Frame.SolverGroups.Num(); I += 2) MaxSubsteps = FMath::Max(MaxSubsteps, int32(Frame.SolverGroups[I].W));
 	const int32 WorkStatsRequest = CVarCollisionWorkStats.GetValueOnRenderThread();
 	const bool bRecordCollisionWork = WorkStatsRequest > 0 && WorkStatsRequest != State.CollisionWorkStatsRequest && Ticks > 0;
 	uint32 ContactDispatches = 0;
@@ -1336,11 +1344,13 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			{
 				// Limit volume locally so a slender tetrahedron only pulls back its own particles.
 				// The first apply also enforces the interior pin when local volume correction is off.
-				for (int32 Sweep = 0; Sweep < FMath::Max(1, MaxLocalVolumeIterations); ++Sweep)
+				const int32 LocalIterations = LocalVolumeIterationsBySubstep[Sub];
+				const int32 Sweeps = LocalIterations == 0 ? 1 : LocalIterations;
+				for (int32 Sweep = 0; Sweep < Sweeps; ++Sweep)
 				{
 					Common.LocalVolumeIteration = Sweep;
 					ChiffonQueue::Clear(GraphBuilder, Common.SoftSafeFraction, 0x3f800000u, PassFlags);
-					if (MaxLocalVolumeIterations > 0) Pass(ChiffonPass::SoftVolumeBounds, Data->SoftTets.Num());
+					if (LocalIterations > 0) Pass(ChiffonPass::SoftVolumeBounds, Data->SoftTets.Num());
 					Pass(ChiffonPass::SoftVolumeLimit, NumSoftParticles);
 				}
 				if (bHasSoftViscosity)
