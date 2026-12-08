@@ -6,6 +6,8 @@
 #include "ChiffonCookCache.h"
 #include "ChiffonCpuSolver.h"
 #include "ChiffonFrameBindings.h"
+#include "ChiffonQueue.h"
+#include "ChiffonSimulationPasses.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
@@ -126,7 +128,6 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 {
 	TGuardConsoleVariable<int32> FusePasses(TEXT("chiffon.FusePasses"), Fuse != 0 ? 1 : 0, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> FuseMask(TEXT("chiffon.FuseMask"), Fuse != 0 ? Fuse : 15, ECVF_SetByConsole);
-	TGuardConsoleVariable<int32> Shape(TEXT("chiffon.CompactShape"), Mode == 4 ? 1 : Mode & 1, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> Early(TEXT("chiffon.EarlyStiffness"), Mode == 4 ? -1 : (Mode >> 1) & 1, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> Solver(TEXT("chiffon.SolverMode"), bColored ? 1 : 0, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> Tethers(TEXT("chiffon.Tethers"), -1, ECVF_SetByConsole);
@@ -351,7 +352,7 @@ bool FChiffonSolverOptimizationTest::RunTest(const FString& Parameters)
 	{
 		const auto Reference = RunOptimizationMesh(Data, 0, bColored, Scenario, 72, true);
 		if (!TestTrue(TEXT("Reference readback completes"), Reference.bOK && Reference.Particles.Num() == 72)) return false;
-		for (int32 Mode : { 1, 2, 3, 4 })
+		for (int32 Mode : { 2, 4 })
 		{
 			const auto Optimized = RunOptimizationMesh(Data, Mode, bColored, Scenario, 72, true);
 			if (!TestTrue(TEXT("Optimized readback completes"), Optimized.bOK && Optimized.Particles.Num() == 72)) return false;
@@ -377,6 +378,51 @@ bool FChiffonSolverOptimizationTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Welded seam remains exact"), MaxSeam == 0);
 		}
 	}
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonColoredJacobiAuxTest, "Chiffon.Solver.ColoredJacobiAux", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonColoredJacobiAuxTest::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
+	const auto Data = MakeOptimizationMesh(9);
+	constexpr int32 Frames = 72;
+	const int32 Distances = Data->NumDistanceConstraints();
+	struct FStretch { float Mean = 0, Max = 0; };
+	// Edge stretch over the last third: the colored stretch limit against the Jacobi gather passes.
+	auto Run = [&](bool bColored, int32 Aux, FOptimizationRun& Out)
+	{
+		TGuardConsoleVariable<int32> JacobiAux(TEXT("chiffon.ColoredJacobiAux"), Aux, ECVF_SetByConsole);
+		Out = RunOptimizationMesh(Data, 0, bColored, 0, Frames, true);
+		FStretch Result;
+		int32 Samples = 0;
+		for (int32 T = 2 * Frames / 3; T < Out.Particles.Num(); ++T)
+			for (int32 C = 0; C < Distances; ++C)
+			{
+				const auto& Constraint = Data->Constraints[C];
+				const float Length = FVector3f::Distance(FVector3f(Out.Particles[T][Constraint.Indices.X]), FVector3f(Out.Particles[T][Constraint.Indices.Y]));
+				const float Stretch = FMath::Max(0.f, Length / Constraint.Rest.X - 1.f);
+				Result.Mean += Stretch; Result.Max = FMath::Max(Result.Max, Stretch); ++Samples;
+			}
+		Result.Mean /= FMath::Max(1, Samples);
+		return Result;
+	};
+	// 1: the stretch limit as Jacobi does (the default); 3: also the shape springs.
+	FOptimizationRun Jacobi, Colored, Aux, Both;
+	const FStretch JacobiStretch = Run(false, 0, Jacobi), ColoredStretch = Run(true, 0, Colored), AuxStretch = Run(true, 1, Aux), BothStretch = Run(true, 3, Both);
+	if (!TestTrue(TEXT("Readbacks complete"), Jacobi.bOK && Colored.bOK && Aux.bOK && Both.bOK && Aux.Particles.Num() == Frames && Colored.Particles.Num() == Frames)) return false;
+	float Change = 0;
+	for (int32 T = 0; T < Frames; ++T)
+		for (int32 P = 0; P < Data->Particles.Num(); ++P)
+		{
+			if (!TestTrue(TEXT("Finite particles"), !Aux.Particles[T][P].ContainsNaN())) return false;
+			Change = FMath::Max(Change, FVector3f(Aux.Particles[T][P] - Colored.Particles[T][P]).Size());
+		}
+	AddInfo(FString::Printf(TEXT("Stretch mean/max %%: jacobi=%.4f/%.4f colored=%.4f/%.4f jacobiStretch=%.4f/%.4f jacobiStretchAndShape=%.4f/%.4f change=%.6f cm"),
+		JacobiStretch.Mean * 100, JacobiStretch.Max * 100, ColoredStretch.Mean * 100, ColoredStretch.Max * 100, AuxStretch.Mean * 100, AuxStretch.Max * 100,
+		BothStretch.Mean * 100, BothStretch.Max * 100, Change));
+	TestTrue(TEXT("The switch takes the other passes"), Change > 1.e-5f);
+	TestTrue(TEXT("Stretch stays within the Jacobi solver's"), AuxStretch.Max <= JacobiStretch.Max * 1.1f + 1.e-4f);
 	return !HasAnyErrors();
 }
 
@@ -652,9 +698,9 @@ bool FChiffonSolverOptimizationBenchmark::RunTest(const FString& Parameters)
 		for (int32 Scenario : { 0, 1 })
 		{
 			TArray<double> Times[5];
-			for (int32 Round = 0; Round < 4; ++Round) for (int32 Slot = 0; Slot < 5; ++Slot)
+			for (int32 Round = 0; Round < 4; ++Round) for (int32 Slot = 0; Slot < 3; ++Slot)
 			{
-				const int32 Mode = Round % 2 ? 4 - Slot : Slot;
+				const int32 Mode = 2 * (Round % 2 ? 2 - Slot : Slot);
 				const auto Run = RunOptimizationMesh(Data, Mode, false, Scenario, 48, false);
 				if (!TestTrue(TEXT("Benchmark queries complete"), Run.bOK && Run.Times.Num() == 48)) return false;
 				for (int32 T = 16; T < 48; ++T)
@@ -663,7 +709,7 @@ bool FChiffonSolverOptimizationBenchmark::RunTest(const FString& Parameters)
 					CSV += FString::Printf(TEXT("%d,%d,%d,%d,%d,%d,%.6f\n"), Side, Data->Particles.Num(), Scenario, Round, Mode, T, Run.Times[T]);
 				}
 			}
-			for (int32 Mode = 0; Mode < 5; ++Mode)
+			for (int32 Mode : { 0, 2, 4 })
 			{
 				Times[Mode].Sort();
 				AddInfo(FString::Printf(TEXT("Optimization benchmark particles=%d scenario=%d mode=%d n=%d medianMs=%.6f p95Ms=%.6f"),
@@ -897,4 +943,156 @@ bool FChiffonRejectedFrameTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("A rejected frame leaves no history"), bHistory);
 	return !HasAnyErrors();
 }
+// CPU cost of recording one simulated frame (AddChiffonSimulationPasses only), on the RDG path and on the
+// dedicated D3D12 queue the runtime uses. Timings are info only (they depend on the machine); the final
+// particles of both paths must agree.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonRecordBenchmark, "Chiffon.Solver.RecordBenchmark", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonRecordBenchmark::RunTest(const FString& Parameters)
+{
+	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
+	const auto Data = MakeOptimizationMesh(71);
+	TGuardConsoleVariable<int32> Solver(TEXT("chiffon.SolverMode"), -1, ECVF_SetByConsole);
+	TArray<FVector4f> Final[2][2][2];
+	const bool bPassBreakdown = FParse::Param(FCommandLine::Get(), TEXT("ChiffonPassBreakdown"));
+	// Cloth CCD defaults to on here (an empty list); -ChiffonBenchmarkCCD=0 measures the discrete contacts of the asset default.
+	uint32 CCD = 1;
+	FParse::Value(FCommandLine::Get(), TEXT("ChiffonBenchmarkCCD="), CCD);
+	static const TCHAR* PassNames[ChiffonPassCount] = {
+#define CHIFFON_PASS_NAME(Index, Name) TEXT(#Name),
+		CHIFFON_PASS_STATS(CHIFFON_PASS_NAME)
+#undef CHIFFON_PASS_NAME
+	};
+	// Configuration -1 repeats the first one only to bring the GPU clocks up; it is not reported.
+	for (int32 Config = -1; Config < 8; ++Config)
+	{
+		const bool bWarmUp = Config < 0;
+		const bool bQueue = (FMath::Max(Config, 0) & 4) != 0, bColored = (FMath::Max(Config, 0) & 2) != 0, bContacts = (FMath::Max(Config, 0) & 1) != 0;
+		TArray<double> PassMicros; PassMicros.Init(0., ChiffonPassCount);
+		TArray<int32> PassCounts; PassCounts.Init(0, ChiffonPassCount);
+		TArray<double> Micros, GpuMicros;
+		TArray<FVector4f>& Particles = Final[bQueue][bColored][bContacts];
+		Particles.Reset();
+		bool bOK = true;
+		ENQUEUE_RENDER_COMMAND(ChiffonRecordBenchmark)([&](FRHICommandListImmediate& Cmd)
+		{
+			FChiffonFrame Frame;
+			Frame.Iterations = 4; Frame.bColored = bColored;
+			Frame.SolverGroups = { FVector4f(0, 0, -980, 0.05f), FVector4f(0.9f, 0.2f, 30, 2), FVector4f(0, 0, -980, 0.05f), FVector4f(0.7f, 0, 30, 2) };
+			Frame.MotionGroups = { FVector4f(1, 0, 0, 1), FVector4f(1, 0, 1, 1) };
+			Frame.ShapeStiffness = { 0.6f, 0.35f }; Frame.TetherSlack = { 0.05f, -1.f };
+			Frame.SkinPositionRanges = { FVector2f(0.6f, 0.6f), FVector2f(0.35f, 0.35f) };
+			Frame.Thickness = { 0.2f, 0.2f }; Frame.EdgeContacts = { 0, 0 };
+			if (CCD == 0) Frame.ContinuousContacts = { 0, 0 };
+			Frame.CollisionRules.Init(0, 8);
+			Frame.CollisionRules[1] = bContacts; Frame.CollisionRules[6] = bContacts;
+			Frame.bTriangleCollision = bContacts;
+			Frame.Capsules = { FVector4f(2, 0, -3, 1), FVector4f(2, 0, -3, 0), FVector4f(102, 0, -3, 1), FVector4f(102, 0, -3, 0) };
+			Frame.PassFlags = bQueue ? ERDGPassFlags::AsyncCompute : ERDGPassFlags::Compute;
+			FChiffonSimulationState State;
+			TArray<FVector4f> Skin;
+			for (uint32 P : Data->RenderToParticle) Skin.Emplace(Data->RestPositions[P], 1);
+			const uint32 RenderCount = Data->RenderToParticle.Num();
+			// GPU time is measured on the RDG path only: the dedicated queue runs outside these timestamps.
+			auto Pool = bQueue ? nullptr : RHICreateRenderQueryPool(RQT_AbsoluteTime, 2);
+			for (int32 Tick = 0; Tick < 48 && bOK; ++Tick)
+			{
+				FRDGBuilder Graph(Cmd);
+				FRHIPooledRenderQuery Begin, End;
+				if (Pool)
+				{
+					Begin = Pool->AllocateQuery(); End = Pool->AllocateQuery();
+					FRHIRenderQuery* Query = Begin.GetQuery();
+					Graph.AddPass(RDG_EVENT_NAME("Record.Begin"), ERDGPassFlags::None, [Query](FRHICommandList& List) { List.EndRenderQuery(Query); });
+				}
+				if (bQueue && !ChiffonQueue::Begin(Graph, State.DedicatedQueue, nullptr)) { bOK = false; Graph.Execute(); break; }
+				auto* Targets = ChiffonQueue::Upload(Graph, TEXT("Record.Skin"), sizeof(FVector4f), Skin.Num(), Skin.GetData(), Skin.Num() * sizeof(FVector4f));
+				auto* Output = Graph.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4, RenderCount * 3), TEXT("Record.Output"));
+				State.LastFrame = MAX_uint64;
+				if (Tick == 16) State.DispatchLogRequest = INDEX_NONE;
+				// Per-pass timestamps serialize the passes, so they only run on request and only on the RDG path.
+				TUniquePtr<FChiffonPassTiming> Timing;
+				if (bPassBreakdown && !bQueue && Tick >= 16)
+				{
+					Timing = MakeUnique<FChiffonPassTiming>();
+					Timing->Pool = RHICreateRenderQueryPool(RQT_AbsoluteTime);
+				}
+				Frame.PassTiming = Timing.Get();
+				const uint64 Start = FPlatformTime::Cycles64();
+				AddChiffonSimulationPasses(Graph, ERHIFeatureLevel::SM6, State, Data, Targets, Output, nullptr, nullptr, 1.f / 60.f, Tick == 0, Frame);
+				const double Elapsed = FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - Start) * 1000.0;
+				if (Tick >= 16) Micros.Add(Elapsed);
+				if (Pool)
+				{
+					FRHIRenderQuery* Query = End.GetQuery();
+					Graph.AddPass(RDG_EVENT_NAME("Record.End"), ERDGPassFlags::None, [Query](FRHICommandList& List) { List.EndRenderQuery(Query); });
+				}
+				if (bQueue)
+				{
+					auto Batch = ChiffonQueue::Close(Graph);
+					Graph.Execute();
+					ChiffonQueue::Execute(Cmd, Batch);
+				}
+				else Graph.Execute();
+				Cmd.SubmitAndBlockUntilGPUIdle();
+				uint64 BeginTime = 0, EndTime = 0;
+				if (Pool && Tick >= 16 && RHIGetRenderQueryResult(Begin.GetQuery(), BeginTime, true) && RHIGetRenderQueryResult(End.GetQuery(), EndTime, true))
+					GpuMicros.Add(double(EndTime - BeginTime));
+				for (int32 Q = 0; Timing && Q < Timing->Types.Num(); ++Q)
+				{
+					uint64 A = 0, B = 0;
+					if (RHIGetRenderQueryResult(Timing->Queries[Q * 2].GetQuery(), A, true) && RHIGetRenderQueryResult(Timing->Queries[Q * 2 + 1].GetQuery(), B, true) && B >= A)
+					{
+						PassMicros[Timing->Types[Q]] += double(B - A) / 32.;
+						++PassCounts[Timing->Types[Q]];
+					}
+				}
+				Frame.PassTiming = nullptr;
+			}
+			if (!bOK) return;
+			// Restore copies the queue's particles back into the persistent RDG buffers.
+			FRDGBuilder Read(Cmd);
+			if (bQueue) ChiffonQueue::Restore(Read, State.DedicatedQueue);
+			FRHIGPUBufferReadback Readback(TEXT("Record.Particles"));
+			const uint32 Bytes = Data->Particles.Num() * sizeof(FVector4f);
+			AddEnqueueCopyPass(Read, &Readback, Read.RegisterExternalBuffer(State.Positions), Bytes);
+			Read.Execute();
+			Cmd.SubmitAndBlockUntilGPUIdle();
+			if (!Readback.IsReady()) { bOK = false; return; }
+			Particles.Append(static_cast<const FVector4f*>(Readback.Lock(Bytes)), Data->Particles.Num());
+			Readback.Unlock();
+		});
+		FlushRenderingCommands();
+		if (!TestTrue(TEXT("Recording completes"), bOK && Micros.Num() == 32)) return false;
+		if (bWarmUp) continue;
+		Micros.Sort();
+		AddInfo(FString::Printf(TEXT("Record benchmark particles=%d queue=%d colored=%d contacts=%d medianUs=%.1f p95Us=%.1f"),
+			Data->Particles.Num(), bQueue, bColored, bContacts, Micros[16], Micros[30]));
+		if (GpuMicros.Num() == 32)
+		{
+			GpuMicros.Sort();
+			AddInfo(FString::Printf(TEXT("GPU benchmark particles=%d colored=%d contacts=%d medianUs=%.1f p95Us=%.1f"),
+				Data->Particles.Num(), bColored, bContacts, GpuMicros[16], GpuMicros[30]));
+		}
+		if (bPassBreakdown && !bQueue)
+		{
+			TArray<int32> Order;
+			for (int32 Type = 0; Type < ChiffonPassCount; ++Type) if (PassCounts[Type]) Order.Add(Type);
+			Order.Sort([&PassMicros](int32 A, int32 B) { return PassMicros[A] > PassMicros[B]; });
+			FString Line;
+			for (int32 Type : Order) Line += FString::Printf(TEXT(" %s=%.1fus/%d"), PassNames[Type], PassMicros[Type], PassCounts[Type] / 32);
+			AddInfo(FString::Printf(TEXT("Pass breakdown colored=%d contacts=%d ccd=%u:%s"), bColored, bContacts, CCD, *Line));
+		}
+		if (!bQueue) continue;
+		const TArray<FVector4f>& Reference = Final[0][bColored][bContacts];
+		if (!TestEqual(TEXT("Both paths read back every particle"), Particles.Num(), Reference.Num())) return false;
+		float Error = 0;
+		for (int32 P = 0; P < Particles.Num(); ++P) Error = FMath::Max(Error, FVector3f(Particles[P] - Reference[P]).Size());
+		AddInfo(FString::Printf(TEXT("Queue against RDG colored=%d contacts=%d maxCm=%.8f"), bColored, bContacts, Error));
+		// Contacts gather their pushes in atomic order, so two RDG runs already differ by about 0.01 cm and
+		// grow apart; without them the dedicated queue must reproduce the RDG solver.
+		if (!bContacts) TestTrue(TEXT("Queue and RDG particles agree without contacts"), Error < 1.e-5f);
+	}
+	return !HasAnyErrors();
+}
+
 #endif

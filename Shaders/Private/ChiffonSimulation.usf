@@ -46,21 +46,12 @@ uint HasParticleSkin;
 StructuredBuffer<uint4> ParticleSkinVertices;
 StructuredBuffer<float4> ParticleSkinWeights;
 uint StableContacts;
-StructuredBuffer<uint> ContactCacheMotionRead;
-uint ContactCacheCapacity;
-uint ContactCacheValidate;
-RWStructuredBuffer<uint> ContactCacheLists;
-float ContactCacheMargin;
-RWStructuredBuffer<uint> ContactCacheMotion;
-RWStructuredBuffer<float4> ContactCacheReference;
 RWStructuredBuffer<int4> HashCells;
 RWStructuredBuffer<uint> ContactFaces;
 RWStructuredBuffer<uint> ContactTimes;
 uint DispatchStride;
 uint NumQueryEdges;
-uint UseBorderEdgeIndices;
-StructuredBuffer<uint> BorderEdgeIndices;
-uint EdgeConstraintIndex(uint Query) { return UseBorderEdgeIndices != 0 ? BorderEdgeIndices[Query] : Query; }
+uint EdgeConstraintIndex(uint Query) { return Query; }
 uint EdgeLeafCount;
 uint EdgeLeafBase;
 StructuredBuffer<uint4> EdgeLeaves;
@@ -85,14 +76,11 @@ RWStructuredBuffer<int4> ContactDeltas;
 uint CandidateCapacity;
 RWStructuredBuffer<uint> CandidateFaces;
 RWStructuredBuffer<float4> CandidateBounds;
-RWStructuredBuffer<uint> CandidateMotion;
 float CandidateMargin;
 RWStructuredBuffer<float4> CandidateQueries;
 RWStructuredBuffer<uint> ContactTotals;
 float MaxThickness;
 float HashPad;
-float ClothReach;
-uint ClothContacts;
 StructuredBuffer<float> Thickness;
 StructuredBuffer<uint> EdgeContacts;
 StructuredBuffer<uint> EdgeQueryFlags;
@@ -109,7 +97,6 @@ RWStructuredBuffer<uint> Heads;
 RWStructuredBuffer<uint> Links;
 RWStructuredBuffer<float4> FacePositions;
 RWStructuredBuffer<float4> FacePrevious;
-uint ContactNeighborList;
 // Hash nodes per face = 1 << HashSlotShift. 3: up to 2x2x2 cells (edge queries rely on this layout). 5: cells
 // at least half the padded face box, up to 3x3x3 cells, so each query cell holds fewer faces.
 uint HashSlotShift;
@@ -233,7 +220,7 @@ float3 ProjectPin(uint P, float3 X, float3 Center)
 // Long range attachment: stay within the rest surface distance (plus slack) of the tether anchor's current
 // position. Measuring from the anchor's skin target instead would have to add the anchor's own swing range,
 // which grows with Max Swing Distance and made the limit ineffective for anchors that are not fully pinned.
-#if CJ_PASS == 47
+#if CJ_PASS == CJ_PASS_ParticleFinish
 // The value a separate pass would have stored. The top bit of FuseFlags is never set, but the compiler cannot
 // know: fast math may not fold the previous step into the next (e.g. (Center + D) - Center), so results match.
 float3 Materialize(float3 V) { return asfloat(asuint(V) | (FuseFlags & 0x80000000u)); }
@@ -259,7 +246,7 @@ float3 ApplyTether(uint P, float3 X)
 	if (Slack < 0 || Tether.x < 0) return X;
 	uint A = uint(Tether.x);
 	float MaxLength = asfloat(Tether.y) * (1 + Slack);
-#if CJ_PASS == 47
+#if CJ_PASS == CJ_PASS_ParticleFinish
 	// Separate input and output buffers: the anchor is read after its gather and before its pin, every time.
 	float3 Center = FusedInput(A);
 #else
@@ -308,7 +295,7 @@ float3 ProjectCapsules(uint P, float3 X, float3 AnchorPosition, float Time)
 // Legacy projections remain interleaved. An explicit budget is spent in pass 48.
 float3 PushCapsules(uint P, float3 X, float3 Center, float Time)
 {
-#if CJ_PASS == 6
+#if CJ_PASS == CJ_PASS_Output
 	return CapsuleSweeps == 0 ? X : ProjectCapsules(P, X, Center, Time);
 #else
 	return CapsuleSweeps == 0xffffffffu ? ProjectCapsules(P, X, Center, Time) : X;
@@ -374,14 +361,13 @@ float3 ClosestTriangle(float3 X, float3 A, float3 B, float3 C)
 	float3 Best = dot(AB-X,AB-X)<dot(BC-X,BC-X) ? AB : BC;
 	return dot(Best-X,Best-X)<dot(CA-X,CA-X) ? Best : CA;
 }
-#include "/Plugin/Chiffon/Private/ChiffonContactRegions.ush"
 #include "/Plugin/Chiffon/Private/ChiffonContacts.ush"
 #include "/Plugin/Chiffon/Private/ChiffonEdgeContacts.ush"
 #include "/Plugin/Chiffon/Private/ChiffonEdgeBVH.ush"
 
 // These two paths either store edge corrections in a buffer or consume them immediately.
 // Use identical arithmetic at the storage boundary, including when DXC inlines the fused path.
-#if CJ_PASS == 18 || CJ_PASS == 29 || CJ_PASS == 30 || CJ_PASS == 37 || CJ_PASS == 49
+#if CJ_PASS == CJ_PASS_StrainLimit || CJ_PASS == CJ_PASS_StrainParticle || CJ_PASS == CJ_PASS_CoarseStretchDelta
 bool StretchSweepActive()
 {
 	if (AdaptiveStretch == 0 || StretchSweep == 0) return true;
@@ -400,7 +386,7 @@ bool ComputeStrainDelta(float3 Edge, float RestLength, float Slack, float Weight
 }
 #endif
 
-#if CJ_PASS == 30 || CJ_PASS == 37
+#if CJ_PASS == CJ_PASS_StrainParticle
 float3 GatherStrainPosition(uint Particle, float3 Source, float3 Sum, float Count)
 {
 	if (AdaptiveStretch && Count == 0) return Source;
@@ -413,24 +399,22 @@ float3 GatherStrainPosition(uint Particle, float3 Source, float3 Sum, float Coun
 }
 #endif
 
-#if CJ_PASS == 11 || (CJ_PASS == 47 && CJ_FUSE_CONTACTS)
-// Particle against skinned (and, in mode 0, cloth) triangles. Reads only this particle and the hashed faces.
+#if CJ_PASS == CJ_PASS_TriangleContact || (CJ_PASS == CJ_PASS_ParticleFinish && CJ_FUSE_CONTACTS)
+// Particle against skinned triangles, and cloth triangles while chiffon.ClothContacts is 0 (cloth contacts
+// otherwise use the XPBD contact passes). Reads only this particle and the hashed faces.
 float3 TriangleContactPosition(uint I, float3 InputX)
 {
 	uint G=Meta[I].y;
 	float Radius=Thickness[G], Best=0;
-	uint Source=0, ClothSource=0;
+	uint Source=0;
 	float3 X=InputX, Correction=0;
-	float3 XPrevious=PreviousPositions[I].xyz, ClothSum=0;
-	float ClothCount=0;
 	uint Levels = ~Heads[HashMask+1];
 #if CJ_CANDIDATE_CACHE
 	// Keep a conservative neighborhood, not just currently touching faces.
-	// RefreshFaces invalidates all lists before use if a target leaves its
-	// reference box plus half the margin. The query gets the other half.
-	// Hash membership stays immutable within this substep.
-	bool CanCache = CandidateMotion[0] == 0;
-	bool SameCells = ContactIteration != 0 && CanCache;
+	// Faces stay at their hashed positions for the whole substep (the cache runs only
+	// without cloth contacts, so RefreshFaces never moves them); the query may move half
+	// the margin before it rebuilds.
+	bool SameCells = ContactIteration != 0;
 	uint CachedCount = 0;
 	if (SameCells)
 	{
@@ -444,15 +428,14 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 		}
 	}
 	bool ReadCache = SameCells && CachedCount <= CandidateCapacity;
-	bool WriteCache = !SameCells && CanCache;
+	bool WriteCache = !SameCells;
 	uint CacheCursor = 0, Written = 0;
 	if (CountContacts)
 	{
 		if (ReadCache) InterlockedAdd(ContactTotals[4], 1);
 		else if (WriteCache) InterlockedAdd(ContactTotals[5], 1);
 		else InterlockedAdd(ContactTotals[6], 1);
-		if (!CanCache) InterlockedAdd(ContactTotals[8], 1);
-		if (CanCache && !SameCells && ContactIteration != 0) InterlockedAdd(ContactTotals[9], 1);
+		if (!SameCells && ContactIteration != 0) InterlockedAdd(ContactTotals[9], 1);
 		if (SameCells && CachedCount > CandidateCapacity) InterlockedAdd(ContactTotals[10], 1);
 	}
 #endif
@@ -475,7 +458,7 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 				Node = Heads[CellHash(int3(floor(X / (1. * (1u << L)))), L)];
 			}
 			if (Node == 0xffffffffu) break;
-#if CJ_PASS == 47 || CJ_CANDIDATE_CACHE
+#if CJ_PASS == CJ_PASS_ParticleFinish || CJ_CANDIDATE_CACHE
 			// Both run only without stable cloth contacts, so the hash always has the 2x2x2 layout (and the UAV budget is full).
 			Face = Node >> 3;
 #else
@@ -498,7 +481,7 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 			{
 				// The reference face box stays fixed for this substep. Faces and the
 				// query may each move half the margin; anything farther cannot contact.
-				float Reach = Radius + ClothReach + CandidateMargin;
+				float Reach = Radius + CandidateMargin;
 				bool Near = all(X >= CandidateBounds[2 * Face].xyz - Reach) && all(X <= CandidateBounds[2 * Face + 1].xyz + Reach);
 				if (Near)
 				{
@@ -509,71 +492,6 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 #endif
 		}
 		float3 A=FacePositions[3*Face].xyz,B=FacePositions[3*Face+1].xyz,C=FacePositions[3*Face+2].xyz;
-		if (ClothContacts != 0 && ClothFace(F))
-		{
-			// Cloth against cloth (this swing or another one). Unlike skinned surfaces, both sides move, the
-			// skin pose says little about which side is right, and a fast fold can pass through in one substep.
-			float Reach=Radius+ClothReach;
-			if(any(X < min(A,min(B,C))-Reach) || any(X > max(A,max(B,C))+Reach)) continue;
-			float3 N=cross(B-A,C-A);
-			float NL=length(N);
-			if(NL<1.e-10) continue;
-			N/=NL;
-			float S=dot(X-A,N);
-			float3 Q=ClosestTriangle(X,A,B,C);
-			float3 Delta=X-Q;
-			float D=length(Delta);
-			// Most candidates end here: too far for a contact, and too far to have passed through.
-			bool bOverFace=D<=abs(S)+1.e-5;
-			if(D>=(bOverFace ? Reach : Radius)) continue;
-			uint PA=uint(Mapping[F.x]), PB=uint(Mapping[F.y]), PC=uint(Mapping[F.z]);
-			float3 RestX=RestPositions[I], RA=RestPositions[PA], RB=RestPositions[PB], RC=RestPositions[PC];
-			float3 Sep=RestX-ClosestTriangle(RestX,RA,RB,RC);
-			float SepLength=length(Sep);
-			// Modeled closer than the thickness (neighbors, the root of a pleat): never a contact.
-			if(F.w==G+1 && SepLength<Radius) continue;
-			// The side of the triangle this particle belongs on: +1 / -1 along N, 0 = unknown.
-			float Side=0;
-			float3 RN=cross(RB-RA,RC-RA);
-			float RS=dot(Sep,RN)*rsqrt(max(dot(RN,RN),1.e-16));
-			if(SepLength<4*Radius && abs(RS)>0.5*SepLength)
-			{
-				// Layers modeled close together keep their modeled order; this also untangles them.
-				Side=RS>0 ? 1 : -1;
-			}
-			else
-			{
-				// Otherwise the side it was on before this substep, when it was over the triangle then.
-				float3 OA=FacePrevious[3*Face].xyz, OB=FacePrevious[3*Face+1].xyz, OC=FacePrevious[3*Face+2].xyz;
-				float3 ON=cross(OB-OA,OC-OA);
-				float OL=length(ON);
-				if(OL>1.e-10)
-				{
-					float OS=dot(XPrevious-OA,ON)/OL;
-					if(abs(OS)>1.e-4 && length(XPrevious-ClosestTriangle(XPrevious,OA,OB,OC))<=abs(OS)+1.e-4) Side=OS>0 ? 1 : -1;
-				}
-			}
-			float3 Push=0;
-			if(bOverFace)
-			{
-				// Over the face: keep the thickness on the right side, also after passing through it.
-				float Wanted=Side!=0 ? Side : (S>=0 ? 1 : -1);
-				float Depth=Radius-S*Wanted;
-				if(Depth<=0) continue;
-				Push=N*(Wanted*Depth);
-			}
-			else
-			{
-				// Beside the triangle: keep the thickness from its edge or corner.
-				if(D>=Radius) continue;
-				Push=(D>1.e-6 ? Delta/D : N*(Side!=0 ? Side : 1))*(Radius-D);
-			}
-			// The triangle's own vertices are pushed the other way by their contacts: share the gap.
-			ClothSum+=Push*(InvMass(PA)+InvMass(PB)+InvMass(PC)>0 ? 0.5 : 1.0);
-			ClothCount+=1;
-			ClothSource=max(ClothSource, F.w==G+1 ? 2u : 1u);
-			continue;
-		}
 		if(any(X < min(A,min(B,C))-Radius) || any(X > max(A,max(B,C))+Radius)) continue;
 		float3 Q=ClosestTriangle(X,A,B,C);
 		float3 Delta=X-Q;
@@ -595,16 +513,14 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 #if CJ_CANDIDATE_CACHE
 	if (WriteCache) CandidateQueries[I] = float4(X, asfloat(min(Written, CandidateCapacity + 1)));
 #endif
-	// Several cloth contacts (a point resting on neighboring triangles of one sheet) average instead of adding up.
-	if(ClothCount>0) Correction+=ClothSum/ClothCount;
-	if(CountContacts && (Best>0 || ClothCount>0)) InterlockedAdd(ContactTotals[Best>0 ? Source : ClothSource],1);
+	if(CountContacts && Best>0) InterlockedAdd(ContactTotals[Source],1);
 	return ProjectPin(I,X+Correction,Anchor(I));
 }
 #endif
 
 #include "/Plugin/Chiffon/Private/ChiffonSoftBody.ush"
 
-#if CJ_PASS == 60
+#if CJ_PASS == CJ_PASS_GroupBounds
 groupshared uint SharedBoundsGroup[2];
 groupshared uint3 SharedBoundsLo[CHIFFON_THREAD_GROUP_SIZE];
 groupshared uint3 SharedBoundsHi[CHIFFON_THREAD_GROUP_SIZE];
@@ -614,13 +530,13 @@ groupshared uint3 SharedBoundsHi[CHIFFON_THREAD_GROUP_SIZE];
 void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupIndex)
 {
 	uint I = ThreadId.x + ThreadId.y * DispatchStride;
-#if CJ_PASS == 10 || CJ_PASS == 11 || CJ_PASS == 19 || CJ_PASS == 20
+#if CJ_PASS == CJ_PASS_Hash || CJ_PASS == CJ_PASS_TriangleContact || CJ_PASS == CJ_PASS_RefreshFaces
 	if (I >= RangeCount) return;
 	#if CJ_COMPACT_COLLISION
 	I = CollisionWork[RangeStart + I];
 #endif
 #endif
-#if CJ_PASS == 60
+#if CJ_PASS == CJ_PASS_GroupBounds
 	bool Valid = I < NumParticles;
 	uint G = Valid ? Meta[I].y : 0u;
 	uint3 EncLo = 0u, EncHi = 0u;
@@ -681,13 +597,13 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 			InterlockedMax(GroupBoundsOut[Base + 5], EncHi.z);
 		}
 	}
-#elif CJ_PASS == 52
+#elif CJ_PASS == CJ_PASS_SoftPrepare
 	if (I < RangeCount) PrepareSoftBody(SoftParticles[I]);
-#elif CJ_PASS == 53
+#elif CJ_PASS == CJ_PASS_SoftIntegrate
 	if (I < RangeCount) IntegrateSoftBody(SoftParticles[I]);
-#elif CJ_PASS == 58
+#elif CJ_PASS == CJ_PASS_SoftJacobi
 	if (I < RangeCount) SolveSoftTet(I);
-#elif CJ_PASS == 59
+#elif CJ_PASS == CJ_PASS_SoftGather
 	if (I >= RangeCount) return;
 	uint Half = RangeCount >> 1;
 	uint P = SoftParticles[I < Half ? I : I - Half];
@@ -700,9 +616,9 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	float3 Correction = Sum / Span.y;
 	if (I < Half) Positions[P].xyz += Correction;
 	else SoftInterior[P].xyz += Correction;
-#elif CJ_PASS == 56
+#elif CJ_PASS == CJ_PASS_SoftVolumeBounds
 	if (I < RangeCount) BoundSoftVolume(I);
-#elif CJ_PASS == 57
+#elif CJ_PASS == CJ_PASS_SoftVolumeLimit
 	if (I >= RangeCount) return;
 	uint P = SoftParticles[I];
 	if (!Active(P)) return;
@@ -718,20 +634,20 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	}
 	if (InvMass(P) > 0) SoftInterior[P].xyz = ProjectPin(P, SoftInterior[P].xyz, Mid);
 	else SoftInterior[P].xyz = Mid;
-#elif CJ_PASS == 55
+#elif CJ_PASS == CJ_PASS_SoftInertiaShift
 	if (I >= RangeCount) return;
 	uint P = SoftParticles[I];
 	if (InvMass(P) == 0) return;
 	float4 Shift = float4(ComponentDelta * MotionGroups[Meta[P].y].x, 0);
 	SoftInterior[P] -= Shift;
 	SoftPrevious[P] -= Shift;
-#elif CJ_PASS == 54
+#elif CJ_PASS == CJ_PASS_SoftElastic
 	if (I < RangeCount) SolveSoftPrism(RangeStart + I);
-#elif CJ_PASS == 61
+#elif CJ_PASS == CJ_PASS_SoftViscosity
 	if (I < RangeCount) ComputeSoftViscosity(I);
-#elif CJ_PASS == 62
+#elif CJ_PASS == CJ_PASS_SoftViscosityApply
 	if (I < RangeCount) ApplySoftViscosity(I);
-#elif CJ_PASS == 51 // Sample the free-tip skin spring in reference-mesh space.
+#elif CJ_PASS == CJ_PASS_TipVariation // Sample the free-tip skin spring in reference-mesh space.
 	if (I >= NumParticles) return;
 	uint Group = Meta[I].y;
 	float4 V = VariationGroups[Group];
@@ -745,15 +661,15 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		Tip = clamp(Tip + V.x * Wave, 0, Range.x);
 	}
 	OutTipStrength[I] = Tip;
-#elif CJ_PASS == 0 // Gather representative skin targets. Initialize Verlet history once.
+#elif CJ_PASS == CJ_PASS_Targets // Gather representative skin targets. Initialize Verlet history once.
 	if (I >= NumParticles) return;
 	float4 Target = ParticleSkin(I);
 	Targets[I] = Target;
 	// Also runs on frames with no fixed tick: switching to 1 clears old motion immediately.
 	if (FollowsSkin(I)) { Positions[I] = Target; PreviousPositions[I] = Target; PreviousOffsets[I] = 0; LastTargets[I] = Target; }
 	if (ResetState != 0) { Positions[I] = Target; PreviousPositions[I] = Target; LastTargets[I] = Target; FrameTargets[I] = Target; PreviousOffsets[I] = 0; }
-#elif CJ_PASS == 1 || CJ_PASS == 46 // Verlet integration; 46 also clears the constraint multipliers (pass 8).
-#if CJ_PASS == 46
+#elif CJ_PASS == CJ_PASS_Verlet || CJ_PASS == CJ_PASS_VerletReset // Verlet integration; 46 also clears the constraint multipliers (pass 8).
+#if CJ_PASS == CJ_PASS_VerletReset
 	if (I < NumConstraints) { Lambdas[I] = 0; ShapeLambdas[I] = 0; }
 #endif
 	if (I >= NumParticles || !Active(I)) return;
@@ -772,13 +688,13 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	}
 	PreviousPositions[I] = float4(InvMass(I) == 0 && !StableContacts ? Next : X, 1);
 	Positions[I] = float4(Next, 1);
-#elif CJ_PASS == 2 || CJ_PASS == 4 // XPBD constraint evaluation, Jacobi or colored Gauss-Seidel
+#elif CJ_PASS == CJ_PASS_Jacobi || CJ_PASS == CJ_PASS_Colored // XPBD constraint evaluation, Jacobi or colored Gauss-Seidel
 	if (I >= RangeCount) return;
 	uint CI = RangeStart + I;
 	FConstraint C = Constraints[CI];
 	uint4 Id = C.Indices;
 	uint Count = C.Rest.y > 0 ? 4 : 2;
-#if CJ_PASS == 2
+#if CJ_PASS == CJ_PASS_Jacobi
 	[unroll] for (uint K = 0; K < 4; ++K) Corrections[CI * 4 + K] = 0;
 #endif
 	if (!Active(Id.x)) return;
@@ -827,18 +743,16 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	{
 		if (K >= Count) break;
 		float3 Delta = Weight[K] * Grad[K] * DLambda;
-#if CJ_PASS == 2
+#if CJ_PASS == CJ_PASS_Jacobi
 		Corrections[CI * 4 + K] = float4(Delta, 1);
 #else
 		Positions[Id[K]] = float4(X[K] + Delta, 1);
 #endif
 	}
-#elif CJ_PASS == 21 || CJ_PASS == 22 || CJ_PASS == 38 // Local shape: compliant edge vectors, with no absolute-position attraction.
+#elif CJ_PASS == CJ_PASS_ShapeColored || CJ_PASS == CJ_PASS_ShapeDistance // Local shape: compliant edge vectors, with no absolute-position attraction.
 	if (I >= RangeCount) return;
 	uint CI = RangeStart + I;
-#if CJ_PASS == 21
-	[unroll] for (uint K = 0; K < 4; ++K) Corrections[CI * 4 + K] = 0;
-#elif CJ_PASS == 38
+#if CJ_PASS == CJ_PASS_ShapeDistance
 	Corrections[CI * 2] = 0;
 	Corrections[CI * 2 + 1] = 0;
 #endif
@@ -866,17 +780,14 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	float3 Value = Positions[A].xyz - Positions[B].xyz - TargetEdge;
 	float3 DLambda = (-Value - Alpha * ShapeLambdas[CI].xyz) / (WA + WB + Alpha);
 	ShapeLambdas[CI] += float4(DLambda, 0);
-#if CJ_PASS == 21
-	Corrections[CI * 4] = float4(WA * DLambda, 1);
-	Corrections[CI * 4 + 1] = float4(-WB * DLambda, 1);
-#elif CJ_PASS == 38
+#if CJ_PASS == CJ_PASS_ShapeDistance
 	Corrections[CI * 2] = float4(WA * DLambda, 1);
 	Corrections[CI * 2 + 1] = float4(-WB * DLambda, 1);
 #else
 	Positions[A] += float4(WA * DLambda, 0);
 	Positions[B] -= float4(WB * DLambda, 0);
 #endif
-#elif CJ_PASS == 23 // Compliant pose spring: remove the translation null mode as stiffness approaches 1.
+#elif CJ_PASS == CJ_PASS_ShapePose // Compliant pose spring: remove the translation null mode as stiffness approaches 1.
 	if (I >= NumParticles || !Active(I) || InvMass(I) == 0) return;
 	if (!SolveSkinSpring(I)) return;
 	float Shape = SkinStrength(I);
@@ -891,7 +802,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	float3 DLambda = (-Value - Alpha * ShapeLambdas[LI].xyz) / (1 + Alpha);
 	ShapeLambdas[LI] += float4(DLambda, 0);
 	Positions[I] = float4(ProjectPin(I, Positions[I].xyz + DLambda, Center), 1);
-#elif CJ_PASS == 49 // Solve upper distance bounds on coarse vertices using a common position snapshot.
+#elif CJ_PASS == CJ_PASS_CoarseStretchDelta // Solve upper distance bounds on coarse vertices using a common position snapshot.
 	if (I >= NumParticles) return;
 	uint4 R = Ranges[RangeStart + I];
 	float3 Sum = 0;
@@ -913,7 +824,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		}
 	}
 	Positions[I] = float4(Sum / max(1.e-12, TotalWeight), 0);
-#elif CJ_PASS == 50 // Interpolate displacements, preserving each fine vertex's folded position.
+#elif CJ_PASS == CJ_PASS_ProlongStretch // Interpolate displacements, preserving each fine vertex's folded position.
 	if (I >= NumParticles || !Active(I) || InvMass(I) <= 0) return;
 	uint4 R = Ranges[RangeStart + I];
 	float3 Delta = 0;
@@ -929,7 +840,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		float3 Corrected = PushCapsules(I, Positions[I].xyz + Delta, Center, Time);
 		Positions[I] = float4(ProjectPin(I, Corrected, Center), 1);
 	}
-#elif CJ_PASS == 37 // Jacobi strain sweep without the per-constraint correction buffer.
+#elif CJ_PASS == CJ_PASS_StrainParticle // Jacobi strain sweep without the per-constraint correction buffer.
 	if (I >= NumParticles) return;
 	float4 Source = StrainPositions[I];
 	if (!Active(I) || !StretchSweepActive()) { Positions[I] = Source; return; }
@@ -957,34 +868,25 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	}
 	if (AdaptiveStretch && Count > 0) InterlockedOr(StretchActivity[StretchSweep + 1], 1u);
 	Positions[I] = float4(GatherStrainPosition(I, Source.xyz, Sum, Count), 1);
-#elif CJ_PASS == 39 // Distance-only shape gather, preserving the reference correction order.
+#elif CJ_PASS == CJ_PASS_ShapeGather // Distance-only shape gather, preserving the reference correction order.
 	if (I >= NumParticles || !Active(I)) return;
 	uint2 R = ShapeRanges[I]; float3 Sum = 0; float Count = 0;
 	for (uint K = 0; K < R.y; ++K) { float4 C = Corrections[Adjacency[R.x + K]]; Sum += C.xyz; Count += C.w; }
 	Positions[I] = float4(Positions[I].xyz + Sum / max(1.0, Count), 1);
-#elif CJ_PASS == 3 || CJ_PASS == 30 // Jacobi gather: one thread writes each particle, no floating-point atomics.
+#elif CJ_PASS == CJ_PASS_Gather // Jacobi gather: one thread writes each particle, no floating-point atomics.
 	if (I >= NumParticles || !Active(I)) return;
 	uint4 R = Ranges[I];
-#if CJ_PASS == 30
-	if (!StretchSweepActive()) return;
-	precise float3 Sum = 0;
-#else
 	float3 Sum = 0;
-#endif
 	float Count = 0;
 	for (uint K = 0; K < R.y; ++K) { float4 C = Corrections[Adjacency[R.x + K]]; Sum += C.xyz; Count += C.w; }
-#if CJ_PASS == 30
-	Positions[I] = float4(GatherStrainPosition(I, Positions[I].xyz, Sum, Count), 1);
-#else
 	Positions[I] = float4(Positions[I].xyz + Sum / max(1.0, Count), 1);
-#endif
-#elif CJ_PASS == 5 // Zero-compliance XPBD pin sphere (inequality projection).
+#elif CJ_PASS == CJ_PASS_PinAndCapsule // Zero-compliance XPBD pin sphere (inequality projection).
 	if (I >= NumParticles || !Active(I)) return;
 	float3 Center = Anchor(I);
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
 	float3 X = InvMass(I) > 0 ? PushCapsules(I, ApplyTether(I, Positions[I].xyz), Center, Time) : Center;
 	Positions[I] = float4(ProjectPin(I, X, Center), 1);
-#elif CJ_PASS == 48 // Dedicated sphere/capsule budget after the other constraints.
+#elif CJ_PASS == CJ_PASS_CapsulePushOut // Dedicated sphere/capsule budget after the other constraints.
 	if (I >= NumParticles || !Active(I) || InvMass(I) == 0) return;
 	float3 Center = Anchor(I), X = Positions[I].xyz;
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
@@ -995,7 +897,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		X = Next;
 	}
 	Positions[I] = float4(X, 1);
-#elif CJ_PASS == 47 // Passes 3, 5, 23 and 11 in one dispatch. Reads StrainPositions, writes Positions (a separate buffer).
+#elif CJ_PASS == CJ_PASS_ParticleFinish // Passes 3, 5, 23 and 11 in one dispatch. Reads StrainPositions, writes Positions (a separate buffer).
 	if (I >= NumParticles) return;
 	if (!Active(I)) { Positions[I] = StrainPositions[I]; return; }
 	float3 X = FusedInput(I);
@@ -1018,7 +920,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (InvMass(I) > 0) X = TriangleContactPosition(I, X);
 #endif
 	Positions[I] = float4(X, 1);
-#elif CJ_PASS == 6 // Welded particles -> every render vertex. Unselected vertices retain LBS.
+#elif CJ_PASS == CJ_PASS_Output // Welded particles -> every render vertex. Unselected vertices retain LBS.
 	if (I >= NumVertices) return;
 	int P = Mapping[I]; if (P < 0) return;
 	float3 MorphOffset = HasDisplayMorph ? DisplaySkin[I].xyz - SkinPositions[I].xyz : 0;
@@ -1080,15 +982,15 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	}
 	X += MorphOffset;
 	OutputPositions[I * 3] = X.x; OutputPositions[I * 3 + 1] = X.y; OutputPositions[I * 3 + 2] = X.z;
-#elif CJ_PASS == 7
+#elif CJ_PASS == CJ_PASS_StoreTargets
 	if (I >= NumParticles) return;
 	// Pose at the end of the latest tick, so render offsets compare positions and skin of the same instant.
 	LastTargets[I] = lerp(FrameTargets[I], Targets[I], TickEndFrac);
-#elif CJ_PASS == 8
+#elif CJ_PASS == CJ_PASS_ResetLambda
 	if (I >= NumConstraints) return;
 	Lambdas[I] = 0;
 	ShapeLambdas[I] = 0;
-#elif CJ_PASS == 9 // Normals gather over welded vertices (smooth across UV seams); tangents stay per render vertex (UV-dependent).
+#elif CJ_PASS == CJ_PASS_Tangents // Normals gather over welded vertices (smooth across UV seams); tangents stay per render vertex (UV-dependent).
 	if (I >= NumVertices || Mapping[I] < 0) return;
 	if (RenderSkinStrength(Mapping[I], I) >= 1) return; // Keep the original skinned normals and tangents too.
 	float3 X = RenderPosition(I), N = 0, T = 0;
@@ -1120,7 +1022,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if(dot(T,T)<1.e-12) T=cross(N,abs(N.z)<0.9 ? float3(0,0,1) : float3(1,0,0));
 	OutputTangents[2*I]=float4(normalize(T),OldT.w);
 	OutputTangents[2*I+1]=float4(N,OldN.w);
-#elif CJ_PASS == 10 // Up to eight cells per triangle at its chosen grid level.
+#elif CJ_PASS == CJ_PASS_Hash // Up to eight cells per triangle at its chosen grid level.
 	uint4 F=Faces[I];
 #if !CJ_COMPACT_COLLISION
 	bool Needed=false;
@@ -1190,10 +1092,10 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		Links[Node]=Prev;
 		HashCells[Node] = int4(Cell, Level);
 	}
-#elif CJ_PASS == 11
+#elif CJ_PASS == CJ_PASS_TriangleContact
 	if(I>=NumParticles || !Active(I) || InvMass(I)==0) return;
 	Positions[I]=float4(TriangleContactPosition(I,Positions[I].xyz),1);
-#elif CJ_PASS == 12
+#elif CJ_PASS == CJ_PASS_LODTransfer
 	if (I>=NumParticles || InvMass(I)==0) return;
 	int Old=TransferMap[I];
 	if (Old<0) return;
@@ -1208,7 +1110,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		SoftInterior[I] = float4(ProjectPin(I, MidCenter + OldSoftInterior[Old].xyz - OldMidBase, MidCenter), 1);
 		SoftPrevious[I] = float4(ProjectPin(I, MidCenter + OldSoftPrevious[Old].xyz - OldMidBase, MidCenter), 1);
 	}
-#elif CJ_PASS == 13
+#elif CJ_PASS == CJ_PASS_BodySkin
 	if(I>=RangeCount) return;
 	int2 Range=BodyRanges[I]; float4 Rest=BodyRest[I]; float3 X=0;
 	for(int K=0; K<Range.y; ++K)
@@ -1217,28 +1119,23 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		X+=asfloat(W.y)*float3(dot(BoneRows[3*W.x],Rest), dot(BoneRows[3*W.x+1],Rest), dot(BoneRows[3*W.x+2],Rest));
 	}
 	BodySkinned[I]=float4(Range.y>0 ? X : Rest.xyz,1);
-#elif CJ_PASS == 14 // Interpolation origin: offset from the skin anchor at the start of the latest tick.
+#elif CJ_PASS == CJ_PASS_SnapshotOffsets // Interpolation origin: offset from the skin anchor at the start of the latest tick.
 	if (I >= NumParticles) return;
 	PreviousOffsets[I] = float4(Positions[I].xyz - TickStartTarget(I), 0);
-#elif CJ_PASS == 15 // This frame's skin targets become the next frame's interpolation start.
+#elif CJ_PASS == CJ_PASS_StoreFrameTargets // This frame's skin targets become the next frame's interpolation start.
 	if (I >= NumParticles) return;
 	FrameTargets[I] = Targets[I];
-#elif CJ_PASS == 17 // Inertia: keep free particles where they were in the world while the component moves (ComponentDelta = this part of the move).
+#elif CJ_PASS == CJ_PASS_InertiaShift // Inertia: keep free particles where they were in the world while the component moves (ComponentDelta = this part of the move).
 	if (I >= NumParticles || ResetState != 0 || InvMass(I) == 0) return;
 	float3 Shift = ComponentDelta * MotionGroups[Meta[I].y].x;
 	Positions[I] -= float4(Shift, 0);
 	PreviousPositions[I] -= float4(Shift, 0);
 	PreviousOffsets[I] -= float4(Shift, 0);
-#elif CJ_PASS == 18 || CJ_PASS == 29 // Strain limit, one color of distance constraints: shorten edges longer than rest x (1 + Allowed Stretch).
+#elif CJ_PASS == CJ_PASS_StrainLimit // Strain limit, one color of distance constraints: shorten edges longer than rest x (1 + Allowed Stretch).
 	// Runs after the pins and capsules of each iteration, so a few iterations still end with no edge far beyond the limit.
 	if (I >= RangeCount) return;
 	if (!StretchSweepActive()) return;
-#if CJ_PASS == 29
-	uint CI=I;
-	[unroll] for (uint K=0; K<4; ++K) Corrections[CI*4+K]=0;
-#else
 	uint CI=RangeStart+I;
-#endif
 	FConstraint C = Constraints[CI];
 	if (C.Rest.y!=0) return;
 	uint A = C.Indices.x, B = C.Indices.y;
@@ -1251,45 +1148,19 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (!ComputeStrainDelta(XA - XB, C.Rest.x, Slack, WA + WB, Delta)) return;
 	if (AdaptiveStretch) InterlockedOr(StretchActivity[StretchSweep + 1], 1u);
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(A).w);
-#if CJ_PASS == 29
-	Corrections[CI*4]=float4(-WA*Delta,1);
-	Corrections[CI*4+1]=float4(WB*Delta,1);
-#else
 	if (WA > 0) { float3 Center = Anchor(A); Positions[A] = float4(ProjectPin(A, PushCapsules(A, XA - WA * Delta, Center, Time), Center), 1); }
 	if (WB > 0) { float3 Center = Anchor(B); Positions[B] = float4(ProjectPin(B, PushCapsules(B, XB + WB * Delta, Center, Time), Center), 1); }
-#endif
-#elif CJ_PASS == 19 // Cloth triangles follow their particles between iterations. The hash cells of the substep stay; they are padded.
+#elif CJ_PASS == CJ_PASS_RefreshFaces // Cloth triangles follow their particles between iterations. The hash cells of the substep stay; they are padded.
 	uint4 F = Faces[I];
 	if (!ClothFace(F)) return;
-#if CJ_CANDIDATE_CACHE
-	bool Needed = false;
-	for (uint G = 0; G < GroupCount; ++G) Needed |= CollisionRules[G * (GroupCount + 2) + F.w] != 0;
-	if (!Needed) return;
-	float3 A = Positions[Mapping[F.x]].xyz, B = Positions[Mapping[F.y]].xyz, C = Positions[Mapping[F.z]].xyz;
-	float3 Lo = min(A, min(B, C)), Hi = max(A, max(B, C));
-	if (ContactIteration == 0)
-	{
-		CandidateBounds[2 * I] = float4(Lo, 0);
-		CandidateBounds[2 * I + 1] = float4(Hi, 0);
-	}
-	else if (any(Lo < CandidateBounds[2 * I].xyz - CandidateMargin * 0.5) ||
-		any(Hi > CandidateBounds[2 * I + 1].xyz + CandidateMargin * 0.5))
-	{
-		InterlockedOr(CandidateMotion[0], 1u);
-	}
-#endif
 	FacePositions[3*I] = float4(Positions[Mapping[F.x]].xyz, 0);
 	FacePositions[3*I+1] = float4(Positions[Mapping[F.y]].xyz, 0);
 	FacePositions[3*I+2] = float4(Positions[Mapping[F.z]].xyz, 0);
-#elif CJ_PASS == 20 || CJ_PASS == 28 // Edge contacts: colored legacy or snapshot Jacobi gather.
+#elif CJ_PASS == CJ_PASS_EdgeJacobi // Discrete edge contacts, snapshot Jacobi; Gather applies them.
 	// Particles against triangles miss two edges that cross away from their ends; coarse meshes pass through there.
-#if CJ_PASS == 28
 	if (I >= NumConstraints) return;
 	uint CI=I;
 	[unroll] for (uint K=0; K<4; ++K) Corrections[CI*4+K]=0;
-#else
-	uint CI=CJ_COMPACT_COLLISION ? I : RangeStart+I;
-#endif
 	FConstraint C = Constraints[CI];
 	if (C.Rest.y!=0) return;
 	uint PA = C.Indices.x, PB = C.Indices.y;
@@ -1372,51 +1243,29 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	float3 Push = Sum / Count;
 	float S = Along / Count;
 	float Scale = 1 / max((1 - S) * (1 - S) * WA + S * S * WB, 1.e-6);
-#if CJ_PASS == 28
 	Corrections[CI*4]=float4(Push*((1-S)*WA*Scale),1);
 	Corrections[CI*4+1]=float4(Push*(S*WB*Scale),1);
-#else
-	if (WA > 0) Positions[PA] = float4(ProjectPin(PA, XA + Push * ((1 - S) * WA * Scale), Anchor(PA)), 1);
-	if (WB > 0) Positions[PB] = float4(ProjectPin(PB, XB + Push * (S * WB * Scale), Anchor(PB)), 1);
-#endif
-#elif CJ_PASS == 31
+#elif CJ_PASS == CJ_PASS_EdgeContactBuild
 	BuildEdgeContacts(I);
-#elif CJ_PASS == 33
+#elif CJ_PASS == CJ_PASS_EdgeCandidates
 	BuildEdgeBVHCandidates(I);
-#elif CJ_PASS == 35
+#elif CJ_PASS == CJ_PASS_EdgeBounds
 	BuildEdgeBounds(I);
-#elif CJ_PASS == 36
+#elif CJ_PASS == CJ_PASS_EdgeBoundsRefit
 	RefitEdgeBounds(I);
-#elif CJ_PASS == 34
+#elif CJ_PASS == CJ_PASS_EdgeNarrowPhase
 	BuildParallelEdgeContacts(I/CHIFFON_THREAD_GROUP_SIZE,I%CHIFFON_THREAD_GROUP_SIZE);
-#elif CJ_PASS == 32
+#elif CJ_PASS == CJ_PASS_EdgeContactSolve
 	SolveEdgeContact(I);
-#elif CJ_PASS == 45
-	BuildRegionFaceBounds(I);
-#elif CJ_PASS == 42
-	BuildRegionBounds(I);
-#elif CJ_PASS == 44
-	if (I < RangeCount) ValidateRegionFace(I);
-#elif CJ_PASS == 43
-	BuildRegionPairs(I);
-#elif CJ_PASS == 40
-	if (I >= NumParticles) return;
-	// Both sweep endpoints must stay inside the common reference envelope.
-	float3 Reference = ContactCacheReference[I].xyz;
-	if (any(abs(Positions[I].xyz - Reference) > ContactCacheMargin * 0.5) ||
-		any(abs(PreviousPositions[I].xyz - Reference) > ContactCacheMargin * 0.5))
-		InterlockedOr(ContactCacheMotion[0], 1u);
-#elif CJ_PASS == 41
-	if (I < NumParticles && ContactCacheMotion[0] != 0) ContactCacheReference[I] = Positions[I];
-#elif CJ_PASS == 24
+#elif CJ_PASS == CJ_PASS_ContactBuild
 	BuildClothContacts(I);
-#elif CJ_PASS == 25
+#elif CJ_PASS == CJ_PASS_ContactSolve
 	SolveClothContact(I);
-#elif CJ_PASS == 27
+#elif CJ_PASS == CJ_PASS_ContactClamp
 	ClampClothSweep(I);
-#elif CJ_PASS == 26
+#elif CJ_PASS == CJ_PASS_ContactApply
 	ApplyClothContacts(I);
-#elif CJ_PASS == 16 // This frame's collision surface vertices become the next frame's interpolation start.
+#elif CJ_PASS == CJ_PASS_StoreFrameSkin // This frame's collision surface vertices become the next frame's interpolation start.
 	if (I >= RangeCount) return;
 	FrameSkin[I] = I < NumVertices ? SkinPositions[I] : BodySkinned[I - NumVertices];
 #endif

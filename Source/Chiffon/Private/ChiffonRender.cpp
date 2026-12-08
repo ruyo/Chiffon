@@ -428,6 +428,328 @@ struct FChiffonEarlyDecision
 	bool bPublish = false;
 };
 
+/** Render resources of the deformed LOD, validated before any output is bound. */
+struct FChiffonSkinInputs
+{
+	FSkeletalMeshObject* Mesh = nullptr;
+	int32 LODIndex = INDEX_NONE;
+	const FSkeletalMeshLODRenderData* LOD = nullptr;
+	uint32 VertexCount = 0;
+	FSkinWeightVertexBufferInfo Weights;
+	FRHIShaderResourceView* Positions = nullptr;
+	FRHIShaderResourceView* Tangents = nullptr;
+	bool bUnlimited = false;
+	TArray<FRHIShaderResourceView*> Bones;
+};
+
+/** Returns false when any required stream is missing, so no partially skinned buffer is ever published. */
+bool GatherChiffonSkinInputs(const FComputeContext& Context, const FChiffonWork& Work, FChiffonSkinInputs& In)
+{
+	In.Mesh = FSkeletalMeshDeformerHelpers::GetSkeletalMeshObject(const_cast<FSceneInterface*>(Context.Scene), Work.ComponentId);
+	if (!In.Mesh || !SupportsChiffonShaders(Context.Scene->GetShaderPlatform()))
+	{
+		return false;
+	}
+	In.LODIndex = In.Mesh->GetLOD();
+	const FSkeletalMeshRenderData& RenderData = In.Mesh->GetSkeletalMeshRenderData();
+	if (!RenderData.LODRenderData.IsValidIndex(In.LODIndex))
+	{
+		return false;
+	}
+	const FSkeletalMeshLODRenderData& LOD = RenderData.LODRenderData[In.LODIndex];
+	In.LOD = &LOD;
+	In.VertexCount = LOD.GetNumVertices();
+	In.Weights = In.Mesh->GetSkinWeightVertexBuffer_RenderThread(In.LODIndex);
+	In.Positions = LOD.StaticVertexBuffers.PositionVertexBuffer.GetSRV();
+	In.Tangents = LOD.StaticVertexBuffers.StaticMeshVertexBuffer.GetTangentsSRV();
+	In.bUnlimited = In.Weights.BoneInfluenceType == UnlimitedBoneInfluence;
+	if (!In.VertexCount || !In.Positions || !In.Tangents || !In.Weights.InputWeightStreamSRV
+		|| (In.bUnlimited && !In.Weights.InputWeightLookupStreamSRV))
+	{
+		return false;
+	}
+	// Validate every section before binding outputs.
+	for (int32 SectionIndex = 0; SectionIndex < LOD.RenderSections.Num(); ++SectionIndex)
+	{
+		const FSkelMeshRenderSection& Section = LOD.RenderSections[SectionIndex];
+		FRHIShaderResourceView* BoneSRV = FSkeletalMeshDeformerHelpers::GetBoneBufferForReading(In.Mesh, In.LODIndex, SectionIndex, false);
+		if (Section.NumVertices && !Section.bDisabled && !BoneSRV)
+		{
+			return false;
+		}
+		In.Bones.Add(BoneSRV);
+	}
+	return FSkeletalMeshDeformerHelpers::GetIndexOfFirstAvailableSection(In.Mesh, In.LODIndex) != INDEX_NONE;
+}
+
+#if !UE_BUILD_SHIPPING
+/** Logs the M1 validation readback once both copies have landed. */
+void LogChiffonValidationReadback(FChiffonRenderState& State)
+{
+	if (!State.PositionReadback || !State.PositionReadback->IsReady() || !State.PreviousReadback->IsReady())
+	{
+		return;
+	}
+	const uint32 Bytes = State.ReadbackVertexCount * sizeof(FVector4f);
+	const FVector4f* Current = static_cast<const FVector4f*>(State.PositionReadback->Lock(Bytes));
+	const FVector4f* Previous = static_cast<const FVector4f*>(State.PreviousReadback->Lock(Bytes));
+	uint32 Invalid = 0;
+	float MaxDelta = 0;
+	float MaxRadius = 0;
+	for (uint32 Index = 0; Index < State.ReadbackVertexCount; ++Index)
+	{
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			Invalid += !FMath::IsFinite(Current[Index][Axis]) || !FMath::IsFinite(Previous[Index][Axis]);
+		}
+		MaxDelta = FMath::Max(MaxDelta, FVector3f(Current[Index] - Previous[Index]).Size());
+		MaxRadius = FMath::Max(MaxRadius, FVector3f(Current[Index]).Size());
+	}
+	State.PositionReadback->Unlock();
+	State.PreviousReadback->Unlock();
+	UE_LOG(LogChiffon, Display, TEXT("M1 GPU readback: request=%d vertices=%u invalid=%u maxDeltaCm=%.6f maxRadiusCm=%.6f"),
+		State.ValidationRequest, State.ReadbackVertexCount, Invalid, MaxDelta, MaxRadius);
+	State.PositionReadback.Reset();
+	State.PreviousReadback.Reset();
+}
+
+/** Timestamps that close the skinning and whole-frame ranges of an active GPU profile. */
+struct FChiffonProfileMarks
+{
+	FRHIRenderQuery* Middle = nullptr;
+	FRHIRenderQuery* End = nullptr;
+};
+
+/** Logs a finished chiffon.ProfileGPU run and opens this frame's timestamps while one is active. */
+FChiffonProfileMarks BeginChiffonProfile(FRDGBuilder& GraphBuilder, FChiffonRenderState& State, const FChiffonWork& Work,
+	const FChiffonEarlySkin* MeasuredEarly, uint32 VertexCount)
+{
+	FChiffonProfileMarks Marks;
+	constexpr int32 ProfileFrames=120;
+	if (State.ProfileQueries.Num()==ProfileFrames*3)
+	{
+		uint64 Last=0;
+		if (RHIGetRenderQueryResult(State.ProfileQueries.Last().GetQuery(),Last,false))
+		{
+			TArray<double> SkinTimes,SolverTimes,TotalTimes,FrameGpuTimes; double DeltaSum=0; bool Ready=true;
+			for (int32 F=0; F<ProfileFrames; ++F)
+			{
+				uint64 T[3];
+				for (int32 K=0; K<3; ++K) Ready &= RHIGetRenderQueryResult(State.ProfileQueries[F*3+K].GetQuery(),T[K],false);
+				uint64 EarlyBegin = 0, EarlyEnd = 0;
+				const auto& Early = State.EarlyProfileQueries[F];
+				if (Early.Key) Ready &= RHIGetRenderQueryResult(Early.Key, EarlyBegin, false) && RHIGetRenderQueryResult(Early.Value, EarlyEnd, false);
+				if (!Ready) break;
+				if (F<24) continue;
+				SkinTimes.Add(double(T[1]-T[0])/1000.0); SolverTimes.Add((double(T[2]-T[1])+double(EarlyEnd-EarlyBegin))/1000.0); TotalTimes.Add((double(T[2]-T[0])+double(EarlyEnd-EarlyBegin))/1000.0);
+				DeltaSum+=State.ProfileDeltas[F]*1000.0; FrameGpuTimes.Add(State.ProfileFrameGpu[F]);
+			}
+			if (Ready)
+			{
+				SkinTimes.Sort(); SolverTimes.Sort(); TotalTimes.Sort(); FrameGpuTimes.Sort(); const int32 Mid=TotalTimes.Num()/2,P95=FMath::FloorToInt(TotalTimes.Num()*0.95);
+				UE_LOG(LogChiffon,Display,TEXT("Full GPU profile request=%d vertices=%u samples=%d frameDeltaMs=%.3f skinMedianMs=%.4f solverOutputMedianMs=%.4f totalMedianMs=%.4f totalP95Ms=%.4f frameGpuMedianMs=%.3f frameGpuP95Ms=%.3f async=%d"),State.ProfileRequest,VertexCount,TotalTimes.Num(),DeltaSum/TotalTimes.Num(),SkinTimes[Mid],SolverTimes[Mid],TotalTimes[Mid],TotalTimes[P95],FrameGpuTimes[Mid],FrameGpuTimes[P95],State.Execution.bAsync ? 1 : 0);
+				State.ProfileQueries.Reset(); State.EarlyProfileQueries.Reset(); State.ProfileDeltas.Reset(); State.ProfileFrameGpu.Reset(); State.ProfilePool.SafeRelease();
+			}
+		}
+	}
+	const int32 ProfileRequest=CVarProfileGPU.GetValueOnRenderThread();
+	if (ProfileRequest>0 && ProfileRequest!=State.ProfileRequest && State.ProfileQueries.IsEmpty() && GSupportsTimestampRenderQueries)
+	{
+		State.ProfileRequest=ProfileRequest; State.ProfilePool=RHICreateRenderQueryPool(RQT_AbsoluteTime,ProfileFrames*3);
+	}
+	if (State.ProfilePool && State.ProfileQueries.Num()<ProfileFrames*3)
+	{
+		const int32 Base=State.ProfileQueries.Num();
+		for (int32 K=0; K<3; ++K) State.ProfileQueries.Add(State.ProfilePool->AllocateQuery());
+		State.EarlyProfileQueries.Emplace(MeasuredEarly ? MeasuredEarly->Begin : nullptr, MeasuredEarly ? MeasuredEarly->End : nullptr);
+		State.ProfileDeltas.Add(Work.DeltaSeconds);
+		// GPU time of the last completed frame, all pipes; the one number that shows async overlap.
+		State.ProfileFrameGpu.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+		FRHIRenderQuery* Begin=State.ProfileQueries[Base].GetQuery(); Marks.Middle=State.ProfileQueries[Base+1].GetQuery(); Marks.End=State.ProfileQueries[Base+2].GetQuery();
+		GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileBegin"),ERDGPassFlags::None,[Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
+	}
+	return Marks;
+}
+
+void AddChiffonProfileMark(FRDGBuilder& GraphBuilder, FRHIRenderQuery* Query, FRDGEventName&& Name)
+{
+	if (Query)
+	{
+		GraphBuilder.AddPass(MoveTemp(Name), ERDGPassFlags::None, [Query](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Query); });
+	}
+}
+#endif
+
+/** Inputs of one frame's skinning dispatches. */
+struct FChiffonSkinTargets
+{
+	ERDGPassFlags PassFlags = ERDGPassFlags::Compute;
+	bool bReset = false;
+	bool bSeparateSkin = false;
+	FRHIShaderResourceView* Morph = nullptr;
+	FRHIShaderResourceView* PreviousMorph = nullptr;
+	FRDGBufferRef Particles = nullptr;
+	FRDGBufferRef PreviousParticles = nullptr;
+	FRDGBufferRef PhysicsSkin = nullptr;
+	FRDGBufferRef OutputPosition = nullptr;
+	FRDGBufferRef OutputTangent = nullptr;
+};
+
+/** Skins every enabled section into the particles and the vertex factory streams. */
+void AddChiffonSkinSectionPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel, const FChiffonSkinInputs& In,
+	const FChiffonSkinTargets& Out)
+{
+	FChiffonSkinningCS::FPermutationDomain Permutation;
+	Permutation.Set<FChiffonSkinningCS::FSeparateSkin>(Out.bSeparateSkin);
+	Permutation.Set<FChiffonSkinningCS::FPreviousSkin>(Out.PreviousParticles != nullptr);
+	Permutation.Set<FChiffonSkinningCS::FUnlimited>(In.bUnlimited);
+	Permutation.Set<FChiffonSkinningCS::FIndex16>(In.Weights.bUse16BitBoneIndex);
+	Permutation.Set<FChiffonSkinningCS::FWeight16>(In.Weights.bUse16BitBoneWeight);
+	TShaderMapRef<FChiffonSkinningCS> Shader(GetGlobalShaderMap(FeatureLevel), Permutation);
+
+	const FSkeletalMeshLODRenderData& LOD = *In.LOD;
+	for (int32 SectionIndex = 0; SectionIndex < LOD.RenderSections.Num(); ++SectionIndex)
+	{
+		const FSkelMeshRenderSection& Section = LOD.RenderSections[SectionIndex];
+		if (!Section.NumVertices || Section.bDisabled)
+		{
+			continue;
+		}
+		auto* Parameters = GraphBuilder.AllocParameters<FChiffonSkinningCS::FParameters>();
+		Parameters->BaseVertex = Section.BaseVertexIndex;
+		Parameters->NumVertices = Section.NumVertices;
+		Parameters->NumBoneInfluences = In.Weights.MaxBoneInfluences;
+		Parameters->InputWeightStride = In.Weights.InputWeightStride;
+		Parameters->InputWeightIndexSize = In.Weights.InputWeightIndexSize;
+		Parameters->HasMorph = Out.Morph ? 1 : 0;
+		Parameters->HasPreviousMorph = Out.PreviousMorph ? 1 : 0;
+		Parameters->ResetHistory = Out.bReset ? 1 : 0;
+		Parameters->BoneMatrices = In.Bones[SectionIndex];
+		if (Out.PreviousParticles)
+		{
+			FRHIShaderResourceView* PreviousBones = FSkeletalMeshDeformerHelpers::GetBoneBufferForReading(In.Mesh, In.LODIndex, SectionIndex, true);
+			Parameters->PreviousBoneMatrices = PreviousBones ? PreviousBones : In.Bones[SectionIndex];
+			Parameters->PreviousMorphInput = Out.PreviousMorph ? Out.PreviousMorph : In.Positions;
+			Parameters->PreviousParticlePositions = GraphBuilder.CreateUAV(Out.PreviousParticles);
+		}
+		Parameters->InputWeightStream = In.Weights.InputWeightStreamSRV;
+		Parameters->InputWeightLookupStream = In.bUnlimited ? In.Weights.InputWeightLookupStreamSRV : In.Weights.InputWeightStreamSRV;
+		Parameters->PositionInput = In.Positions;
+		Parameters->TangentInput = In.Tangents;
+		Parameters->MorphInput = Out.Morph ? Out.Morph : In.Positions;
+		Parameters->OutputPositions = GraphBuilder.CreateUAV(Out.OutputPosition, PF_R32_FLOAT);
+		Parameters->OutputTangents = GraphBuilder.CreateUAV(Out.OutputTangent, PF_R16G16B16A16_SNORM);
+		Parameters->ParticlePositions = GraphBuilder.CreateUAV(Out.Particles);
+		if (Out.bSeparateSkin) Parameters->UnmorphedSkin = GraphBuilder.CreateUAV(Out.PhysicsSkin);
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.Section %d", SectionIndex), Out.PassFlags,
+			Shader, Parameters, FIntVector(FMath::DivideAndRoundUp(Section.NumVertices, ThreadGroupSize), 1, 1));
+	}
+}
+
+/** Publishes a finished early or CPU solve in place of the production solver. Returns the teleport flag. */
+bool AddChiffonPublishPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel, FChiffonRenderState& State,
+	FChiffonWork& Work, const FChiffonEarlyDecision& Early, const FChiffonCpuJob* Job, const FChiffonCpuResult* CPU,
+	bool bDedicated, uint32 VertexCount, const FChiffonSkinTargets& Out)
+{
+	auto* P = GraphBuilder.AllocParameters<FChiffonPublishCS::FParameters>();
+	P->NumVertices = VertexCount;
+	if (CPU)
+	{
+		// A later LOD transfer must never read positions last written by a different backend.
+		if (!State.bLastWasCPU) State.Simulation.Positions.SafeRelease();
+		State.Simulation.Data = Job->Data;
+		State.Simulation.Static = GetChiffonStaticBuffers(GraphBuilder, Job->Data);
+		const auto& Buffers = *State.Simulation.Static;
+		auto Read = [&GraphBuilder](const auto& B) { return GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(B)); };
+		P->HasCpuBinding = !Job->Data->BindingParticles.IsEmpty();
+		P->CpuOffsets = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.CpuOffsets"), sizeof(FVector4f),
+			CPU->ParticleOffsets.Num(), CPU->ParticleOffsets.GetData(), CPU->ParticleOffsets.Num()*sizeof(FVector4f)));
+		P->CpuMapping = Read(Buffers.Mapping);
+		P->CpuBinding = Read(Buffers.BindingParticles);
+		P->CpuWeights = Read(Buffers.BindingWeights);
+		P->HasCpuBindingOffsets = !Job->Data->BindingOffsets.IsEmpty();
+		P->CpuBindingOffsets = Read(Buffers.BindingOffsets);
+		TArray<FVector4f> Targets;
+		Targets.Reserve(FMath::Max(1, CPU->Targets.Num()));
+		for (const FVector3f& Target : CPU->Targets) Targets.Emplace(Target, 1);
+		if (Targets.IsEmpty()) Targets.Emplace(0, 0, 0, 0);
+		P->CpuTargets = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.CpuTargets"), sizeof(FVector4f),
+			Targets.Num(), Targets.GetData(), Targets.Num()*sizeof(FVector4f)));
+	}
+	else
+	{
+		if (bDedicated)
+			ChiffonQueue::Acquire(GraphBuilder, State.EarlySkin->Output, GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Skin),
+				GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Solved));
+		P->EarlySkin = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Skin));
+		P->SolvedPositions = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Solved), PF_R32_FLOAT);
+	}
+	P->OutputPositions = GraphBuilder.CreateUAV(Out.OutputPosition, PF_R32_FLOAT);
+	FChiffonPublishCS::FPermutationDomain PublishPermutation;
+	PublishPermutation.Set<FChiffonPublishCS::FCPU>(CPU != nullptr);
+	TShaderMapRef<FChiffonPublishCS> Publish(GetGlobalShaderMap(FeatureLevel), PublishPermutation);
+	FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.PublishCloth"), Out.PassFlags,
+		Publish, P, FIntVector(FMath::DivideAndRoundUp(VertexCount, ThreadGroupSize), 1, 1));
+	AddChiffonPublishedTangents(GraphBuilder, FeatureLevel, State.Simulation, Work.Frame, Out.Particles, Out.OutputPosition, Out.OutputTangent);
+#if WITH_EDITOR
+	if (Early.bPublish && Work.Frame.bValidateEarly) CheckChiffonEarlyOutput(GraphBuilder, State, Work.Frame,
+		GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Skin), GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Solved), Out.Particles, Out.OutputPosition);
+#endif
+	return CPU ? CPU->bReset : State.EarlySkin->bTeleport;
+}
+
+/** Runs the cooked GPU solver on this frame's skin. Leaves bTeleport untouched when the LOD has no matching data. */
+void AddChiffonProductionSolver(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel, FChiffonRenderState& State,
+	FChiffonWork& Work, const FChiffonSkinInputs& In, bool bResetSolver, const FChiffonSkinTargets& Out, bool& bTeleport)
+{
+	const auto* Data = State.Input->LODs.Find(In.LODIndex);
+	if (!Data || (*Data)->RenderToParticle.Num() != int32(In.VertexCount))
+	{
+		return;
+	}
+	FRDGBufferRef BoneRows = nullptr;
+	const uint32 NumRefBones = uint32(Work.Frame.BoneRows.Num() / 3);
+	if (NumRefBones > 0 && (!(*Data)->SoftTets.IsEmpty() || (Work.Frame.UsesBodyMesh() && !(*Data)->BodyRest.IsEmpty())))
+	{
+		// Start from the game-thread render matrices (covers bones this LOD does not skin), then
+		// overwrite every bone the cloth sections use with the render bone buffers.
+		BoneRows = CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.BoneRows"), sizeof(FVector4f), NumRefBones * 3,
+			Work.Frame.BoneRows.GetData(), NumRefBones * 3 * sizeof(FVector4f));
+		AddGatherBonePasses(GraphBuilder, FeatureLevel, *In.LOD, In.Bones, BoneRows, NumRefBones, Out.PassFlags);
+	}
+#if WITH_EDITOR
+	if (Work.Frame.bValidateEarly) MarkChiffonEarlyStage(GraphBuilder, State, Work.Frame, 0);
+	if (State.FrameProbe) MarkChiffonProductionSolver(GraphBuilder, State, Work.Frame, true);
+#endif
+	bTeleport = AddChiffonSimulationPasses(GraphBuilder, FeatureLevel, State.Simulation, *Data, Out.PhysicsSkin, Out.OutputPosition, Out.OutputTangent,
+		BoneRows, Work.DeltaSeconds, bResetSolver, Work.Frame, nullptr, nullptr, Out.bSeparateSkin ? Out.Particles : nullptr);
+#if WITH_EDITOR
+	if (Work.Frame.bValidateEarly) MarkChiffonEarlyStage(GraphBuilder, State, Work.Frame, 1);
+	if (State.FrameProbe) MarkChiffonProductionSolver(GraphBuilder, State, Work.Frame, false);
+#endif
+}
+
+/** Records which solver produced this frame and why, for the editor status line. */
+void UpdateChiffonExecution(FChiffonRenderState& State, const FChiffonWork& Work, const FChiffonEarlyDecision& Early,
+	int32 LODIndex, bool bPreviewReplay, bool bCpu, bool bHasJob, FName QueueReason)
+{
+	const bool bSimulated = State.Input && State.Input->LODs.Contains(LODIndex);
+	FName Reason;
+	if (bPreviewReplay) Reason = TEXT("Solver OFF comparison");
+	else if (!bSimulated) Reason = TEXT("No cooked simulation for this LOD");
+	else if (bCpu) Reason = NAME_None;
+	else if (!Work.Frame.CpuUnavailable.IsNone()) Reason = Work.Frame.CpuUnavailable;
+	else if (bHasJob) Reason = TEXT("CPU result or LOD unavailable");
+	else if (Work.Frame.bUseMorphTargets) Reason = TEXT("Physics morph enabled");
+	else if (Early.bRequested && !Early.bPublish)
+		Reason = Early.bHasStep ? FName(TEXT("Finalized inputs changed")) :
+			State.LastEarlyAttempt == Work.Frame.PoseFrame && !State.EarlyReason.IsNone() ? State.EarlyReason : FName(TEXT("No matching finalized pose or LOD resources"));
+	FScopeLock Lock(&State.ExecutionMutex);
+	State.Execution = {Work.Frame.SolverMode, Work.Frame.AsyncCompute, bPreviewReplay ? FName(TEXT("Replay")) : !bSimulated ? FName(TEXT("Skin only")) :
+		bCpu ? FName(TEXT("CPU Async")) : Early.bPublish ? FName(TEXT("GPU Early")) : FName(TEXT("GPU Normal")), Reason,
+		bCpu ? FName(TEXT("CPU solver")) : Early.bPublish ? State.EarlySkin->QueueReason : QueueReason, bSimulated && !bPreviewReplay && !bCpu && State.Simulation.bSolverOnAsyncPipe};
+}
+
 /** Returns false when no output was written; the caller must then run the engine fallback. */
 bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 {
@@ -436,73 +758,19 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	{
 		return false;
 	}
-	#if !UE_BUILD_SHIPPING
-	if (State.PositionReadback && State.PositionReadback->IsReady() && State.PreviousReadback->IsReady())
-	{
-		const uint32 Bytes = State.ReadbackVertexCount * sizeof(FVector4f);
-		const FVector4f* Current = static_cast<const FVector4f*>(State.PositionReadback->Lock(Bytes));
-		const FVector4f* Previous = static_cast<const FVector4f*>(State.PreviousReadback->Lock(Bytes));
-		uint32 Invalid = 0;
-		float MaxDelta = 0;
-		float MaxRadius = 0;
-		for (uint32 Index = 0; Index < State.ReadbackVertexCount; ++Index)
-		{
-			for (int32 Axis = 0; Axis < 3; ++Axis)
-			{
-				Invalid += !FMath::IsFinite(Current[Index][Axis]) || !FMath::IsFinite(Previous[Index][Axis]);
-			}
-			MaxDelta = FMath::Max(MaxDelta, FVector3f(Current[Index] - Previous[Index]).Size());
-			MaxRadius = FMath::Max(MaxRadius, FVector3f(Current[Index]).Size());
-		}
-		State.PositionReadback->Unlock();
-		State.PreviousReadback->Unlock();
-		UE_LOG(LogChiffon, Display, TEXT("M1 GPU readback: request=%d vertices=%u invalid=%u maxDeltaCm=%.6f maxRadiusCm=%.6f"),
-			State.ValidationRequest, State.ReadbackVertexCount, Invalid, MaxDelta, MaxRadius);
-		State.PositionReadback.Reset();
-		State.PreviousReadback.Reset();
-	}
+#if !UE_BUILD_SHIPPING
+	LogChiffonValidationReadback(State);
 #endif
-	FSkeletalMeshObject* Mesh = FSkeletalMeshDeformerHelpers::GetSkeletalMeshObject(
-		const_cast<FSceneInterface*>(Context.Scene), Work.ComponentId);
-	if (!Mesh || !SupportsChiffonShaders(Context.Scene->GetShaderPlatform()))
+	FChiffonSkinInputs In;
+	if (!GatherChiffonSkinInputs(Context, Work, In))
 	{
 		return false;
 	}
-	const int32 LODIndex = Mesh->GetLOD();
-	const FSkeletalMeshRenderData& RenderData = Mesh->GetSkeletalMeshRenderData();
-	if (!RenderData.LODRenderData.IsValidIndex(LODIndex))
-	{
-		return false;
-	}
-	const FSkeletalMeshLODRenderData& LOD = RenderData.LODRenderData[LODIndex];
-	const uint32 VertexCount = LOD.GetNumVertices();
-	const FSkinWeightVertexBufferInfo Weights = Mesh->GetSkinWeightVertexBuffer_RenderThread(LODIndex);
-	FRHIShaderResourceView* Positions = LOD.StaticVertexBuffers.PositionVertexBuffer.GetSRV();
-	FRHIShaderResourceView* Tangents = LOD.StaticVertexBuffers.StaticMeshVertexBuffer.GetTangentsSRV();
-	const bool bUnlimited = Weights.BoneInfluenceType == UnlimitedBoneInfluence;
-	if (!VertexCount || !Positions || !Tangents || !Weights.InputWeightStreamSRV
-		|| (bUnlimited && !Weights.InputWeightLookupStreamSRV))
-	{
-		return false;
-	}
-	// Validate every section before binding outputs: never publish partially skinned buffers.
-	TArray<FRHIShaderResourceView*> Bones;
-	for (int32 SectionIndex = 0; SectionIndex < LOD.RenderSections.Num(); ++SectionIndex)
-	{
-		const FSkelMeshRenderSection& Section = LOD.RenderSections[SectionIndex];
-		FRHIShaderResourceView* BoneSRV = FSkeletalMeshDeformerHelpers::GetBoneBufferForReading(Mesh, LODIndex, SectionIndex, false);
-		if (Section.NumVertices && !Section.bDisabled && !BoneSRV)
-		{
-			return false;
-		}
-		Bones.Add(BoneSRV);
-	}
-	if (FSkeletalMeshDeformerHelpers::GetIndexOfFirstAvailableSection(Mesh, LODIndex) == INDEX_NONE)
-	{
-		return false;
-	}
+	FSkeletalMeshObject* Mesh = In.Mesh;
+	const int32 LODIndex = In.LODIndex;
+	const uint32 VertexCount = In.VertexCount;
 	FRDGBuilder& GraphBuilder = Context.GraphBuilder;
-#if !UE_BUILD_SHIPPING || WITH_EDITOR
+#if !UE_BUILD_SHIPPING
 	const auto* MeasuredEarly = State.EarlySkin && State.EarlySkin->Pose.PoseFrame == Work.Frame.PoseFrame && State.EarlySkin->Begin
 		? State.EarlySkin.Get() : nullptr;
 #endif
@@ -538,50 +806,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 #endif
 #endif
 #if !UE_BUILD_SHIPPING
-	constexpr int32 ProfileFrames=120;
-	if (State.ProfileQueries.Num()==ProfileFrames*3)
-	{
-		uint64 Last=0;
-		if (RHIGetRenderQueryResult(State.ProfileQueries.Last().GetQuery(),Last,false))
-		{
-			TArray<double> SkinTimes,SolverTimes,TotalTimes,FrameGpuTimes; double DeltaSum=0; bool Ready=true;
-			for (int32 F=0; F<ProfileFrames; ++F)
-			{
-				uint64 T[3];
-				for (int32 K=0; K<3; ++K) Ready &= RHIGetRenderQueryResult(State.ProfileQueries[F*3+K].GetQuery(),T[K],false);
-				uint64 EarlyBegin = 0, EarlyEnd = 0;
-				const auto& Early = State.EarlyProfileQueries[F];
-				if (Early.Key) Ready &= RHIGetRenderQueryResult(Early.Key, EarlyBegin, false) && RHIGetRenderQueryResult(Early.Value, EarlyEnd, false);
-				if (!Ready) break;
-				if (F<24) continue;
-				SkinTimes.Add(double(T[1]-T[0])/1000.0); SolverTimes.Add((double(T[2]-T[1])+double(EarlyEnd-EarlyBegin))/1000.0); TotalTimes.Add((double(T[2]-T[0])+double(EarlyEnd-EarlyBegin))/1000.0);
-				DeltaSum+=State.ProfileDeltas[F]*1000.0; FrameGpuTimes.Add(State.ProfileFrameGpu[F]);
-			}
-			if (Ready)
-			{
-				SkinTimes.Sort(); SolverTimes.Sort(); TotalTimes.Sort(); FrameGpuTimes.Sort(); const int32 Mid=TotalTimes.Num()/2,P95=FMath::FloorToInt(TotalTimes.Num()*0.95);
-				UE_LOG(LogChiffon,Display,TEXT("Full GPU profile request=%d vertices=%u samples=%d frameDeltaMs=%.3f skinMedianMs=%.4f solverOutputMedianMs=%.4f totalMedianMs=%.4f totalP95Ms=%.4f frameGpuMedianMs=%.3f frameGpuP95Ms=%.3f async=%d"),State.ProfileRequest,VertexCount,TotalTimes.Num(),DeltaSum/TotalTimes.Num(),SkinTimes[Mid],SolverTimes[Mid],TotalTimes[Mid],TotalTimes[P95],FrameGpuTimes[Mid],FrameGpuTimes[P95],State.Execution.bAsync ? 1 : 0);
-				State.ProfileQueries.Reset(); State.EarlyProfileQueries.Reset(); State.ProfileDeltas.Reset(); State.ProfileFrameGpu.Reset(); State.ProfilePool.SafeRelease();
-			}
-		}
-	}
-	const int32 ProfileRequest=CVarProfileGPU.GetValueOnRenderThread();
-	if (ProfileRequest>0 && ProfileRequest!=State.ProfileRequest && State.ProfileQueries.IsEmpty() && GSupportsTimestampRenderQueries)
-	{
-		State.ProfileRequest=ProfileRequest; State.ProfilePool=RHICreateRenderQueryPool(RQT_AbsoluteTime,ProfileFrames*3);
-	}
-	FRHIRenderQuery* ProfileMiddle=nullptr; FRHIRenderQuery* ProfileEnd=nullptr;
-	if (State.ProfilePool && State.ProfileQueries.Num()<ProfileFrames*3)
-	{
-		const int32 Base=State.ProfileQueries.Num();
-		for (int32 K=0; K<3; ++K) State.ProfileQueries.Add(State.ProfilePool->AllocateQuery());
-		State.EarlyProfileQueries.Emplace(MeasuredEarly ? MeasuredEarly->Begin : nullptr, MeasuredEarly ? MeasuredEarly->End : nullptr);
-		State.ProfileDeltas.Add(Work.DeltaSeconds);
-		// GPU time of the last completed frame, all pipes; the one number that shows async overlap.
-		State.ProfileFrameGpu.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
-		FRHIRenderQuery* Begin=State.ProfileQueries[Base].GetQuery(); ProfileMiddle=State.ProfileQueries[Base+1].GetQuery(); ProfileEnd=State.ProfileQueries[Base+2].GetQuery();
-		GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileBegin"),ERDGPassFlags::None,[Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
-	}
+	const FChiffonProfileMarks Profile = BeginChiffonProfile(GraphBuilder, State, Work, MeasuredEarly, VertexCount);
 #endif
 	const bool bReset = State.VertexCount != VertexCount || State.LODIndex != LODIndex
 		|| State.MeshIdentity != Mesh || !State.ParticlePositions.IsValid();
@@ -595,17 +820,18 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		State.MeshIdentity = Mesh;
 		UE_LOG(LogChiffon, Display, TEXT("Allocated M1 state: vertices=%u LOD=%d"), VertexCount, LODIndex);
 	}
-	FRDGBufferRef Particles = GraphBuilder.RegisterExternalBuffer(State.ParticlePositions);
-	FRDGBufferRef PreviousParticles = nullptr;
+	FChiffonSkinTargets Out;
+	Out.bReset = bReset;
+	Out.Particles = GraphBuilder.RegisterExternalBuffer(State.ParticlePositions);
 #if !UE_BUILD_SHIPPING
 	const int32 ReadbackRequest = CVarValidateReadback.GetValueOnRenderThread();
 	const bool bValidateReadback = ReadbackRequest > 0 && ReadbackRequest != State.ValidationRequest && !State.PositionReadback;
-	if (bValidateReadback) PreviousParticles = GraphBuilder.CreateBuffer(Particles->Desc, TEXT("Chiffon.PreviousParticles"));
+	if (bValidateReadback) Out.PreviousParticles = GraphBuilder.CreateBuffer(Out.Particles->Desc, TEXT("Chiffon.PreviousParticles"));
 #endif
 	FRDGExternalAccessQueue ExternalAccessQueue;
-	FRDGBufferRef OutputPosition = FSkeletalMeshDeformerHelpers::AllocateVertexFactoryPositionBuffer(
+	Out.OutputPosition = FSkeletalMeshDeformerHelpers::AllocateVertexFactoryPositionBuffer(
 		GraphBuilder, ExternalAccessQueue, Mesh, LODIndex, TEXT("Chiffon.Position"));
-	FRDGBufferRef OutputTangent = FSkeletalMeshDeformerHelpers::AllocateVertexFactoryTangentBuffer(
+	Out.OutputTangent = FSkeletalMeshDeformerHelpers::AllocateVertexFactoryTangentBuffer(
 		GraphBuilder, ExternalAccessQueue, Mesh, LODIndex, TEXT("Chiffon.Tangent"));
 
 	bool bPreviewReplay = false;
@@ -618,22 +844,22 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	}
 	const int32 Slot = Step >= 0 ? Step % ChiffonComparisonLength : INDEX_NONE;
 	const bool bRecord = Step >= 0 && Step < ChiffonComparisonLength &&
-		uint64(ChiffonComparisonLength) * (OutputPosition->Desc.GetSize() + OutputTangent->Desc.GetSize()) <= 192ull * 1024 * 1024;
-	auto* FactoryPosition = OutputPosition;
-	auto* FactoryTangent = OutputTangent;
+		uint64(ChiffonComparisonLength) * (Out.OutputPosition->Desc.GetSize() + Out.OutputTangent->Desc.GetSize()) <= 192ull * 1024 * 1024;
+	auto* FactoryPosition = Out.OutputPosition;
+	auto* FactoryTangent = Out.OutputTangent;
 	if (bRecord)
 	{
 		State.Recording.SetNum(ChiffonComparisonLength);
-		OutputPosition = GraphBuilder.CreateBuffer(FactoryPosition->Desc, TEXT("Chiffon.ComparePosition"));
-		OutputTangent = GraphBuilder.CreateBuffer(FactoryTangent->Desc, TEXT("Chiffon.CompareTangent"));
+		Out.OutputPosition = GraphBuilder.CreateBuffer(FactoryPosition->Desc, TEXT("Chiffon.ComparePosition"));
+		Out.OutputTangent = GraphBuilder.CreateBuffer(FactoryTangent->Desc, TEXT("Chiffon.CompareTangent"));
 	}
 	bPreviewReplay = Step >= ChiffonComparisonLength && State.Recording.IsValidIndex(Slot) &&
 		State.Recording[Slot].Position && State.Recording[Slot].Tangent;
 #endif
-	FRHIShaderResourceView* Morph = FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, false);
-	FRHIShaderResourceView* PreviousMorph = PreviousParticles ? FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, true) : nullptr;
+	Out.Morph = FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, false);
+	Out.PreviousMorph = Out.PreviousParticles ? FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, true) : nullptr;
 	const bool bOff = !Work.Frame.bUseMorphTargets;
-	const FChiffonEarlyDecision Early(State, Work.Frame, Weights, Positions, bReset);
+	const FChiffonEarlyDecision Early(State, Work.Frame, In.Weights, In.Positions, bReset);
 	const auto& Job = Work.Frame.CpuJob;
 	const bool bUseJob = Job && Job->LOD == LODIndex && State.Input && Job->Data == State.Input->LODs.FindRef(LODIndex);
 #if WITH_EDITOR
@@ -653,159 +879,48 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	const bool bDedicated = Early.bPublish && State.EarlySkin->Output && !CPU && !bPreviewReplay;
 	if (bDedicated) Work.Frame.PassFlags = ERDGPassFlags::Compute;
 	else ChiffonQueue::Restore(GraphBuilder, State.Simulation.DedicatedQueue);
-	const ERDGPassFlags PassFlags = Work.Frame.PassFlags;
+	Out.PassFlags = Work.Frame.PassFlags;
 	const bool bResetSolver = bReset ||
 #if WITH_EDITOR
 		State.bWasReplaying ||
 #endif
 		State.bLastWasCPU || State.bLastUsedMorph != Work.Frame.bUseMorphTargets || (Early.bHasStep && !Early.bPublish);
-	bool bSeparateSkin = bOff && Morph && !Early.bPublish && !CPU;
+	Out.bSeparateSkin = bOff && Out.Morph && !Early.bPublish && !CPU;
 #if WITH_EDITOR
-	if (bPreviewReplay) bSeparateSkin = State.Recording[Slot].bSeparateSkin;
+	if (bPreviewReplay) Out.bSeparateSkin = State.Recording[Slot].bSeparateSkin;
 #endif
-	FRDGBufferRef PhysicsSkin = bSeparateSkin ? GraphBuilder.CreateBuffer(Particles->Desc, TEXT("Chiffon.UnmorphedSkin")) : Particles;
-	FChiffonSkinningCS::FPermutationDomain Permutation;
-	Permutation.Set<FChiffonSkinningCS::FSeparateSkin>(bSeparateSkin);
-	Permutation.Set<FChiffonSkinningCS::FPreviousSkin>(PreviousParticles != nullptr);
-	Permutation.Set<FChiffonSkinningCS::FUnlimited>(bUnlimited);
-	Permutation.Set<FChiffonSkinningCS::FIndex16>(Weights.bUse16BitBoneIndex);
-	Permutation.Set<FChiffonSkinningCS::FWeight16>(Weights.bUse16BitBoneWeight);
-	TShaderMapRef<FChiffonSkinningCS> Shader(GetGlobalShaderMap(Context.FeatureLevel), Permutation);
-
-	for (int32 SectionIndex = 0; SectionIndex < LOD.RenderSections.Num(); ++SectionIndex)
-	{
-		const FSkelMeshRenderSection& Section = LOD.RenderSections[SectionIndex];
-		if (!Section.NumVertices || Section.bDisabled)
-		{
-			continue;
-		}
-		auto* Parameters = GraphBuilder.AllocParameters<FChiffonSkinningCS::FParameters>();
-		Parameters->BaseVertex = Section.BaseVertexIndex;
-		Parameters->NumVertices = Section.NumVertices;
-		Parameters->NumBoneInfluences = Weights.MaxBoneInfluences;
-		Parameters->InputWeightStride = Weights.InputWeightStride;
-		Parameters->InputWeightIndexSize = Weights.InputWeightIndexSize;
-		Parameters->HasMorph = Morph ? 1 : 0;
-		Parameters->HasPreviousMorph = PreviousMorph ? 1 : 0;
-		Parameters->ResetHistory = bReset ? 1 : 0;
-		Parameters->BoneMatrices = Bones[SectionIndex];
-		if (PreviousParticles)
-		{
-			FRHIShaderResourceView* PreviousBones = FSkeletalMeshDeformerHelpers::GetBoneBufferForReading(Mesh, LODIndex, SectionIndex, true);
-			Parameters->PreviousBoneMatrices = PreviousBones ? PreviousBones : Bones[SectionIndex];
-			Parameters->PreviousMorphInput = PreviousMorph ? PreviousMorph : Positions;
-			Parameters->PreviousParticlePositions = GraphBuilder.CreateUAV(PreviousParticles);
-		}
-		Parameters->InputWeightStream = Weights.InputWeightStreamSRV;
-		Parameters->InputWeightLookupStream = bUnlimited ? Weights.InputWeightLookupStreamSRV : Weights.InputWeightStreamSRV;
-		Parameters->PositionInput = Positions;
-		Parameters->TangentInput = Tangents;
-		Parameters->MorphInput = Morph ? Morph : Positions;
-		Parameters->OutputPositions = GraphBuilder.CreateUAV(OutputPosition, PF_R32_FLOAT);
-		Parameters->OutputTangents = GraphBuilder.CreateUAV(OutputTangent, PF_R16G16B16A16_SNORM);
-		Parameters->ParticlePositions = GraphBuilder.CreateUAV(Particles);
-		if (bSeparateSkin) Parameters->UnmorphedSkin = GraphBuilder.CreateUAV(PhysicsSkin);
-		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.Section %d", SectionIndex), PassFlags,
-			Shader, Parameters, FIntVector(FMath::DivideAndRoundUp(Section.NumVertices, ThreadGroupSize), 1, 1));
-	}
-	#if !UE_BUILD_SHIPPING
+	Out.PhysicsSkin = Out.bSeparateSkin ? GraphBuilder.CreateBuffer(Out.Particles->Desc, TEXT("Chiffon.UnmorphedSkin")) : Out.Particles;
+	AddChiffonSkinSectionPasses(GraphBuilder, Context.FeatureLevel, In, Out);
+#if !UE_BUILD_SHIPPING
 	if (bValidateReadback)
 	{
 		State.ValidationRequest = ReadbackRequest;
 		State.ReadbackVertexCount = VertexCount;
 		State.PositionReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.ValidationCurrent"));
 		State.PreviousReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.ValidationPrevious"));
-		AddEnqueueCopyPass(GraphBuilder, State.PositionReadback.Get(), Particles, VertexCount * sizeof(FVector4f));
-		AddEnqueueCopyPass(GraphBuilder, State.PreviousReadback.Get(), PreviousParticles, VertexCount * sizeof(FVector4f));
+		AddEnqueueCopyPass(GraphBuilder, State.PositionReadback.Get(), Out.Particles, VertexCount * sizeof(FVector4f));
+		AddEnqueueCopyPass(GraphBuilder, State.PreviousReadback.Get(), Out.PreviousParticles, VertexCount * sizeof(FVector4f));
 	}
-#endif
-#if !UE_BUILD_SHIPPING
-	if (ProfileMiddle) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileSkinEnd"),ERDGPassFlags::None,[ProfileMiddle](FRHICommandList& Cmd) { Cmd.EndRenderQuery(ProfileMiddle); });
+	AddChiffonProfileMark(GraphBuilder, Profile.Middle, RDG_EVENT_NAME("Chiffon.ProfileSkinEnd"));
 #endif
 	bool bTeleport = false;
 	bool bRunProductionSolver = State.Input.IsValid() && !bPreviewReplay;
 #if WITH_EDITOR
 	if (State.FrameProbe && PublishChiffonFrameProbe(GraphBuilder, State, Work.Frame.ProbeGeneration,
-		Work.Frame.ProbeSerial, LODIndex, OutputPosition, bTeleport))
+		Work.Frame.ProbeSerial, LODIndex, Out.OutputPosition, bTeleport))
 	{
 		bRunProductionSolver = false;
 	}
 #endif
 	if (!bPreviewReplay && (Early.bPublish || CPU))
 	{
-		auto* P = GraphBuilder.AllocParameters<FChiffonPublishCS::FParameters>();
-		P->NumVertices = VertexCount;
-		if (CPU)
-		{
-			// A later LOD transfer must never read positions last written by a different backend.
-			if (!State.bLastWasCPU) State.Simulation.Positions.SafeRelease();
-			State.Simulation.Data = Job->Data;
-			State.Simulation.Static = GetChiffonStaticBuffers(GraphBuilder, Job->Data);
-			const auto& Buffers = *State.Simulation.Static;
-			auto Read = [&GraphBuilder](const auto& B) { return GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(B)); };
-			P->HasCpuBinding = !Job->Data->BindingParticles.IsEmpty();
-			P->CpuOffsets = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.CpuOffsets"), sizeof(FVector4f),
-				CPU->ParticleOffsets.Num(), CPU->ParticleOffsets.GetData(), CPU->ParticleOffsets.Num()*sizeof(FVector4f)));
-			P->CpuMapping = Read(Buffers.Mapping);
-			P->CpuBinding = Read(Buffers.BindingParticles);
-			P->CpuWeights = Read(Buffers.BindingWeights);
-			P->HasCpuBindingOffsets = !Job->Data->BindingOffsets.IsEmpty();
-			P->CpuBindingOffsets = Read(Buffers.BindingOffsets);
-			TArray<FVector4f> Targets;
-			Targets.Reserve(FMath::Max(1, CPU->Targets.Num()));
-			for (const FVector3f& Target : CPU->Targets) Targets.Emplace(Target, 1);
-			if (Targets.IsEmpty()) Targets.Emplace(0, 0, 0, 0);
-			P->CpuTargets = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.CpuTargets"), sizeof(FVector4f),
-				Targets.Num(), Targets.GetData(), Targets.Num()*sizeof(FVector4f)));
-		}
-		else
-		{
-			if (bDedicated)
-				ChiffonQueue::Acquire(GraphBuilder, State.EarlySkin->Output, GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Skin),
-					GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Solved));
-			P->EarlySkin = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Skin));
-			P->SolvedPositions = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Solved), PF_R32_FLOAT);
-		}
-		P->OutputPositions = GraphBuilder.CreateUAV(OutputPosition, PF_R32_FLOAT);
-		FChiffonPublishCS::FPermutationDomain PublishPermutation;
-		PublishPermutation.Set<FChiffonPublishCS::FCPU>(CPU.IsValid());
-		TShaderMapRef<FChiffonPublishCS> Publish(GetGlobalShaderMap(Context.FeatureLevel), PublishPermutation);
-		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Chiffon.PublishCloth"), PassFlags,
-			Publish, P, FIntVector(FMath::DivideAndRoundUp(VertexCount, ThreadGroupSize), 1, 1));
-		AddChiffonPublishedTangents(GraphBuilder, Context.FeatureLevel, State.Simulation, Work.Frame, Particles, OutputPosition, OutputTangent);
-#if WITH_EDITOR
-		if (Early.bPublish && Work.Frame.bValidateEarly) CheckChiffonEarlyOutput(GraphBuilder, State, Work.Frame,
-			GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Skin), GraphBuilder.RegisterExternalBuffer(State.EarlySkin->Solved), Particles, OutputPosition);
-#endif
-		bTeleport = CPU ? CPU->bReset : State.EarlySkin->bTeleport;
+		bTeleport = AddChiffonPublishPasses(GraphBuilder, Context.FeatureLevel, State, Work, Early, Job.Get(), CPU.Get(),
+			bDedicated, VertexCount, Out);
 		bRunProductionSolver = false;
 	}
 	if (bRunProductionSolver)
 	{
-		const auto* Data = State.Input->LODs.Find(LODIndex);
-		if (Data && (*Data)->RenderToParticle.Num() == int32(VertexCount))
-		{
-			FRDGBufferRef BoneRows = nullptr;
-			const uint32 NumRefBones = uint32(Work.Frame.BoneRows.Num() / 3);
-			if (NumRefBones > 0 && (!(*Data)->SoftTets.IsEmpty() || (Work.Frame.UsesBodyMesh() && !(*Data)->BodyRest.IsEmpty())))
-			{
-				// Start from the game-thread render matrices (covers bones this LOD does not skin), then
-				// overwrite every bone the cloth sections use with the render bone buffers.
-				BoneRows = CreateStructuredBuffer(GraphBuilder, TEXT("Chiffon.BoneRows"), sizeof(FVector4f), NumRefBones * 3,
-					Work.Frame.BoneRows.GetData(), NumRefBones * 3 * sizeof(FVector4f));
-				AddGatherBonePasses(GraphBuilder, Context.FeatureLevel, LOD, Bones, BoneRows, NumRefBones, PassFlags);
-			}
-#if WITH_EDITOR
-			if (Work.Frame.bValidateEarly) MarkChiffonEarlyStage(GraphBuilder, State, Work.Frame, 0);
-			if (State.FrameProbe) MarkChiffonProductionSolver(GraphBuilder, State, Work.Frame, true);
-#endif
-			bTeleport = AddChiffonSimulationPasses(GraphBuilder, Context.FeatureLevel, State.Simulation, *Data, PhysicsSkin, OutputPosition, OutputTangent,
-				BoneRows, Work.DeltaSeconds, bResetSolver, Work.Frame, nullptr, nullptr, bSeparateSkin ? Particles : nullptr);
-#if WITH_EDITOR
-			if (Work.Frame.bValidateEarly) MarkChiffonEarlyStage(GraphBuilder, State, Work.Frame, 1);
-			if (State.FrameProbe) MarkChiffonProductionSolver(GraphBuilder, State, Work.Frame, false);
-#endif
-		}
+		AddChiffonProductionSolver(GraphBuilder, Context.FeatureLevel, State, Work, In, bResetSolver, Out, bTeleport);
 	}
 	// Follow the final displayed surface, including proxy interpolation, morphs and early/CPU publication.
 	if (!bPreviewReplay && State.Input)
@@ -814,8 +929,8 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		if (Data && !Data->Followers.IsEmpty() && Data->RenderToParticle.Num() == int32(VertexCount))
 		{
 			auto Buffers = GetChiffonStaticBuffers(GraphBuilder, Data);
-			AddChiffonFollowPass(GraphBuilder, Context.FeatureLevel, PassFlags, Data->Followers.Num(),
-				GraphBuilder.RegisterExternalBuffer(Buffers->Followers), Particles, OutputPosition, OutputTangent);
+			AddChiffonFollowPass(GraphBuilder, Context.FeatureLevel, Out.PassFlags, Data->Followers.Num(),
+				GraphBuilder.RegisterExternalBuffer(Buffers->Followers), Out.Particles, Out.OutputPosition, Out.OutputTangent);
 		}
 	}
 #if WITH_EDITOR
@@ -824,10 +939,10 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	if (bRecord)
 	{
 		auto& Geometry = State.Recording[Slot];
-		Geometry.SkinFlags = PassFlags;
-		Geometry.bSeparateSkin = bSeparateSkin;
-		Geometry.Position = GraphBuilder.ConvertToExternalBuffer(OutputPosition);
-		Geometry.Tangent = GraphBuilder.ConvertToExternalBuffer(OutputTangent);
+		Geometry.SkinFlags = Out.PassFlags;
+		Geometry.bSeparateSkin = Out.bSeparateSkin;
+		Geometry.Position = GraphBuilder.ConvertToExternalBuffer(Out.OutputPosition);
+		Geometry.Tangent = GraphBuilder.ConvertToExternalBuffer(Out.OutputTangent);
 	}
 	if (bRecord || bPreviewReplay)
 	{
@@ -843,28 +958,12 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	else if (!Early.bSameSource)
 	{
 		const auto Data = State.Input ? State.Input->LODs.FindRef(LODIndex) : nullptr;
-		State.EarlySkin = Data ? CacheEarlySkin(GraphBuilder, LOD, Weights, Positions, Context.FeatureLevel, *Data) : nullptr;
+		State.EarlySkin = Data ? CacheEarlySkin(GraphBuilder, *In.LOD, In.Weights, In.Positions, Context.FeatureLevel, *Data) : nullptr;
 	}
 	else if (!Early.bPublish) State.EarlySkin->Solved.SafeRelease();
-	{
-		const bool bSimulated = State.Input && State.Input->LODs.Contains(LODIndex);
-		FName Reason;
-		if (bPreviewReplay) Reason = TEXT("Solver OFF comparison");
-		else if (!bSimulated) Reason = TEXT("No cooked simulation for this LOD");
-		else if (CPU) Reason = NAME_None;
-		else if (!Work.Frame.CpuUnavailable.IsNone()) Reason = Work.Frame.CpuUnavailable;
-		else if (Job) Reason = TEXT("CPU result or LOD unavailable");
-		else if (Work.Frame.bUseMorphTargets) Reason = TEXT("Physics morph enabled");
-		else if (Early.bRequested && !Early.bPublish)
-			Reason = Early.bHasStep ? FName(TEXT("Finalized inputs changed")) :
-				State.LastEarlyAttempt == Work.Frame.PoseFrame && !State.EarlyReason.IsNone() ? State.EarlyReason : FName(TEXT("No matching finalized pose or LOD resources"));
-		FScopeLock Lock(&State.ExecutionMutex);
-		State.Execution = {Work.Frame.SolverMode, Work.Frame.AsyncCompute, bPreviewReplay ? FName(TEXT("Replay")) : !bSimulated ? FName(TEXT("Skin only")) :
-			CPU ? FName(TEXT("CPU Async")) : Early.bPublish ? FName(TEXT("GPU Early")) : FName(TEXT("GPU Normal")), Reason,
-			CPU ? FName(TEXT("CPU solver")) : Early.bPublish ? State.EarlySkin->QueueReason : QueueReason, bSimulated && !bPreviewReplay && !CPU && State.Simulation.bSolverOnAsyncPipe};
-	}
+	UpdateChiffonExecution(State, Work, Early, LODIndex, bPreviewReplay, CPU.IsValid(), Job.IsValid(), QueueReason);
 #if WITH_EDITOR
-	if (Work.Frame.bValidateExecution) VerifyChiffonCpuOutput(GraphBuilder, State, Work.Frame, CPU.Get(), Particles, OutputPosition);
+	if (Work.Frame.bValidateExecution) VerifyChiffonCpuOutput(GraphBuilder, State, Work.Frame, CPU.Get(), Out.Particles, Out.OutputPosition);
 #endif
 	State.bLastWasCPU = CPU.IsValid();
 	State.bLastUsedMorph = Work.Frame.bUseMorphTargets;
@@ -874,7 +973,7 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 	FSkeletalMeshDeformerHelpers::UpdateVertexFactoryBufferOverrides(GraphBuilder, Mesh, LODIndex, bReset || bHistoryGap || bTeleport);
 	ExternalAccessQueue.Submit(GraphBuilder);
 #if !UE_BUILD_SHIPPING
-	if (ProfileEnd) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileEnd"),ERDGPassFlags::None,[ProfileEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(ProfileEnd); });
+	AddChiffonProfileMark(GraphBuilder, Profile.End, RDG_EVENT_NAME("Chiffon.ProfileEnd"));
 #endif
 #if WITH_EDITOR
 	if (Cost.Output && (!Early.bPublish || Cost.Early))

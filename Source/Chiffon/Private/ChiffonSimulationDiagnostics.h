@@ -14,7 +14,7 @@ namespace ChiffonDiagnostics
 /** Solver modes that the readback report prints or depends on. */
 struct FModes
 {
-	int32 ContactSolver, ClothContacts, Collision, Iterations, SolverMode, Tethers;
+	int32 ClothContacts, Collision, Iterations, SolverMode, Tethers;
 };
 /** True when chiffon.ValidateSolver asks for a sample that this state has not produced yet. */
 bool WantsReadback(const FChiffonSimulationState& State);

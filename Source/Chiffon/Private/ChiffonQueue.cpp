@@ -103,6 +103,27 @@ struct FDevice
 };
 static TUniquePtr<FDevice> Device;
 
+// One shader binding: which buffer goes to which SRV/UAV register, as Bind received it.
+struct FBinding
+{
+	FRDGBufferRef Buffer;
+	FView View;
+	EPixelFormat Format;
+	uint8 Index;
+	bool bWrite;
+	bool SameView(const FBinding& Other) const
+	{
+		return Buffer == Other.Buffer && Index == Other.Index && bWrite == Other.bWrite && Format == Other.Format;
+	}
+};
+// A descriptor range already written in this recording. Its views stay valid until the slot is recorded
+// again, so a dispatch with the same bindings (colors, iterations, substeps) points at it instead.
+struct FBoundTable
+{
+	TArray<FBinding, TInlineAllocator<16>> Bindings;
+	int32 Table;
+	uint32 Base;
+};
 struct FRecording
 {
 	FRDGBuilder* Graph;
@@ -111,6 +132,12 @@ struct FRecording
 	TMap<FRDGBufferRef, FView> Uploads;
 	TMap<FRDGBufferRef, TSharedPtr<FBuffer>> Buffers;
 	TArray<FExchange> Imports;
+	TArray<FBinding, TInlineAllocator<16>> Pending;
+	TArray<FBoundTable> Bound;
+	TMultiMap<uint32, int32> BoundByHash;
+	// Barriers wait here until the next command that touches the buffers, so each dispatch issues one call.
+	TArray<D3D12_RESOURCE_BARRIER, TInlineAllocator<16>> Barriers;
+	bool bUAVBarrier = false;
 	int32 Page = 0, Table = 0;
 	uint32 Base = 0;
 };
@@ -326,20 +353,31 @@ static TSharedPtr<FBuffer> Buffer(FRDGBufferRef B, bool bWrite)
 }
 static void Transition(FBuffer& B, D3D12_RESOURCE_STATES State)
 {
-	D3D12_RESOURCE_BARRIER Barrier = {};
 	if (B.State != State)
 	{
+		D3D12_RESOURCE_BARRIER Barrier = {};
 		Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 		Barrier.Transition = {B.Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, B.State, State};
 		B.State = State;
+		Current->Barriers.Add(Barrier);
 	}
-	else if (State == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+	// One barrier on all UAV accesses orders this command after every earlier write; it covers each
+	// buffer that stays in the UAV state.
+	else if (State == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) Current->bUAVBarrier = true;
+}
+static void FlushBarriers()
+{
+	if (Current->bUAVBarrier)
 	{
+		D3D12_RESOURCE_BARRIER Barrier = {};
 		Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-		Barrier.UAV.pResource = B.Resource;
+		Barrier.UAV.pResource = nullptr;
+		Current->Barriers.Add(Barrier);
+		Current->bUAVBarrier = false;
 	}
-	else return;
-	Current->Slot->List->ResourceBarrier(1, &Barrier);
+	if (Current->Barriers.IsEmpty()) return;
+	Current->Slot->List->ResourceBarrier(Current->Barriers.Num(), Current->Barriers.GetData());
+	Current->Barriers.Reset();
 }
 static FView View(FRDGBufferRef B, bool Write)
 {
@@ -396,7 +434,7 @@ uint8* Prepare(int32 Key)
 		Desc.CS = {Code.GetData(), SIZE_T(Code.Num())};
 		Verify(Device->Device->CreateComputePipelineState(&Desc, IID_PPV_ARGS(Pipeline.GetInitReference())));
 	}
-	Reserve(64);
+	Current->Pending.Reset();
 	uint8* Mapped = nullptr;
 	const auto Constants = Stage(256, ConstantBytes, nullptr, &Mapped);
 	auto* List = Current->Slot->List.GetReference();
@@ -404,14 +442,19 @@ uint8* Prepare(int32 Key)
 	List->SetComputeRootConstantBufferView(0, Constants.Resource->GetGPUVirtualAddress() + Constants.Offset);
 	return Mapped;
 }
-static void SetView(FRDGBufferRef BufferRef, uint32 Offset, bool Write, EPixelFormat Format)
+static void SetView(FRDGBufferRef BufferRef, uint32 Index, bool Write, EPixelFormat Format)
 {
-	auto V = View(BufferRef, Write);
-	const bool Typed = Format != PF_Unknown;
-	const uint32 Stride = Typed ? GPixelFormats[Format].BlockBytes : V.Stride;
-	const auto NativeFormat = Typed ? DXGI_FORMAT(GPixelFormats[Format].PlatformFormat) : DXGI_FORMAT_UNKNOWN;
-	auto Heap = Current->Slot->Tables[Current->Table].Visible.GetReference();
-	if (Write)
+	// Resolve now: the transition (and UAV barrier) must stay in dispatch order even when the
+	// descriptors are reused.
+	Current->Pending.Add({BufferRef, View(BufferRef, Write), Format, uint8(Index), Write});
+}
+static void WriteView(const FBinding& B, ID3D12DescriptorHeap* Heap)
+{
+	const FView& V = B.View;
+	const bool Typed = B.Format != PF_Unknown;
+	const uint32 Stride = Typed ? GPixelFormats[B.Format].BlockBytes : V.Stride;
+	const auto NativeFormat = Typed ? DXGI_FORMAT(GPixelFormats[B.Format].PlatformFormat) : DXGI_FORMAT_UNKNOWN;
+	if (B.bWrite)
 	{
 		D3D12_UNORDERED_ACCESS_VIEW_DESC D = {};
 		D.Format = NativeFormat;
@@ -419,7 +462,7 @@ static void SetView(FRDGBufferRef BufferRef, uint32 Offset, bool Write, EPixelFo
 		D.Buffer.FirstElement = V.Offset / Stride;
 		D.Buffer.NumElements = V.Size / Stride;
 		D.Buffer.StructureByteStride = Typed ? 0 : Stride;
-		Device->Device->CreateUnorderedAccessView(V.Resource, nullptr, &D, Cpu(Heap, 32 + Offset));
+		Device->Device->CreateUnorderedAccessView(V.Resource, nullptr, &D, Cpu(Heap, 32 + B.Index));
 	}
 	else
 	{
@@ -430,13 +473,40 @@ static void SetView(FRDGBufferRef BufferRef, uint32 Offset, bool Write, EPixelFo
 		D.Buffer.FirstElement = V.Offset / Stride;
 		D.Buffer.NumElements = V.Size / Stride;
 		D.Buffer.StructureByteStride = Typed ? 0 : Stride;
-		Device->Device->CreateShaderResourceView(V.Resource, &D, Cpu(Heap, Offset));
+		Device->Device->CreateShaderResourceView(V.Resource, &D, Cpu(Heap, B.Index));
 	}
 }
 void Bind(FRDGBufferSRVRef V, int32 I) { SetView(V->GetParent(), I, false, V->Desc.Format); }
 void Bind(FRDGBufferUAVRef V, int32 I) { SetView(V->GetParent(), I, true, V->Desc.Format); }
+// Points the dispatch at descriptors for the pending bindings: a range written earlier in the
+// current table when one matches, otherwise a new range.
+static void BindTables()
+{
+	auto& Pending = Current->Pending;
+	uint32 Hash = Pending.Num();
+	for (const FBinding& B : Pending)
+		Hash = HashCombineFast(Hash, HashCombineFast(GetTypeHash(B.Buffer), uint32(B.Index) | uint32(B.bWrite) << 8 | uint32(B.Format) << 9));
+	TArray<int32, TInlineAllocator<4>> Candidates;
+	Current->BoundByHash.MultiFind(Hash, Candidates);
+	for (int32 Candidate : Candidates)
+	{
+		const FBoundTable& Entry = Current->Bound[Candidate];
+		if (Entry.Table != Current->Table || Entry.Bindings.Num() != Pending.Num()) continue;
+		bool bSame = true;
+		for (int32 I = 0; bSame && I < Pending.Num(); ++I) bSame = Entry.Bindings[I].SameView(Pending[I]);
+		if (!bSame) continue;
+		Current->Base = Entry.Base;
+		return;
+	}
+	auto& Table = Reserve(64);
+	for (const FBinding& B : Pending) WriteView(B, Table.Visible);
+	Current->BoundByHash.Add(Hash, Current->Bound.Num());
+	Current->Bound.Add({Pending, Current->Table, Current->Base});
+}
 void Dispatch(FIntVector Groups)
 {
+	BindTables();
+	FlushBarriers();
 	auto* List = Current->Slot->List.GetReference();
 	List->SetComputeRootDescriptorTable(1, Gpu(0));
 	List->SetComputeRootDescriptorTable(2, Gpu(32));
@@ -472,6 +542,7 @@ void Clear(FRDGBuilder& G, FRDGBufferUAVRef U, uint32 Value, ERDGPassFlags Flags
 	Device->Device->CreateUnorderedAccessView(V.Resource, nullptr, &D, Handle);
 	Device->Device->CopyDescriptorsSimple(1, Cpu(Table.Visible, 0), Handle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 	const uint32 Values[] = {Value, Value, Value, Value};
+	FlushBarriers();
 	Current->Slot->List->ClearUnorderedAccessViewUint(Gpu(0), Handle, V.Resource, Values, 0, nullptr);
 }
 void Copy(FRDGBuilder& G, FRDGBufferRef To, FRDGBufferRef From)
@@ -480,6 +551,7 @@ void Copy(FRDGBuilder& G, FRDGBufferRef To, FRDGBufferRef From)
 	auto Src = Buffer(From, false), Dst = Buffer(To, true);
 	Transition(*Src, D3D12_RESOURCE_STATE_COPY_SOURCE);
 	Transition(*Dst, D3D12_RESOURCE_STATE_COPY_DEST);
+	FlushBarriers();
 	Current->Slot->List->CopyBufferRegion(Dst->Resource, 0, Src->Resource, 0, Src->Size);
 }
 
@@ -539,6 +611,8 @@ TSharedPtr<FChiffonQueueSlot> Close(FRDGBuilder& Graph)
 {
 	auto Slot = Current->Slot;
 	for (const auto& Pair : Current->Buffers) Transition(*Pair.Value, D3D12_RESOURCE_STATE_COMMON);
+	Current->bUAVBarrier = false;
+	FlushBarriers();
 #if WITH_EDITOR
 	if (Slot->Timing)
 	{

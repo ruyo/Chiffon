@@ -100,11 +100,6 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 		const uint32 MarkedEdges = MarkBorderAndFoldEdges(*Data, FaceEdgeBits, EdgeQueryFlags);
 		UE_LOG(LogChiffonStaticBuffers, Display, TEXT("Edge contacts %s: %u of %zu distance edges are borders or folds"), *Data->Name, MarkedEdges,
 			Algo::CountIf(Data->Constraints, [](const auto& C) { return C.Rest.Y == 0; }));
-		TArray<uint32> BorderEdges;
-		for (int32 Index = 0; Index < EdgeQueryFlags.Num(); ++Index)
-			if (EdgeQueryFlags[Index]) BorderEdges.Add(Index);
-		Buffers->BorderEdgeCount = BorderEdges.Num();
-		Buffers->BorderEdgeIndices = Upload(BorderEdges, TEXT("Chiffon.BorderEdgeIndices"));
 		Buffers->FaceEdges = Upload(FaceEdgeBits, TEXT("Chiffon.FaceEdges"));
 		Buffers->EdgeQueryFlags = Upload(EdgeQueryFlags, TEXT("Chiffon.EdgeQueryFlags"));
 		// Immutable edge ordering is shared by instances. Only the swept bounds are refitted on the GPU.

@@ -38,23 +38,6 @@ void BuildEdgeBVHCandidates(uint I)
 	float3 Low=min(min(A0,B0),min(A1,B1)),High=max(max(A0,B0),max(A1,B1));
 	uint2 SourceKey=uint2(min(A,B),max(A,B));
 	uint Count=0,Node=1,Pool=0xffffffffu,Limit=EdgeCandidateCapacity;
-#if CJ_CONTACT_REGIONS
-	FRegionFaceIterator It = QueryRegion(A, Low, High, MaxThickness);
-	uint Face = 0, Corner = 3;
-	while (true)
-	{
-		if (Corner == 3)
-		{
-			if (!NextRegionFace(It, Face)) break;
-			Corner = 0;
-		}
-		const uint K = Corner++;
-		const uint Flags = FaceEdges[Face];
-		if ((Flags & (1u << K)) == 0) continue;
-		uint4 F = Faces[Face];
-		uint3 P = uint3(Mapping[F.x], Mapping[F.y], Mapping[F.z]);
-		uint4 E = uint4(P[K], P[(K + 1) % 3], P[(K + 2) % 3], (F.w - 1) | ((Flags & (8u << K)) ? 0x80000000u : 0u));
-#else
 	while (Node != 0)
 	{
 		uint Visit = Node;
@@ -68,7 +51,6 @@ void BuildEdgeBVHCandidates(uint I)
 		if (Node != 0) ++Node;
 		if (!Overlap || Visit - EdgeLeafBase >= EdgeLeafCount) continue;
 		uint4 E = EdgeLeaves[Visit - EdgeLeafBase];
-#endif
 		uint C=E.x,D=E.y,TG=E.w&0x7fffffffu;
 		if (CollisionRules[G*(GroupCount+2)+TG+1]!=0 && all(E.xyz!=A) && all(E.xyz!=B))
 		{

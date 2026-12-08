@@ -558,9 +558,8 @@ bool FChiffonCorrectionBudgetsTest::RunTest(const FString& Parameters)
 	Options.Gravity.Z = -980;
 	Options.TetherSlack = 0;
 	Options.bStrainCapsule = true;
-	auto Simulate = [&](int32 Mode, int32 Sweeps, int32 CapsuleSweeps)
+	auto Simulate = [&](int32 Sweeps, int32 CapsuleSweeps)
 	{
-		TGuardConsoleVariable<int32> Method(TEXT("chiffon.ParallelStrain"), Mode, ECVF_SetByConsole);
 		Options.MaxStretchIterations = Sweeps;
 		Options.CapsulePushOutIterations = CapsuleSweeps;
 		return RunShapeStrip(0.f, 1, false, true, 0.02f, Options);
@@ -579,70 +578,23 @@ bool FChiffonCorrectionBudgetsTest::RunTest(const FString& Parameters)
 			}
 		return Error;
 	};
-	const FShapeResult Off = Simulate(2, 0, 0);
+	const FShapeResult Off = Simulate(0, 0);
 	for (int32 Sweeps : {1, 3, 4})
 	{
-		const FShapeResult Fused = Simulate(2, Sweeps, 0);
-		const float Error = Difference(Fused, Simulate(1, Sweeps, 0));
-		TestTrue(TEXT("Fused and separate adaptive sweeps agree"), Error >= 0 && Error < 0.01f);
+		const FShapeResult Fused = Simulate(Sweeps, 0);
 		TestTrue(TEXT("Edge correction changes the moving strip"), Difference(Off, Fused) > 1.e-4f);
 	}
-	const auto OneFine = Simulate(2, 1, 0);
+	const auto OneFine = Simulate(1, 0);
 	Options.bSlackCoarseFixture = true;
-	TestEqual(TEXT("One sweep always uses the fine edges"), Difference(OneFine, Simulate(2, 1, 0)), 0.f);
-	const float SlackError = Difference(OneFine, Simulate(2, 2, 0));
+	TestEqual(TEXT("One sweep always uses the fine edges"), Difference(OneFine, Simulate(1, 0)), 0.f);
+	const float SlackError = Difference(OneFine, Simulate(2, 0));
 	TestTrue(TEXT("Fine sweep runs after a slack coarse pass"), SlackError >= 0 && SlackError < 1.e-4f);
 	Options.bTautCoarseFixture = true;
-	const auto Endpoints = Simulate(2, 2, 0);
+	const auto Endpoints = Simulate(2, 0);
 	Options.bTransferCoarseFixture = true;
-	TestTrue(TEXT("A fine child receives a coarse displacement"), Difference(Endpoints, Simulate(2, 2, 0)) > 1.e-4f);
+	TestTrue(TEXT("A fine child receives a coarse displacement"), Difference(Endpoints, Simulate(2, 0)) > 1.e-4f);
 	Options.bSlackCoarseFixture = false;
-	TestTrue(TEXT("Capsule budget works independently with stretch disabled"), Difference(Off, Simulate(2, 0, 2)) > 1.e-4f);
-	return !HasAnyErrors();
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonFusedStrainTest, "Chiffon.Solver.FusedStrain", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FChiffonFusedStrainTest::RunTest(const FString& Parameters)
-{
-	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6))
-	{
-		AddError(TEXT("Fused strain comparison requires an SM6 GPU."));
-		return false;
-	}
-	TGuardConsoleVariable<int32> Solver(TEXT("chiffon.SolverMode"), 0, ECVF_SetByConsole);
-	TGuardConsoleVariable<int32> Tethers(TEXT("chiffon.Tethers"), -1, ECVF_SetByConsole);
-	TGuardConsoleVariable<int32> Strain(TEXT("chiffon.StrainLimit"), 1, ECVF_SetByConsole);
-	float MaxDifference = 0;
-	for (int32 Steps : {1, 4}) for (float Shape : {0.f, 0.6f, 1.f})
-	{
-		FShapeStripOptions Options;
-		Options.FrameCount = 60;
-		Options.Gravity = FVector3f(0, 0, -980);
-		Options.TetherSlack = 0.05f;
-		Options.bStrainCapsule = true;
-		FShapeResult Reference, Fused;
-		{
-			TGuardConsoleVariable<int32> Mode(TEXT("chiffon.ParallelStrain"), 1, ECVF_SetByConsole);
-			Reference = RunShapeStrip(Shape, Steps, false, true, 0.02f, Options);
-		}
-		{
-			TGuardConsoleVariable<int32> Mode(TEXT("chiffon.ParallelStrain"), 2, ECVF_SetByConsole);
-			Fused = RunShapeStrip(Shape, Steps, false, true, 0.02f, Options);
-		}
-		if (!TestTrue(TEXT("Both strain paths complete GPU readback"), Reference.bReadbackOK && Fused.bReadbackOK && Reference.Frames.Num() == 61 && Fused.Frames.Num() == 61)) return false;
-		float ScenarioDifference = 0;
-		for (int32 T = 0; T < Reference.Frames.Num(); ++T) for (int32 V = 0; V < ShapeVertices; ++V)
-		{
-			const auto& A = Reference.Frames[T][V]; const auto& B = Fused.Frames[T][V];
-			if (!TestTrue(TEXT("Finite particle positions"), !A.ContainsNaN() && !B.ContainsNaN())) return false;
-			MaxDifference = FMath::Max(MaxDifference, FVector3f(A - B).Size());
-			ScenarioDifference = FMath::Max(ScenarioDifference, FVector3f(A - B).Size());
-		}
-		AddInfo(FString::Printf(TEXT("Strain comparison steps=%d shape=%.2f maximum=%.8f cm"), Steps, Shape, ScenarioDifference));
-		// Separate shaders round intermediate corrections to float; fusion can accumulate small differences.
-		TestTrue(TEXT("Motion agrees within 0.1 mm over 60 frames with gravity and contact"), ScenarioDifference < 0.01f);
-	}
-	AddInfo(FString::Printf(TEXT("Fused/reference maximum position difference: %.8f cm"), MaxDifference));
+	TestTrue(TEXT("Capsule budget works independently with stretch disabled"), Difference(Off, Simulate(0, 2)) > 1.e-4f);
 	return !HasAnyErrors();
 }
 

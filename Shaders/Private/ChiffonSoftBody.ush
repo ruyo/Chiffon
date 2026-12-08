@@ -165,7 +165,7 @@ void SolveSoftTet(uint Index)
 	FSoftTet Tet = SoftTets[Index];
 	uint Representative = Tet.Nodes.x % NumParticles;
 	if (!Active(Representative)) return;
-#if CJ_PASS == 58
+#if CJ_PASS == CJ_PASS_SoftJacobi
 	[unroll] for (uint Corner=0; Corner<4; ++Corner) SoftDeltas[4*Index+Corner] = 0;
 #endif
 	float3 D[4] = {-(Tet.Row0.xyz + Tet.Row1.xyz + Tet.Row2.xyz), Tet.Row0.xyz, Tet.Row1.xyz, Tet.Row2.xyz};
@@ -256,7 +256,7 @@ void SolveSoftTet(uint Index)
 	{
 		if (W[J] <= 0) continue;
 		uint Node = Tet.Nodes[J];
-#if CJ_PASS == 58
+#if CJ_PASS == CJ_PASS_SoftJacobi
 		SoftDeltas[4*Index+J] = float4(X[J] - X0[J], 0);
 #else
 		float4 Updated = float4(X[J], 1);

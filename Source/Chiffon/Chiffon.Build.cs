@@ -16,6 +16,7 @@ public class Chiffon : ModuleRules
 			string Python = Path.Combine(EngineDirectory, "Binaries", "ThirdParty", "Python3", "Win64", "python.exe");
 			string Dxc = Path.Combine(Target.WindowsPlatform.WindowsSdkDir!, "bin", Target.WindowsPlatform.WindowsSdkVersion!, "x64", "dxc.exe");
 			ExternalDependencies.Add(Generator);
+			ExternalDependencies.Add(Path.Combine(ModuleDirectory, "Private", "ChiffonSimulationPasses.h"));
 			ExternalDependencies.AddRange(Directory.GetFiles(Shaders, "*.us?"));
 			GenerateHeaderFuncs.Add(("ChiffonQueue", (Logger, Directory) =>
 			{

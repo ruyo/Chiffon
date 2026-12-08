@@ -9,7 +9,8 @@ import tempfile
 
 dxc, source, output = map(Path, sys.argv[1:])
 output.mkdir(parents=True, exist_ok=True)
-files = [Path(__file__), *sorted(source.glob("*.us?"))]
+passes_header = Path(__file__).parent / "Private" / "ChiffonSimulationPasses.h"
+files = [Path(__file__), passes_header, *sorted(source.glob("*.us?"))]
 signature = sha256(b"".join(p.read_bytes() for p in files) + str(dxc).encode()
                    + str(dxc.stat().st_mtime_ns).encode()).hexdigest()
 stamp = output / "ChiffonQueue.hash"
@@ -23,13 +24,18 @@ def expand(path):
     return re.sub(r'#include "/Plugin/Chiffon/Private/([^"]+)"', lambda m: expand(source / m[1]), code)
 
 
+# Pass numbers come from the C++ pass list; the shader and the rules below use the names.
+PASS = {name: int(index) for index, name in re.findall(r"X\((\d+), (\w+)\)", passes_header.read_text())}
+PASS_DEFINES = [f"-DCJ_PASS_{name}={index}" for name, index in PASS.items()]
+
+
 def valid(p, flags):
-    compact, candidates, stiffness, contacts, regions, late, fused = flags
-    return ((not compact or p in (10, 11, 19, 20)) and
-            (not candidates or p in (10, 11, 19) or p == 47 and fused) and
-            (not stiffness or p in (2, 4)) and (not contacts or p == 24) and
-            (not regions or p in (24, 33) and not contacts) and
-            (not late or p == 24 and not regions and not contacts) and (not fused or p == 47))
+    compact, candidates, stiffness, fused = flags
+    def is_pass(*names):
+        return p in (PASS[n] for n in names)
+    return ((not compact or is_pass("Hash", "TriangleContact", "RefreshFaces")) and
+            (not candidates or is_pass("Hash", "TriangleContact", "RefreshFaces") or is_pass("ParticleFinish") and fused) and
+            (not stiffness or is_pass("Jacobi", "Colored")) and (not fused or is_pass("ParticleFinish")))
 
 
 def write(name, contents):
@@ -38,14 +44,18 @@ def write(name, contents):
         path.write_text(contents)
 
 
-names = ["CJ_COMPACT_COLLISION", "CJ_CANDIDATE_CACHE", "CJ_EARLY_STIFFNESS", "CJ_CONTACT_CACHE",
-         "CJ_CONTACT_REGIONS", "CJ_LATE_NEIGHBORS", "CJ_FUSE_CONTACTS"]
+names = ["CJ_COMPACT_COLLISION", "CJ_CANDIDATE_CACHE", "CJ_EARLY_STIFFNESS", "CJ_FUSE_CONTACTS"]
 sim = expand(source / "ChiffonSimulation.usf")
 scalars = re.compile(r"^(uint|float|float3) (\w+);[ \t]*$", re.M)
 fields = scalars.findall(sim)
 cb = "cbuffer Frame : register(b0) {\n" + "".join(
     f" {t} {n} : packoffset(c{i});\n" for i, (t, n) in enumerate(fields)) + "};\n"
-constants = "".join(f"FMemory::Memcpy(Dst + {16*i}, &P.{n}, sizeof(P.{n}));\n" for i, (_, n) in enumerate(fields))
+# The editor preview grab parameters exist only in editor builds (#if WITH_EDITOR in FParameters);
+# no solver pass reads them, so other builds leave their constants unset.
+def copy_constant(i, n):
+    line = f"FMemory::Memcpy(Dst + {16*i}, &P.{n}, sizeof(P.{n}));\n"
+    return f"#if WITH_EDITOR\n{line}#endif\n" if n.startswith("PreviewGrab") else line
+constants = "".join(copy_constant(i, n) for i, (_, n) in enumerate(fields))
 with tempfile.TemporaryDirectory(dir=output) as temp:
     work = Path(temp)
     (work / "Solver.hlsl").write_text(cb + scalars.sub("", sim))
@@ -61,7 +71,7 @@ with tempfile.TemporaryDirectory(dir=output) as temp:
         binary = work / f"{key}.dxil"
         asm = work / f"{key}.asm"
         args = [f"-D{k}={(bits >> i) & 1}" for i, k in enumerate(names)]
-        subprocess.run([dxc, "-T", "cs_6_0", "-E", "MainCS", f"-DCJ_PASS={p}", "-DCHIFFON_THREAD_GROUP_SIZE=64",
+        subprocess.run([dxc, "-T", "cs_6_0", "-E", "MainCS", f"-DCJ_PASS={p}", *PASS_DEFINES, "-DCHIFFON_THREAD_GROUP_SIZE=64",
                         "-DCHIFFON_CONTACT_SLOTS=12", "-DCHIFFON_EDGE_CONTACT_SLOTS=4", "-DCHIFFON_EDGE_MAX_CANDIDATES=256",
                         *args, source / "ChiffonQueueSkin.usf" if p == SKIN_PASS else work / "Solver.hlsl",
                         "-Fo", binary, "-Fc", asm, "-Qstrip_debug"], check=True)
@@ -75,8 +85,9 @@ with tempfile.TemporaryDirectory(dir=output) as temp:
             raise ValueError(f"No reflected resource bindings for pass {p}")
         return key, binary.read_bytes(), "".join(bindings)
 
-    variants = [(p, bits) for p in range(SKIN_PASS) for bits in range(128)
-                if valid(p, [(bits >> i) & 1 for i in range(7)])] + [(SKIN_PASS, 0)]
+    assert max(PASS.values()) < SKIN_PASS
+    variants = [(p, bits) for p in sorted(PASS.values()) for bits in range(1 << len(names))
+                if valid(p, [(bits >> i) & 1 for i in range(len(names))])] + [(SKIN_PASS, 0)]
     with ThreadPoolExecutor(6) as pool:
         shaders = list(pool.map(compile_shader, variants))
     shaders.append((-1, (work / "Root.bin").read_bytes(), ""))

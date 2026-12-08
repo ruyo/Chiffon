@@ -175,7 +175,7 @@ void BuildEdgeContacts(uint I)
 	}
 }
 
-#if CJ_PASS == 34
+#if CJ_PASS == CJ_PASS_EdgeNarrowPhase
 groupshared float EdgeScores[CHIFFON_EDGE_MAX_CANDIDATES];
 groupshared uint2 EdgeKeys[CHIFFON_EDGE_MAX_CANDIDATES];
 groupshared uint EdgeWinners[CHIFFON_EDGE_CONTACT_SLOTS];

@@ -26,11 +26,7 @@ struct FChiffonStaticBuffers
 {
 	TRefCountPtr<FRDGPooledBuffer> SoftTets, SoftPrismTets, SoftBacking, SoftInvMass, SoftParticles, SoftNodeRanges, SoftNodeCorners, SoftBoneRanges, SoftBoneWeights;
 	TRefCountPtr<FRDGPooledBuffer> ShapeRanges, DistanceOnlyRanges, CoarseRanges, CoarseAdjacency;
-	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves, BorderEdgeIndices;
-	uint32 BorderEdgeCount = 0;
-	bool bTriedContactRegions = false;
-	uint32 NumContactRegions = 0;
-	TRefCountPtr<FRDGPooledBuffer> RegionOwners, RegionRanges, RegionEntries;
+	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves;
 	/** Per constraint: 1 = a border or fold edge (queries when its group uses Borders and Folds Only). */
 	TRefCountPtr<FRDGPooledBuffer> EdgeQueryFlags;
 	uint32 EdgeLeafCount = 0, EdgeLeafBase = 1;
@@ -42,7 +38,6 @@ struct FChiffonStaticBuffers
 };
 
 struct FChiffonSimulationData;
-void BuildChiffonContactRegions(FRDGBuilder& GraphBuilder, const FChiffonSimulationData& Data, FChiffonStaticBuffers& Buffers);
 
 /** Immutable CPU snapshot: no UObject access by the render thread. */
 struct FChiffonSimulationData : FChiffonCookTopology
@@ -97,7 +92,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 };
 
 /** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
-constexpr int32 ChiffonPassCount = 63;
+constexpr int32 ChiffonPassCount = 53;
 
 #if WITH_DEV_AUTOMATION_TESTS
 /** Optional per-dispatch timestamps; the diagnostic owns these until the GPU completes. */
@@ -277,7 +272,6 @@ struct FChiffonCollisionWork
 	TArray<uint32> Rules, Indices;
 	TArray<uint32, TInlineAllocator<16>> GroupModes;
 	FIntPoint HashFaces = FIntPoint::ZeroValue, MovingFaces = FIntPoint::ZeroValue, Particles = FIntPoint::ZeroValue;
-	TArray<FIntPoint> EdgeRanges;
 	TRefCountPtr<FRDGPooledBuffer> Buffer;
 	uint32 Rebuilds = 0;
 	bool bValid = false;

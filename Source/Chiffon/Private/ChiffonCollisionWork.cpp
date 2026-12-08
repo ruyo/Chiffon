@@ -20,7 +20,6 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 	Work.GroupModes = GroupModes;
 	Work.Buffer.SafeRelease();
 	Work.Indices.Reset();
-	Work.EdgeRanges.Reset();
 	++Work.Rebuilds;
 
 	TArray<uint32> Needed;
@@ -59,21 +58,5 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 	for (int32 P = 0; P < Data.Particles.Num(); ++P)
 		if (CanMove(P) && Receivers[Data.Particles[P].Y]) Work.Indices.Add(P);
 	Work.Particles.Y = Work.Indices.Num() - Work.Particles.X;
-	for (int32 Color = 0; Color < Data.NumDistanceColors; ++Color)
-	{
-		const FIntPoint Range = Data.ColorRanges[Color];
-		const int32 Start = Work.Indices.Num();
-		for (int32 C = Range.X; C < Range.X + Range.Y; ++C)
-		{
-			const auto& Pair = Data.Constraints[C].Indices;
-			const uint32 G = Data.Particles[Pair.X].Y;
-			if (Data.Particles[Pair.Y].Y == G && Frame.EdgeContacts.IsValidIndex(G) &&
-				Frame.EdgeContacts[G] != 0 && Receivers[G] && (CanMove(Pair.X) || CanMove(Pair.Y)))
-				Work.Indices.Add(C);
-		}
-		// Preserve the original color boundaries and order: edges within a
-		// dispatch cannot share particles, and later colors see earlier writes.
-		Work.EdgeRanges.Emplace(Start, Work.Indices.Num() - Start);
-	}
 	return true;
 }

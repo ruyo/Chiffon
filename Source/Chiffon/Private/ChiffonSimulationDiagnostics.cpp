@@ -96,7 +96,7 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 			MaxPinError = FMath::Max(MaxPinError, FMath::Max(0.0f, Offset - Radius));
 		}
 		const auto* Totals=static_cast<const uint32*>(State.ContactReadback->Lock(52));
-		if (Modes.ContactSolver!=0 && Sample.EdgeContacts.ContainsByPredicate([](uint32 Mode) { return Mode != 0; })) UE_LOG(LogChiffonSolver,Display,TEXT("Edge manifold request=%d constraints=%u swept=%u conservative=%u overflowEdges=%u"),State.Request,Totals[10],Totals[11],Totals[9],Totals[12]);
+		if (Sample.EdgeContacts.ContainsByPredicate([](uint32 Mode) { return Mode != 0; })) UE_LOG(LogChiffonSolver,Display,TEXT("Edge manifold request=%d constraints=%u swept=%u conservative=%u overflowEdges=%u"),State.Request,Totals[10],Totals[11],Totals[9],Totals[12]);
 		const auto* Tangents=static_cast<const int16*>(State.TangentReadback->Lock(ReadData.RenderToParticle.Num()*16));
 		float NormalError=0, OrthogonalError=0;
 		for(int32 V=0; V<ReadData.RenderToParticle.Num(); ++V)
@@ -110,7 +110,7 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 		}
 		if (CVarDebug.GetValueOnRenderThread()==0)
 			UE_LOG(LogChiffonSolver,Display,TEXT("Surface sample %s request=%d body=%u group=%u self=%u external=%u normalError=%.5f tangentDot=%.5f"),*ReadData.Name,State.Request,Totals[0],Totals[1],Totals[2],Totals[3],NormalError,OrthogonalError);
-		if (Modes.ContactSolver!=0 && Totals[5]>0)
+		if (Totals[5]>0)
 		{
 			UE_LOG(LogChiffonSolver, Display, TEXT("Contact manifold %s solved=%u queries=%u reduced=%u bucketNodes=%u constraints=%u"), *ReadData.Name, Totals[4], Totals[5], Totals[6], Totals[7], Totals[8]);
 		}
