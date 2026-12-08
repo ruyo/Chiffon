@@ -279,6 +279,31 @@ public:
 		ToolTip="Damps relative velocity between neighboring tissue nodes so fine surface ripples disappear while whole-part swings continue freely."))
 	float SoftBodyViscosity = 0.4f;
 
+	/** Swing the whole soft body as one mass on a damped spring (a virtual jiggle bone). Off keeps the per-element motion only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Whole-Body Swing", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
+		ToolTip="Moves the skin target of the whole region by one damped spring, weighted by the pin mask. The region then swings as one mass; local denting still comes from the soft body."))
+	bool bSoftBodyLump = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Strength", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+		ToolTip="How much of the swing reaches the particles. 0 behaves as Whole-Body Swing off. Changes are eased in over a quarter second."))
+	float SoftLumpStrength = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Frequency", ClampMin="0.2", ClampMax="10", Units="Hz", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+		ToolTip="Natural frequency of the swing. Lower values swing slower and farther."))
+	float SoftLumpFrequency = 2.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Damping", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+		ToolTip="Damping ratio. 0 keeps bouncing, 1 settles without overshoot."))
+	float SoftLumpDamping = 0.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Limit (cm)", ClampMin="0", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+		ToolTip="Largest distance the mass moves from the animated pose."))
+	float SoftLumpMaxDistance = 4.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Deformation Feedback", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+		ToolTip="How much the average soft body deformation pushes the mass. 0 = one-way (contacts dent only locally); higher values let contacts move the whole region."))
+	float SoftLumpFeedback = 0.f;
+
 	bool IsFollower() const { return Mode == EChiffonCardMode::Follow; }
 	/** False for cards that own no particles: turned off, or following another card. */
 	bool IsSimulated() const { return bEnabled && !IsFollower(); }

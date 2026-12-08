@@ -90,6 +90,8 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 			Buffers->SoftBacking = Upload(Data->SoftBacking, TEXT("Chiffon.SoftBacking"));
 			Buffers->SoftInvMass = Upload(Data->SoftInvMass, TEXT("Chiffon.SoftInvMass"));
 			Buffers->SoftParticles = Upload(Data->SoftParticles, TEXT("Chiffon.SoftParticles"));
+			Buffers->SoftGroupParticles = Upload(Data->SoftGroupParticles, TEXT("Chiffon.SoftGroupParticles"));
+			Buffers->SoftGroupRanges = Upload(Data->SoftGroupRanges, TEXT("Chiffon.SoftGroupRanges"));
 		}
 		Buffers->RestPositions = Upload(Data->RestPositions,TEXT("Chiffon.RestPositions"));
 		Buffers->BodyRest = Upload(Data->BodyRest,TEXT("Chiffon.BodyRest"));

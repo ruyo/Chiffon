@@ -127,6 +127,11 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, SoftPrevious)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, SoftOffsets)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<FVector2f>, SoftLambdas)
+		SHADER_PARAMETER(uint32, HasSoftLump)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, SoftLumps)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftGroupParticles)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, SoftGroupRanges)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, SoftLumpState)
 		SHADER_PARAMETER(uint32, HasParticleSkin)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, ParticleSkinVertices)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, ParticleSkinWeights)
@@ -411,6 +416,7 @@ private:
 	void AdvanceClock(float DeltaSeconds);
 	FRDGBufferSRVRef UploadFrame(const TArray<FVector4f>& Array, const TCHAR* Name);
 	void BindSoftBody(FRDGBufferRef BoneRows);
+	void BindSoftLump();
 	void BindFrame(FRDGBufferRef SkinPositions, FRDGBufferRef OutputPositions, FRDGBufferRef OutputTangents, FRDGBufferRef DisplaySkin, bool bReset);
 	void ChooseCollision();
 	void BindCollision(FRDGBufferRef BoneRows, bool bReset);
@@ -463,7 +469,7 @@ private:
 	FRDGBufferUAVRef ShapeCorrections = nullptr;
 
 	// Soft bodies.
-	bool bSoftBody = false, bHasSoftViscosity = false;
+	bool bSoftBody = false, bHasSoftViscosity = false, bSoftLump = false, bFreshSoftLump = false;
 	uint32 NumSoftParticles = 0;
 	int32 MaxSubsteps = 1;
 	TArray<int32, TInlineAllocator<16>> LocalVolumeIterationsBySubstep;
@@ -534,6 +540,7 @@ void FChiffonSolverRecorder::PrepareHistory(bool& bReset)
 		State.SoftInterior.SafeRelease();
 		State.SoftPrevious.SafeRelease();
 		State.PreviousSoftOffsets.SafeRelease();
+		State.SoftLumpState.SafeRelease();
 		if (!Data->SoftTets.IsEmpty())
 		{
 			State.SoftInterior = Persistent(TEXT("Chiffon.SoftInterior"));
@@ -569,6 +576,8 @@ void FChiffonSolverRecorder::BindSoftBody(FRDGBufferRef BoneRows)
 	if (!bSoftBody)
 	{
 		Common.SoftInvMass = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->PinDistances));
+		State.SoftLumpState.SafeRelease();
+		State.SoftLumpFade = 0.f;
 		return;
 	}
 	// INDEX_NONE means no active soft body; zero still needs the interior pin pass.
@@ -607,6 +616,47 @@ void FChiffonSolverRecorder::BindSoftBody(FRDGBufferRef BoneRows)
 	Common.SoftOffsets = GraphBuilder.CreateUAV(SoftOffsetsBuffer);
 	Common.PreviousSoftOffsets = GraphBuilder.CreateSRV(PrevSoftOffsetsBuffer);
 	Common.SoftLambdas = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector2f), Data->SoftTets.Num()), TEXT("Chiffon.SoftLambdas")));
+	BindSoftLump();
+}
+
+// Whole-body swing: one damped spring per soft-body card moves the skin targets of its region. After the
+// last card turns it off, the swing keeps running with zero strength for a moment so the region eases back.
+void FChiffonSolverRecorder::BindSoftLump()
+{
+	const int32 ParamCount = 2 * Data->NumGroups;
+	const float SimulatedSeconds = Ticks * Plan.Step;
+	TArray<FVector4f> Params;
+	if (Frame.SoftLumps.Num() == ParamCount && !Data->SoftGroupRanges.IsEmpty())
+	{
+		Params = Frame.SoftLumps;
+		State.LastSoftLumps = Frame.SoftLumps;
+		State.SoftLumpFade = 0.5f;
+	}
+	else if (State.SoftLumpFade > 0.f && State.SoftLumpState.IsValid() && State.LastSoftLumps.Num() == ParamCount)
+	{
+		Params = State.LastSoftLumps;
+		for (int32 G = 0; G < Data->NumGroups; ++G) Params[2 * G].X = 0.f;
+		State.SoftLumpFade -= SimulatedSeconds;
+	}
+	bSoftLump = !Params.IsEmpty();
+	if (!bSoftLump)
+	{
+		State.SoftLumpState.SafeRelease();
+		State.SoftLumpFade = 0.f;
+		return;
+	}
+	const uint32 Elements = uint32(ChiffonSoftLumpStride * Data->NumGroups);
+	bFreshSoftLump = !State.SoftLumpState.IsValid() || State.SoftLumpState->Desc.NumElements != Elements;
+	if (bFreshSoftLump)
+	{
+		State.SoftLumpState = GraphBuilder.ConvertToExternalBuffer(GraphBuilder.CreateBuffer(
+			FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), Elements), TEXT("Chiffon.SoftLumpState")));
+	}
+	Common.HasSoftLump = 1;
+	Common.SoftLumps = UploadFrame(Params, TEXT("Chiffon.SoftLumps"));
+	Common.SoftGroupParticles = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftGroupParticles));
+	Common.SoftGroupRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftGroupRanges));
+	Common.SoftLumpState = GraphBuilder.CreateUAV(GraphBuilder.RegisterExternalBuffer(State.SoftLumpState));
 }
 
 // Per-frame settings, the mesh and the particle history: everything the cloth passes read.
@@ -1040,6 +1090,8 @@ void FChiffonSolverRecorder::StartFrame()
 	{
 		Pass(ChiffonPass::SoftPrepare, NumSoftParticles);
 		if (Common.ResetState) ChiffonQueue::Copy(GraphBuilder, PrevSoftOffsetsBuffer, SoftOffsetsBuffer);
+		// Zero is "not started": the first substep places the swing at rest on the current pose.
+		if (bSoftLump && (bFreshSoftLump || Common.ResetState)) ChiffonQueue::Clear(GraphBuilder, Common.SoftLumpState, 0u, PassFlags);
 	}
 }
 
@@ -1118,6 +1170,7 @@ void FChiffonSolverRecorder::ApplyInertia(float FrameFraction)
 	{
 		Pass(ChiffonPass::InertiaShift, ParticleCount);
 		if (bSoftBody) Pass(ChiffonPass::SoftInertiaShift, NumSoftParticles);
+		if (bSoftLump) Pass(ChiffonPass::SoftLumpShift, Data->NumGroups);
 	}
 }
 
@@ -1173,6 +1226,8 @@ void FChiffonSolverRecorder::RunSubstep(uint32 Tick, int32 Sub)
 #if WITH_EDITOR
 	if (SkinStages && SkinStages->BeforeVerlet && Tick == 0 && Sub == 0) SkinStages->BeforeVerlet();
 #endif
+	// The swing moves first: this substep's skin targets (Anchor) include its offset.
+	if (bSoftLump) Pass(ChiffonPass::SoftLump, Data->NumGroups * ThreadGroupSize);
 	if (bFuseVerlet) Pass(ChiffonPass::VerletReset, FMath::Max(ParticleCount, ConstraintCount));
 	else Pass(ChiffonPass::Verlet, ParticleCount);
 	if (SkinStages && Tick == 0 && Sub == 0) SkinStages->CompleteRenderSkin();
@@ -1431,6 +1486,8 @@ bool FChiffonSolverRecorder::Record(FRDGBufferRef SkinPositions, FRDGBufferRef O
 	FMemory::Memzero(&Common, sizeof(Common));
 	BindSoftBody(BoneRows);
 	BindFrame(SkinPositions, OutputPositions, OutputTangents, DisplaySkin, bReset);
+	// Every pass that reads a skin target sees the swing state; without a swing it reads nothing from it (HasSoftLump 0).
+	if (!bSoftLump) Common.SoftLumpState = Common.Targets;
 	if (OutContactCounters) { *OutContactCounters = Totals; Common.CountContacts = 1; }
 	ChiffonQueue::Clear(GraphBuilder,Common.ContactTotals,0u, PassFlags);
 	ChooseCollision();

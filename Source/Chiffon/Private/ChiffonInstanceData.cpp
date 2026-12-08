@@ -37,6 +37,26 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 			}
 			Out->SoftBoneRanges.Emplace(Start, Out->SoftBoneWeights.Num()-Start);
 		}
+		// Soft particles by group for the whole-body swing, which sums each group in one workgroup.
+		{
+			const int32 GroupCount = Deformer.Settings.Num();
+			Out->SoftGroupRanges.SetNumZeroed(GroupCount);
+			for (uint32 P : Out->SoftParticles)
+			{
+				const int32 Group = Cook.Particles[P].Group;
+				if (Out->SoftGroupRanges.IsValidIndex(Group)) ++Out->SoftGroupRanges[Group].Y;
+			}
+			uint32 Cursor = 0;
+			for (FUintVector2& Range : Out->SoftGroupRanges) { Range.X = Cursor; Cursor += Range.Y; }
+			Out->SoftGroupParticles.SetNumUninitialized(Cursor);
+			TArray<uint32> Fill;
+			Fill.SetNumZeroed(GroupCount);
+			for (uint32 P : Out->SoftParticles)
+			{
+				const int32 Group = Cook.Particles[P].Group;
+				if (Out->SoftGroupRanges.IsValidIndex(Group)) Out->SoftGroupParticles[Out->SoftGroupRanges[Group].X + Fill[Group]++] = P;
+			}
+		}
 		// CSR adjacency for the two sets of mobile nodes; the third layer is kinematic.
 		Out->SoftNodeRanges.SetNumZeroed(2 * Cook.Particles.Num());
 		for (const auto& T : Cook.SoftTets)

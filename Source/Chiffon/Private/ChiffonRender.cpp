@@ -358,7 +358,7 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 #endif
 	return A.bUseMorphTargets == B.bUseMorphTargets && A.CpuMorphs == B.CpuMorphs && A.SolverMode == B.SolverMode && A.AsyncCompute == B.AsyncCompute && A.PoseFrame == B.PoseFrame && A.PoseSerial == B.PoseSerial && A.Transform.Equals(B.Transform)
 		&& A.BoneRows == B.BoneRows && A.SolverGroups == B.SolverGroups && A.MotionGroups == B.MotionGroups
-		&& A.Capsules == B.Capsules && A.CapsuleAssets == B.CapsuleAssets && A.CollisionRules == B.CollisionRules && A.SoftMaterials == B.SoftMaterials && A.ShapeStiffness == B.ShapeStiffness && A.SkinPositionRanges == B.SkinPositionRanges && A.TipVariation == B.TipVariation && A.SpringIterations == B.SpringIterations
+		&& A.Capsules == B.Capsules && A.CapsuleAssets == B.CapsuleAssets && A.CollisionRules == B.CollisionRules && A.SoftMaterials == B.SoftMaterials && A.SoftLumps == B.SoftLumps && A.ShapeStiffness == B.ShapeStiffness && A.SkinPositionRanges == B.SkinPositionRanges && A.TipVariation == B.TipVariation && A.SpringIterations == B.SpringIterations
 		&& A.Thickness == B.Thickness && A.TetherSlack == B.TetherSlack && A.EdgeContacts == B.EdgeContacts
 		&& A.ContinuousContacts == B.ContinuousContacts && A.bBendConstraints == B.bBendConstraints && A.bColored == B.bColored && A.bSoftColored == B.bSoftColored && A.Iterations == B.Iterations
 		&& A.bCoarseToFineStretch == B.bCoarseToFineStretch && A.MaxStretchIterations == B.MaxStretchIterations && A.CapsulePushOutIterations == B.CapsulePushOutIterations

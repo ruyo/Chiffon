@@ -109,6 +109,14 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			Frame.SoftMaterials[2 * Group] = FVector4f(Mu, Mu * BulkRatio,
 				FMath::Lerp(.05f, .92f, Preservation), FMath::Lerp(4.f, 1.08f, Preservation));
 			Frame.SoftMaterials[2 * Group + 1] = FVector4f(FMath::Clamp(Setting->SoftBodyViscosity, 0.f, 1.f), Counts.LocalVolumeIterations, 0.f, 0.f);
+			const float LumpStrength = Setting->bSoftBodyLump ? FMath::Clamp(Setting->SoftLumpStrength, 0.f, 1.f) : 0.f;
+			if (LumpStrength > 0.f && FMath::IsFinite(Setting->SoftLumpFrequency) && FMath::IsFinite(Setting->SoftLumpMaxDistance))
+			{
+				if (Frame.SoftLumps.IsEmpty()) Frame.SoftLumps.SetNumZeroed(GroupCount * 2);
+				Frame.SoftLumps[2 * Group] = FVector4f(LumpStrength, UE_TWO_PI * FMath::Clamp(Setting->SoftLumpFrequency, 0.2f, 10.f),
+					FMath::Clamp(Setting->SoftLumpDamping, 0.f, 1.f), FMath::Clamp(Setting->SoftLumpFeedback, 0.f, 1.f));
+				Frame.SoftLumps[2 * Group + 1] = FVector4f(FMath::Max(Setting->SoftLumpMaxDistance, 0.f), 0.f, 0.f, 0.f);
+			}
 			// A contact island shares particle state, so mixed cards run on the GPU together.
 			if (Frame.SolverMode == EChiffonSolverMode::CPUAsync) Frame.SolverMode = EChiffonSolverMode::GPUNormal;
 		}

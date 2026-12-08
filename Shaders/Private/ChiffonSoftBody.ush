@@ -282,7 +282,7 @@ void SoftBaseStep(uint Q, out float3 Delta0, out float3 Delta1)
 	float Frac1 = float(Substep + 1) * InvSub;
 	float3 StartPose = TickStartTarget(Q);
 	float3 EndPose = lerp(FrameTargets[Q].xyz, Targets[Q].xyz, TickEndFrac);
-	Delta0 = lerp(StartPose, EndPose, Frac1) - lerp(StartPose, EndPose, Frac0);
+	Delta0 = lerp(StartPose, EndPose, Frac1) - lerp(StartPose, EndPose, Frac0) + SoftLumpOffset(Q, 0) - SoftLumpOffset(Q, 1);
 	float3 DeltaBack = BackingOffsetAt(Q, Frac1) - BackingOffsetAt(Q, Frac0);
 	Delta1 = Delta0 + 0.5 * DeltaBack;
 }
@@ -338,4 +338,64 @@ void ApplySoftViscosity(uint Slot)
 	if (!Active(P) || InvMass(P) == 0 || SoftInvMass[P] <= 0) return;
 	PreviousPositions[P] = SoftDeltas[2 * Slot];
 	SoftPrevious[P] = SoftDeltas[2 * Slot + 1];
+}
+
+// Whole-body swing of one card for one substep. CenterSum is the mask-weighted sum of the region's skin targets at
+// the end of this substep (w = total weight); DeviationSum the weighted offset of the solved particles from their
+// swung targets. The offset u from the animated pose follows u'' = -w^2 u - 2 z w u' - (acceleration of the region)
+// + feedback * w^2 * mean deviation, integrated implicitly so any frequency and step stays stable.
+void StepSoftLump(uint Group, float4 CenterSum, float3 DeviationSum)
+{
+	uint Base = SOFT_LUMP_STRIDE * Group;
+	float4 Params = SoftLumps[2 * Group];
+	float Limit = SoftLumps[2 * Group + 1].x;
+	float Target = saturate(Params.x);
+	float4 State0 = SoftLumpState[Base];
+	float4 State2 = SoftLumpState[Base + 2];
+	bool bStarted = State2.w != 0 && ResetState == 0;
+	if (CenterSum.w <= 1.e-6 || (!bStarted && Target <= 0))
+	{
+		[unroll] for (uint K = 0; K < SOFT_LUMP_STRIDE; ++K) SoftLumpState[Base + K] = 0;
+		return;
+	}
+	float Dt = FrameStep / Groups[Group * 2 + 1].w;
+	float3 Center = CenterSum.xyz / CenterSum.w;
+	float3 Offset = bStarted ? State0.xyz : 0;
+	float3 Velocity = bStarted ? State2.xyz : 0;
+	float Applied = bStarted ? State0.w : 0;
+	if (bStarted)
+	{
+		// Inertia: in the frame of the animated pose the mass feels the region's acceleration backwards.
+		float4 Last = SoftLumpState[Base + 3], Earlier = SoftLumpState[Base + 4];
+		float3 OldCenterVelocity = (Last.xyz - Earlier.xyz) / max(Earlier.w, 1.e-6);
+		float3 NewCenterVelocity = (Center - Last.xyz) / Dt;
+		Velocity -= NewCenterVelocity - OldCenterVelocity;
+	}
+	float Omega = max(Params.y, 0.0), Zeta = saturate(Params.z);
+	float3 Force = Params.w * Omega * Omega * (DeviationSum / CenterSum.w);
+	Velocity = (Velocity + Dt * (Force - Omega * Omega * Offset)) / (1.0 + 2.0 * Zeta * Omega * Dt + Omega * Omega * Dt * Dt);
+	float3 Next = Offset + Dt * Velocity;
+	float Length = length(Next);
+	if (Length > Limit)
+	{
+		float3 Normal = Length > 1.e-6 ? Next / Length : 0;
+		Next = Normal * Limit;
+		Velocity -= Normal * max(0.0, dot(Velocity, Normal));
+	}
+	// A sudden pose jump must not fling the mass: cap the speed at what the limit allows within a quarter period.
+	float MaxSpeed = 4.0 * Limit * max(Omega, 1.0);
+	float Speed = length(Velocity);
+	if (Speed > MaxSpeed) Velocity *= MaxSpeed / Speed;
+	// Strength eases toward the card value over a quarter second, so switching on or off does not jump.
+	Applied = Target > Applied ? min(Target, Applied + 4.0 * Dt) : max(Target, Applied - 4.0 * Dt);
+	if (Applied <= 0 && Target <= 0)
+	{
+		[unroll] for (uint K = 0; K < SOFT_LUMP_STRIDE; ++K) SoftLumpState[Base + K] = 0;
+		return;
+	}
+	SoftLumpState[Base + 1] = float4(bStarted ? State0.xyz : Next, 0);
+	SoftLumpState[Base] = float4(Next, Applied);
+	SoftLumpState[Base + 2] = float4(Velocity, 1);
+	SoftLumpState[Base + 4] = bStarted ? float4(SoftLumpState[Base + 3].xyz, Dt) : float4(Center, Dt);
+	SoftLumpState[Base + 3] = float4(Center, 0);
 }

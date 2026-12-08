@@ -25,6 +25,7 @@ struct FChiffonGPUConstraint
 struct FChiffonStaticBuffers
 {
 	TRefCountPtr<FRDGPooledBuffer> SoftTets, SoftPrismTets, SoftBacking, SoftInvMass, SoftParticles, SoftNodeRanges, SoftNodeCorners, SoftBoneRanges, SoftBoneWeights;
+	TRefCountPtr<FRDGPooledBuffer> SoftGroupParticles, SoftGroupRanges;
 	TRefCountPtr<FRDGPooledBuffer> ShapeRanges, DistanceOnlyRanges, CoarseRanges, CoarseAdjacency;
 	TRefCountPtr<FRDGPooledBuffer> EdgeLeaves;
 	/** Per constraint: 1 = a border or fold edge (queries when its group uses Borders and Folds Only). */
@@ -62,6 +63,9 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	TArray<uint32> SoftPrismTets;
 	TArray<int32> SoftPrismColorOffsets;
 	TArray<uint32> SoftParticles;
+	/** SoftParticles ordered by group, and each group's (start, count) in it: the whole-body swing sums a group in one workgroup. */
+	TArray<uint32> SoftGroupParticles;
+	TArray<FUintVector2> SoftGroupRanges;
 	TArray<FUintVector2> SoftNodeRanges;
 	TArray<uint32> SoftNodeCorners;
 	TArray<FUintVector2> SoftBoneRanges;
@@ -92,7 +96,9 @@ struct FChiffonSimulationData : FChiffonCookTopology
 };
 
 /** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
-constexpr int32 ChiffonPassCount = 53;
+constexpr int32 ChiffonPassCount = 55;
+/** float4 per group in FChiffonSimulationState::SoftLumpState; keep in sync with SOFT_LUMP_STRIDE in ChiffonSoftBody.ush. */
+constexpr int32 ChiffonSoftLumpStride = 5;
 
 #if WITH_DEV_AUTOMATION_TESTS
 /** Optional per-dispatch timestamps; the diagnostic owns these until the GPU completes. */
@@ -161,6 +167,8 @@ struct FChiffonFrame
 	TArray<FVector4f> Capsules;
 	TArray<FObjectKey> CapsuleAssets;
 	TArray<FVector4f> SoftMaterials;
+	/** Whole-body swing, two per group (strength, angular frequency, damping ratio, feedback), (limit cm, 0, 0, 0). Empty when no card uses it. */
+	TArray<FVector4f> SoftLumps;
 	TArray<FVector4f> MotionGroups;
 	TArray<FVector4f> SolverGroups;
 	TArray<float> Thickness;
@@ -293,6 +301,11 @@ struct FChiffonSimulationState
 	TArray<uint32> FaceGroupCounts;
 	const FChiffonSimulationData* FaceGroupCountsData = nullptr;
 	TRefCountPtr<FRDGPooledBuffer> SoftInterior, SoftPrevious, PreviousSoftOffsets;
+	/** Whole-body swing state, ChiffonSoftLumpStride float4 per group. Released when no card has used it for a while. */
+	TRefCountPtr<FRDGPooledBuffer> SoftLumpState;
+	/** Last swing parameters and the simulated seconds left to ease the swing out after every card turned it off. */
+	TArray<FVector4f> LastSoftLumps;
+	float SoftLumpFade = 0.f;
 	TRefCountPtr<FRDGPooledBuffer> Positions, PreviousPositions, LastTargets;
 	/** Particle offset from its skin target one physics tick before the latest one, for render interpolation. */
 	TRefCountPtr<FRDGPooledBuffer> PreviousOffsets;

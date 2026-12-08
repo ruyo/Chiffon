@@ -181,6 +181,12 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 									Other->VolumePreservation = Setting->VolumePreservation;
 									Other->LocalVolumeIterations = Setting->LocalVolumeIterations;
 									Other->SoftBodyViscosity = Setting->SoftBodyViscosity;
+									Other->bSoftBodyLump = Setting->bSoftBodyLump;
+									Other->SoftLumpStrength = Setting->SoftLumpStrength;
+									Other->SoftLumpFrequency = Setting->SoftLumpFrequency;
+									Other->SoftLumpDamping = Setting->SoftLumpDamping;
+									Other->SoftLumpMaxDistance = Setting->SoftLumpMaxDistance;
+									Other->SoftLumpFeedback = Setting->SoftLumpFeedback;
 									Other->Damping = Setting->Damping;
 									Other->bLimitSoftRegion = true;
 									Other->SoftRegionRadii = Setting->SoftRegionRadii;

@@ -20,6 +20,8 @@ struct FChiffonSoftTestStep
 struct FChiffonSoftTestReadback
 {
 	TArray<FVector3f> Surface;
+	/** Strength-scaled spring translation per card, before applying the particle mask. */
+	TArray<FVector3f> SwingOffsets;
 	float MinJacobian = 1, MaxVolumeError = 0;
 	double GpuMilliseconds = 0;
 };

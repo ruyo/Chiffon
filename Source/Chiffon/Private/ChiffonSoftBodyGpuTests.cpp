@@ -49,8 +49,12 @@ bool RunChiffonSoftBodyFixture(const UChiffonDeformer& Asset, const USkinnedMesh
 			AddEnqueueCopyPass(Graph,&Visible,Render,Step.Skin.Num()*sizeof(FVector3f));
 			AddEnqueueCopyPass(Graph,&Outer,Graph.RegisterExternalBuffer(State.Positions),Data->Particles.Num()*sizeof(FVector4f));
 			if (State.SoftInterior) AddEnqueueCopyPass(Graph,&Interior,Graph.RegisterExternalBuffer(State.SoftInterior),Data->Particles.Num()*sizeof(FVector4f));
+			FRHIGPUBufferReadback SwingState(TEXT("SoftTest.SwingState"));
+			const uint32 SwingBytes = Data->NumGroups * ChiffonSoftLumpStride * sizeof(FVector4f);
+			if (State.SoftLumpState) AddEnqueueCopyPass(Graph, &SwingState, Graph.RegisterExternalBuffer(State.SoftLumpState), SwingBytes);
 			Graph.Execute();
 			Cmd.SubmitAndBlockUntilGPUIdle();
+			if (State.SoftLumpState && !SwingState.IsReady()) return;
 			if (!Visible.IsReady() || !Outer.IsReady() || (State.SoftInterior && !Interior.IsReady())) return;
 			auto& Read = Result.AddDefaulted_GetRef();
 			uint64 BeginTime=0, EndTime=0;
@@ -59,6 +63,16 @@ bool RunChiffonSoftBodyFixture(const UChiffonDeformer& Asset, const USkinnedMesh
 			const int32 Count = Data->Particles.Num();
 			Read.Surface.Append(static_cast<const FVector3f*>(Visible.Lock(Step.Skin.Num()*sizeof(FVector3f))), Step.Skin.Num());
 			Visible.Unlock();
+			if (State.SoftLumpState)
+			{
+				const auto* Values = static_cast<const FVector4f*>(SwingState.Lock(SwingBytes));
+				for (int32 G = 0; G < Data->NumGroups; ++G)
+				{
+					const FVector4f& Spring = Values[G * ChiffonSoftLumpStride];
+					Read.SwingOffsets.Add(FVector3f(Spring) * Spring.W);
+				}
+				SwingState.Unlock();
+			}
 			if (!State.SoftInterior) continue;
 			const auto* X = static_cast<const FVector4f*>(Outer.Lock(Count*sizeof(FVector4f)));
 			const auto* Mid = static_cast<const FVector4f*>(Interior.Lock(Count*sizeof(FVector4f)));
@@ -92,7 +106,12 @@ bool RunChiffonSoftBodyFixture(const UChiffonDeformer& Asset, const USkinnedMesh
 					const float BlendedLength=Weighted.Size();
 					if (BlendedLength>1.e-6f) Offset=Weighted*((WeightedLength/Sum)/BlendedLength);
 				}
-				// Use the same skinned backing anchor as ParticleSkin in the solver.
+				// The fixed backing follows the same mask-weighted spring target as the GPU Anchor().
+				const auto& Particle = Data->Particles[P];
+				const float Mask = FMath::AsFloat(Particle.Z);
+				if (Read.SwingOffsets.IsValidIndex(Particle.Y) && Mask > 0.f && Frame.SolverGroups[2 * Particle.Y + 1].Z > 0.f
+					&& Frame.ParticleSkinStrength(Particle.Y, Mask, Data->RestPositions[P]) < 1.f)
+					Offset += Read.SwingOffsets[Particle.Y] * Mask;
 				if (!Data->ParticleSkinVertices.IsEmpty())
 				{
 					const auto& V = Data->ParticleSkinVertices[P];

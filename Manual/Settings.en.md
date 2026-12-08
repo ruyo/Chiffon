@@ -78,6 +78,21 @@ Build it by stacking layers such as height, distance from bones, and hand painti
 4. Adjust **Soft Body Softness**, **Volume Preservation** and damping. Enable the press sphere, drag in model view, resize it with the mouse wheel and release to check recovery.
 5. To have the body push a shirt, select the body as a collision partner on the shirt. Enable **Two-way contact** for arm/chest interaction or to let a taut shirt push back on skin. Selecting **CPU Async** on a deformer with active soft bodies runs the simulation in **GPU Normal**.
 
+### Swing a whole region with a virtual jiggle bone
+
+Enable **Whole-Body Swing** in the **Motion** tab of a **Soft Body** card. One spring per card follows the center of its movable vertices. The region lags as the character accelerates and settles after a stop. Vertices with a zero pin mask stay on the skin. More freely moving vertices receive more of the shared offset.
+
+| Setting | Default | Adjustment |
+| --- | ---: | --- |
+| Whole-Body Swing | Off | Adds motion to the whole card. Use separate cards for independent left and right motion |
+| Swing Strength | 1 | Fraction of the shared offset to apply (0–1). A change from 0 to 1 takes about 0.25 seconds |
+| Swing Frequency | 2.5 Hz | Lower values produce slower, wider swings. Higher values follow the pose sooner (0.2–10 Hz) |
+| Swing Damping | 0.2 | Damping ratio of the virtual spring (0–1). Raise it to reduce oscillation after a stop |
+| Swing Limit (cm) | 4 cm | Maximum virtual spring displacement. The visible surface also receives local soft body deformation |
+| Deformation Feedback | 0 | Fraction of the average deformation fed back into the spring (0–1). At 0, character motion drives the spring |
+
+Include disconnected surfaces in one card to give both the same translation. Their seam can still open as the surfaces deform locally. For a dressed character, check the garment’s **Follow** setup. Compare the same jog and stop with the switch on and off, watching the skin, garment, pinned edge and settling motion. If the surface folds during a sudden stop, reduce **Swing Strength** or **Swing Limit (cm)** and repeat the same motion.
+
 ## Solver (whole character)
 
 | Setting | Default | Effect |

@@ -136,9 +136,14 @@ bool FChiffonSoftBodyCardDetailsTest::RunTest(const FString& Parameters)
 	auto* Card = NewObject<UChiffonSetting>(Owner);
 	auto& Properties = FModuleManager::LoadModuleChecked<FPropertyEditorModule>(TEXT("PropertyEditor"));
 	auto Rows = Properties.CreatePropertyRowGenerator(FPropertyRowGeneratorArgs());
-	for (EChiffonCardMode Mode : {EChiffonCardMode::Simulate, EChiffonCardMode::SoftBody, EChiffonCardMode::Simulate})
+	struct FCardState { EChiffonCardMode Mode; bool bSwing; };
+	const FCardState States[] = {{EChiffonCardMode::SoftBody, false}, {EChiffonCardMode::SoftBody, true},
+		{EChiffonCardMode::Simulate, true}, {EChiffonCardMode::SoftBody, false}};
+	for (const FCardState& State : States)
 	{
+		const EChiffonCardMode Mode = State.Mode;
 		Card->Mode = Mode;
+		Card->bSoftBodyLump = State.bSwing;
 		Rows->SetObjects({Card});
 		TSet<FName> Visible;
 		auto Pending = Rows->GetRootTreeNodes();
@@ -159,8 +164,11 @@ bool FChiffonSoftBodyCardDetailsTest::RunTest(const FString& Parameters)
 		for (FName Field : {FName("Stiffness"), FName("BendStiffness"), FName("ShapeStiffness"), FName("ShapeIterations"),
 			FName("bUseTethers"), FName("MaxStretch"), FName("TetherAnchorMask")})
 			TestEqual(*Field.ToString(), Visible.Contains(Field), Mode == EChiffonCardMode::Simulate);
-		for (FName Field : {FName("SoftBodySoftness"), FName("VolumePreservation"), FName("LocalVolumeIterations"), FName("SoftBodyViscosity")})
+		for (FName Field : {FName("SoftBodySoftness"), FName("VolumePreservation"), FName("LocalVolumeIterations"), FName("SoftBodyViscosity"), FName("bSoftBodyLump")})
 			TestEqual(*Field.ToString(), Visible.Contains(Field), Mode == EChiffonCardMode::SoftBody);
+		for (FName Field : {FName("SoftLumpStrength"), FName("SoftLumpFrequency"), FName("SoftLumpDamping"),
+			FName("SoftLumpMaxDistance"), FName("SoftLumpFeedback")})
+			TestEqual(*Field.ToString(), Visible.Contains(Field), Mode == EChiffonCardMode::SoftBody && State.bSwing);
 		for (FName Field : {FName("Damping"), FName("MaxDistance"), FName("SkinPositionStiffness"), FName("Substeps"), FName("bPhysicsAssetCollision")})
 			TestTrue(*Field.ToString(), Visible.Contains(Field));
 	}

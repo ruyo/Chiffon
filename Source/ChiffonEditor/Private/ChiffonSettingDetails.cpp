@@ -181,6 +181,12 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, VolumePreservation));
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, LocalVolumeIterations), &FChiffonCardSolverCounts::LocalVolumeIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodyViscosity));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSoftBodyLump));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpStrength));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpFrequency));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpDamping));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpMaxDistance));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpFeedback));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &FChiffonCardSolverCounts::Substeps, 1, 16);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));

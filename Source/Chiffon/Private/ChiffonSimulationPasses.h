@@ -10,7 +10,8 @@
 	X(24, ContactApply) X(25, ContactClamp) X(26, EdgeJacobi) X(27, EdgeContactBuild) X(28, EdgeContactSolve) X(29, EdgeCandidates) X(30, EdgeNarrowPhase) X(31, EdgeBounds) \
 	X(32, EdgeBoundsRefit) X(33, StrainParticle) X(34, ShapeDistance) X(35, ShapeGather) X(36, VerletReset) X(37, ParticleFinish) X(38, CapsulePushOut) X(39, CoarseStretchDelta) \
 	X(40, ProlongStretch) X(41, TipVariation) X(42, SoftPrepare) X(43, SoftIntegrate) X(44, SoftElastic) X(45, SoftInertiaShift) X(46, SoftVolumeBounds) X(47, SoftVolumeLimit) \
-	X(48, SoftJacobi) X(49, SoftGather) X(50, GroupBounds) X(51, SoftViscosity) X(52, SoftViscosityApply)
+	X(48, SoftJacobi) X(49, SoftGather) X(50, GroupBounds) X(51, SoftViscosity) X(52, SoftViscosityApply) \
+	X(53, SoftLump) X(54, SoftLumpShift)
 namespace ChiffonPass
 {
 	enum : int32
@@ -20,4 +21,4 @@ namespace ChiffonPass
 #undef CHIFFON_PASS_ID
 	};
 }
-static_assert(ChiffonPass::SoftViscosityApply + 1 == ChiffonPassCount, "Update ChiffonPassCount with the pass list");
+static_assert(ChiffonPass::SoftLumpShift + 1 == ChiffonPassCount, "Update ChiffonPassCount with the pass list");

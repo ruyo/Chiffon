@@ -170,6 +170,86 @@ TArray<FChiffonSoftTestStep> StepsAtRest(const FChiffonCookMesh& Mesh, int32 Fra
 }
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonWholeBodySwingTest, "Chiffon.SoftBody.WholeBodySwing",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonWholeBodySwingTest::RunTest(const FString& Parameters)
+{
+	// Two disconnected patches belong to the same card; a third patch is an independent control.
+	FChiffonCookMesh Mesh;
+	AddPatch(Mesh, TEXT("Moving"), 0, 1);
+	AddPatch(Mesh, TEXT("Moving"), 10, 1);
+	AddPatch(Mesh, TEXT("Control"), 20, 1);
+	auto* Asset = NewObject<UChiffonDeformer>();
+	auto* Card = AddCard(*Asset, TEXT("Moving"), EChiffonCardMode::SoftBody);
+	AddCard(*Asset, TEXT("Control"), EChiffonCardMode::SoftBody);
+	TestFalse(TEXT("Whole-body swing defaults to off"), Card->bSoftBodyLump);
+	FString Error;
+	if (!BakeFixture(*Asset, Mesh, Error)) { AddError(Error); return false; }
+	auto& Cook = Asset->CookCaches[0]->Data;
+	Cook.Particles[Cook.RenderToParticle[0]].Mask = 0.f;
+
+	auto Steps = StepsAtRest(Mesh, 70);
+	for (int32 F = 20; F < Steps.Num(); ++F)
+	{
+		for (auto& V : Steps[F].Skin) V.X += 3.f;
+	}
+	Steps[55].bReset = true;
+	auto* Component = NewObject<USkeletalMeshComponent>();
+	TArray<FChiffonSoftTestReadback> Off, Zero, On;
+	if (!RunChiffonSoftBodyFixture(*Asset, *Component, Steps, Off)) { AddError(TEXT("Missing off baseline")); return false; }
+	Card->bSoftBodyLump = true;
+	Card->SoftLumpStrength = 0.f;
+	if (!RunChiffonSoftBodyFixture(*Asset, *Component, Steps, Zero)) { AddError(TEXT("Missing zero strength output")); return false; }
+	Card->SoftLumpStrength = 1.f;
+	Card->SoftLumpMaxDistance = 0.75f;
+	if (!RunChiffonSoftBodyFixture(*Asset, *Component, Steps, On)) { AddError(TEXT("Missing swing output")); return false; }
+	{
+		// The dedicated D3D12 queue (the runtime default) runs the same swing passes while the mass is moving.
+		TArray<FChiffonSoftTestStep> Moving = Steps;
+		Moving.SetNum(35);
+		TArray<FVector3f> NativeOutput;
+		if (!RunChiffonSoftQueueFixture(*Asset, *Component, Moving, NativeOutput)) { AddError(TEXT("Dedicated compute queue swing output unavailable")); return false; }
+		float Difference = 0.f;
+		for (int32 V = 0; V < NativeOutput.Num(); ++V) Difference = FMath::Max(Difference, FVector3f::Distance(NativeOutput[V], On[34].Surface[V]));
+		TestTrue(TEXT("Dedicated queue swing matches RDG"), Difference < .01f);
+		AddInfo(FString::Printf(TEXT("Swing: dedicated D3D12 output vs RDG maximum vertex difference %.6f cm"), Difference));
+	}
+
+	float SpringPeak = 0.f, SharedPeak = 0.f, ZeroError = 0.f, PinnedError = 0.f, ControlError = 0.f, ResetError = 0.f;
+	for (int32 F = 0; F < Steps.Num(); ++F)
+	{
+		if (!TestTrue(TEXT("Enabled spring readback exists for each card"), On[F].SwingOffsets.Num() == Asset->Settings.Num()))
+			return false;
+		SpringPeak = FMath::Max(SpringPeak, On[F].SwingOffsets[0].Size());
+		const auto& Base = Off[F].Surface;
+		const auto& Swing = On[F].Surface;
+		for (int32 V = 0; V < Base.Num(); ++V)
+		{
+			if (Swing[V].ContainsNaN() || Base[V].ContainsNaN() || Zero[F].Surface[V].ContainsNaN())
+			{
+				AddError(TEXT("Non-finite render position")); return false;
+			}
+			ZeroError = FMath::Max(ZeroError, FVector3f::Distance(Zero[F].Surface[V], Base[V]));
+			if (V >= 18) ControlError = FMath::Max(ControlError, FVector3f::Distance(Swing[V], Base[V]));
+			if (F >= 56) ResetError = FMath::Max(ResetError, FVector3f::Distance(Swing[V], Base[V]));
+		}
+		PinnedError = FMath::Max(PinnedError, FVector3f::Distance(Swing[0], FVector3f(Steps[F].Skin[0])));
+		if (F >= 20 && F < 55)
+		{
+			const float A = Swing[4].X - Base[4].X, B = Swing[13].X - Base[13].X;
+			if (A * B > 0.f) SharedPeak = FMath::Max(SharedPeak, FMath::Min(FMath::Abs(A), FMath::Abs(B)));
+		}
+	}
+	TestTrue(TEXT("Acceleration drives the shared spring up to its authored limit"),
+		FMath::IsNearlyEqual(SpringPeak, Card->SoftLumpMaxDistance, .015f));
+	TestTrue(TEXT("Both disconnected centers respond in the same direction"), SharedPeak > .1f);
+	TestTrue(TEXT("Zero strength reproduces disabled output"), ZeroError < .001f);
+	TestTrue(TEXT("Pinned vertex follows the animated skin"), PinnedError < .001f);
+	TestTrue(TEXT("Independent card reproduces its baseline"), ControlError < .001f);
+	TestTrue(TEXT("Reset clears the previous swing at a stationary pose"), ResetError < .001f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSoftPressTest, "Chiffon.SoftBody.PressRelease",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonSoftPressTest::RunTest(const FString& Parameters)

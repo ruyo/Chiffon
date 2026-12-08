@@ -203,11 +203,39 @@ float3 TickStartTarget(uint P)
 {
 	return TickIndex == 0 ? LastTargets[P].xyz : lerp(FrameTargets[P].xyz, Targets[P].xyz, TickStartFrac);
 }
-// Skin pose at the end of the current substep, interpolated at the tick's actual time.
-float3 Anchor(uint P)
+// Skin pose at a fraction of the current tick's substeps, interpolated at the tick's actual time.
+float3 SkinAnchorAt(uint P, float SubFrac)
 {
 	float3 TickEnd = lerp(FrameTargets[P].xyz, Targets[P].xyz, TickEndFrac);
-	return lerp(TickStartTarget(P), TickEnd, float(Substep + 1) / GroupParams(P).w);
+	return lerp(TickStartTarget(P), TickEnd, SubFrac);
+}
+
+// Whole-body swing (soft bodies): SOFT_LUMP_STRIDE float4 per group.
+//  0: offset at the end of this substep (xyz), applied strength (w)   1: offset at its start
+//  2: velocity of the offset (xyz), started (w)                        3: region center at the last substep
+//  4: region center one substep earlier (xyz), that substep's length (w)
+#define SOFT_LUMP_STRIDE 5
+uint HasSoftLump;
+StructuredBuffer<float4> SoftLumps;
+StructuredBuffer<uint> SoftGroupParticles;
+StructuredBuffer<uint2> SoftGroupRanges;
+RWStructuredBuffer<float4> SoftLumpState;
+
+// Free particles follow the swing by their pin mask; pinned and skin-following particles stay on the skin.
+float SoftLumpWeight(uint P) { return InvMass(P) > 0 ? Mask(P) : 0; }
+// Slot 0 = end of the current substep, 1 = its start.
+float3 SoftLumpOffset(uint P, uint Slot)
+{
+	if (HasSoftLump == 0) return 0;
+	uint Base = SOFT_LUMP_STRIDE * Meta[P].y;
+	float Strength = SoftLumpState[Base].w;
+	return Strength > 0 ? Strength * SoftLumpWeight(P) * SoftLumpState[Base + Slot].xyz : 0;
+}
+
+// Skin pose at the end of the current substep, interpolated at the tick's actual time, plus the whole-body swing.
+float3 Anchor(uint P)
+{
+	return SkinAnchorAt(P, float(Substep + 1) / GroupParams(P).w) + SoftLumpOffset(P, 0);
 }
 float3 ProjectPin(uint P, float3 X, float3 Center)
 {
@@ -520,6 +548,11 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 
 #include "/Plugin/Chiffon/Private/ChiffonSoftBody.ush"
 
+#if CJ_PASS == CJ_PASS_SoftLump
+groupshared float4 SharedLumpCenter[CHIFFON_THREAD_GROUP_SIZE];
+groupshared float3 SharedLumpDeviation[CHIFFON_THREAD_GROUP_SIZE];
+#endif
+
 #if CJ_PASS == CJ_PASS_GroupBounds
 groupshared uint SharedBoundsGroup[2];
 groupshared uint3 SharedBoundsLo[CHIFFON_THREAD_GROUP_SIZE];
@@ -647,6 +680,45 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (I < RangeCount) ComputeSoftViscosity(I);
 #elif CJ_PASS == CJ_PASS_SoftViscosityApply
 	if (I < RangeCount) ApplySoftViscosity(I);
+#elif CJ_PASS == CJ_PASS_SoftLump
+	// One workgroup per card. The condition is uniform within the workgroup, so the barriers below are safe.
+	if (I >= RangeCount) return;
+	uint LumpGroup = I / CHIFFON_THREAD_GROUP_SIZE;
+	uint2 LumpRange = SoftGroupRanges[LumpGroup];
+	if (LumpRange.y == 0 || Substep >= (uint)Groups[LumpGroup * 2 + 1].w) return;
+	float4 CenterSum = 0;
+	float3 Deviation = 0;
+	for (uint K = GroupIndex; K < LumpRange.y; K += CHIFFON_THREAD_GROUP_SIZE)
+	{
+		uint P = SoftGroupParticles[LumpRange.x + K];
+		float W = SoftLumpWeight(P);
+		if (W <= 0) continue;
+		float SubCount = GroupParams(P).w;
+		CenterSum += float4(W * SkinAnchorAt(P, float(Substep + 1) / SubCount), W);
+		// How far the solved particle sits from its swung skin target at the start of this substep.
+		Deviation += W * (Positions[P].xyz - (SkinAnchorAt(P, float(Substep) / SubCount) + SoftLumpOffset(P, 0)));
+	}
+	SharedLumpCenter[GroupIndex] = CenterSum;
+	SharedLumpDeviation[GroupIndex] = Deviation;
+	GroupMemoryBarrierWithGroupSync();
+	[unroll] for (uint Stride = CHIFFON_THREAD_GROUP_SIZE / 2; Stride > 0; Stride >>= 1)
+	{
+		if (GroupIndex < Stride)
+		{
+			SharedLumpCenter[GroupIndex] += SharedLumpCenter[GroupIndex + Stride];
+			SharedLumpDeviation[GroupIndex] += SharedLumpDeviation[GroupIndex + Stride];
+		}
+		GroupMemoryBarrierWithGroupSync();
+	}
+	if (GroupIndex == 0) StepSoftLump(LumpGroup, SharedLumpCenter[0], SharedLumpDeviation[0]);
+#elif CJ_PASS == CJ_PASS_SoftLumpShift
+	// Inertia: the swinging mass keeps its place in the world while the component moves.
+	if (I >= RangeCount) return;
+	uint Base = SOFT_LUMP_STRIDE * I;
+	if (SoftLumpState[Base + 2].w == 0) return;
+	float3 Shift = ComponentDelta * MotionGroups[I].x;
+	SoftLumpState[Base].xyz -= Shift;
+	SoftLumpState[Base + 1].xyz -= Shift;
 #elif CJ_PASS == CJ_PASS_TipVariation // Sample the free-tip skin spring in reference-mesh space.
 	if (I >= NumParticles) return;
 	uint Group = Meta[I].y;
