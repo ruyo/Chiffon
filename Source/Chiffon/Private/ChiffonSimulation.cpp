@@ -122,7 +122,7 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, GroupBoundsIn)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, GroupBoundsOut)
 		SHADER_PARAMETER(uint32, SoftBoneCount)
-		SHADER_PARAMETER(uint32, SoftLocalLimit)
+		SHADER_PARAMETER(uint32, LocalVolumeIteration)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, SoftBoneRanges)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftBoneWeights)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftParticles)
@@ -589,16 +589,21 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		return GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder, Name, sizeof(FVector4f), FMath::Max(1, Array.Num()),
 			Array.IsEmpty() ? &Dummy : Array.GetData(), FMath::Max(1, Array.Num()) * sizeof(FVector4f)));
 	};
-	FRDGBufferUAVRef SoftLocalFractions = nullptr, SoftGroupFractions = nullptr;
 	FRDGBufferRef SoftOffsetsBuffer = nullptr, PrevSoftOffsetsBuffer = nullptr;
 	const bool bSoftBody = !Data->SoftTets.IsEmpty() && Frame.SoftMaterials.Num() == Data->NumGroups * 2;
 	const uint32 NumSoftParticles = bSoftBody ? uint32(Data->SoftParticles.Num()) : 0u;
 	bool bHasSoftViscosity = false;
+	int32 MaxLocalVolumeIterations = 0;
 	Common.HasSoftContacts = bSoftBody;
 	if (!bSoftBody) Common.SoftInvMass = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->PinDistances));
 	if (bSoftBody)
 	{
-		for (int32 G = 0; G < Data->NumGroups; ++G) bHasSoftViscosity |= Frame.SoftMaterials[2 * G + 1].X > 0.f;
+		for (int32 G = 0; G < Data->NumGroups; ++G)
+		{
+			const FVector4f& Material = Frame.SoftMaterials[2 * G + 1];
+			bHasSoftViscosity |= Material.X > 0.f;
+			MaxLocalVolumeIterations = FMath::Max(MaxLocalVolumeIterations, int32(Material.Y));
+		}
 		Common.SoftBoneRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftBoneRanges));
 		Common.SoftBoneWeights = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftBoneWeights));
 		Common.SoftParticles = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftParticles));
@@ -607,8 +612,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 		Common.SoftNodeCorners = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->SoftNodeCorners));
 		const int32 SoftDeltaCount = FMath::Max(4 * Data->SoftTets.Num(), 2 * int32(NumSoftParticles));
 		Common.SoftDeltas = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, FMath::Max(1, SoftDeltaCount)), TEXT("Chiffon.SoftDeltas")));
-		SoftGroupFractions = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, Data->NumGroups), TEXT("Chiffon.SoftGroupFractions")));
-		SoftLocalFractions = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, ParticleCount), TEXT("Chiffon.SoftLocalFractions")));
+		Common.SoftSafeFraction = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, ParticleCount), TEXT("Chiffon.SoftLocalFractions")));
 		Common.SoftBoneCount = Frame.BoneRows.Num() / 3;
 		Common.BoneRows = BoneRows ? GraphBuilder.CreateSRV(BoneRows) : UploadFrame(Frame.BoneRows, TEXT("Chiffon.SoftBones"));
 		Common.SoftMaterials = UploadFrame(Frame.SoftMaterials, TEXT("Chiffon.SoftMaterials"));
@@ -1330,14 +1334,13 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 			}
 			if (bSoftBody)
 			{
-				// Repair locally first. A single slender element must not freeze the rest of a moving limb.
-				// The last sweep has a common interpolation factor so all tetrahedra satisfy the bounds together.
-				for (int32 Sweep = 0; Sweep < 3; ++Sweep)
+				// Limit volume locally so a slender tetrahedron only pulls back its own particles.
+				// The first apply also enforces the interior pin when local volume correction is off.
+				for (int32 Sweep = 0; Sweep < FMath::Max(1, MaxLocalVolumeIterations); ++Sweep)
 				{
-					Common.SoftLocalLimit = Sweep < 2;
-					Common.SoftSafeFraction = Common.SoftLocalLimit ? SoftLocalFractions : SoftGroupFractions;
+					Common.LocalVolumeIteration = Sweep;
 					ChiffonQueue::Clear(GraphBuilder, Common.SoftSafeFraction, 0x3f800000u, PassFlags);
-					Pass(ChiffonPass::SoftVolumeBounds, Data->SoftTets.Num());
+					if (MaxLocalVolumeIterations > 0) Pass(ChiffonPass::SoftVolumeBounds, Data->SoftTets.Num());
 					Pass(ChiffonPass::SoftVolumeLimit, NumSoftParticles);
 				}
 				if (bHasSoftViscosity)

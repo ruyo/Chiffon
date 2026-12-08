@@ -96,6 +96,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	for (const UChiffonSetting* Setting : Deformer.Settings)
 	{
 		const int32 Group = Frame.MotionGroups.Num();
+		const FChiffonCardSolverCounts Counts = Deformer.ResolveSolverCounts(*Setting);
 		if (Setting->IsSimulated() && Setting->Mode == EChiffonCardMode::SoftBody)
 		{
 			if (Frame.SoftMaterials.IsEmpty()) Frame.SoftMaterials.SetNumZeroed(GroupCount * 2);
@@ -107,7 +108,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			const float BulkRatio = FMath::Exp2(1.f + 8.f * Preservation);
 			Frame.SoftMaterials[2 * Group] = FVector4f(Mu, Mu * BulkRatio,
 				FMath::Lerp(.05f, .92f, Preservation), FMath::Lerp(4.f, 1.08f, Preservation));
-			Frame.SoftMaterials[2 * Group + 1] = FVector4f(FMath::Clamp(Setting->SoftBodyViscosity, 0.f, 1.f), 0.f, 0.f, 0.f);
+			Frame.SoftMaterials[2 * Group + 1] = FVector4f(FMath::Clamp(Setting->SoftBodyViscosity, 0.f, 1.f), Counts.LocalVolumeIterations, 0.f, 0.f);
 			// A contact island shares particle state, so mixed cards run on the GPU together.
 			if (Frame.SolverMode == EChiffonSolverMode::CPUAsync) Frame.SolverMode = EChiffonSolverMode::GPUNormal;
 		}
@@ -129,7 +130,6 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			Frame.Thickness.Add(0);
 			continue;
 		}
-		const FChiffonCardSolverCounts Counts = Deformer.ResolveSolverCounts(*Setting);
 		Frame.SpringIterations.Emplace(Counts.ShapeIterations, Counts.SkinPositionIterations);
 		Setting->AppendSolverParameters(Frame.SolverGroups, Counts.Substeps);
 		if (Setting->Mode == EChiffonCardMode::SoftBody)

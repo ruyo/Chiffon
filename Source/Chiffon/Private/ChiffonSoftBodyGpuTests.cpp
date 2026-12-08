@@ -92,6 +92,13 @@ bool RunChiffonSoftBodyFixture(const UChiffonDeformer& Asset, const USkinnedMesh
 					const float BlendedLength=Weighted.Size();
 					if (BlendedLength>1.e-6f) Offset=Weighted*((WeightedLength/Sum)/BlendedLength);
 				}
+				// Use the same skinned backing anchor as ParticleSkin in the solver.
+				if (!Data->ParticleSkinVertices.IsEmpty())
+				{
+					const auto& V = Data->ParticleSkinVertices[P];
+					const auto& W = Data->ParticleSkinWeights[P];
+					return FVector3f(Step.Skin[V.X] * W.X + Step.Skin[V.Y] * W.Y + Step.Skin[V.Z] * W.Z) + Offset;
+				}
 				return FVector3f(Step.Skin[Data->Particles[P].X]) + Offset;
 			};
 			for (const auto& T : Data->SoftTets)

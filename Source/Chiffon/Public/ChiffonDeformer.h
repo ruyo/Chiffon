@@ -16,6 +16,7 @@ struct FChiffonCardSolverCounts
 	int32 Substeps;
 	int32 ShapeIterations;
 	int32 SkinPositionIterations;
+	int32 LocalVolumeIterations;
 };
 
 /**
@@ -77,6 +78,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Iterations", ClampMin="1", ClampMax="32", ToolTip="Constraint iterations per substep, for all swings. More = stiffer, slower."))
 	int32 SolverIterations = 2;
+
+	/** Local tetrahedral volume correction sweeps per soft body substep. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Local Volume Iterations", ClampMin="0", ClampMax="32", ToolTip="Default local volume correction sweeps per soft body substep. 0 disables these sweeps. Soft body cards can override this count."))
+	int32 LocalVolumeIterations = 2;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(ClampMin="0", ClampMax="32", ToolTip="Default local edge direction corrections per substep. Individual motion cards can override this count."))
 	int32 ShapeIterations = 2;

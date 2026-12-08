@@ -161,6 +161,9 @@ struct FChiffonTuningPreset
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", ToolTip="Negative keeps the current soft body volume preservation."))
 	float VolumePreservation = -1.f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-2", ClampMax="32", ToolTip="-2 keeps the card setting, -1 inherits the solver count, and 0 to 32 override it."))
+	int32 LocalVolumeIterations = -2;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", ToolTip="Negative keeps the current soft body cohesion."))
 	float SoftBodyViscosity = -1.f;
 
@@ -268,6 +271,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides))
 	float VolumePreservation = 0.9f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Local Volume Iterations", ClampMin="-1", ClampMax="32", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides, ToolTip="Inherit Solver > Local Volume Iterations, or override it for this soft body. 0 disables local volume correction."))
+	int32 LocalVolumeIterations = -1;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Soft Body Cohesion", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
 		ToolTip="Damps relative velocity between neighboring tissue nodes so fine surface ripples disappear while whole-part swings continue freely."))

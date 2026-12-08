@@ -706,7 +706,9 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (I >= RangeCount) return;
 	uint P = SoftParticles[I];
 	if (!Active(P)) return;
-	float Fraction = asfloat(SoftSafeFraction[SoftLocalLimit != 0 ? P : Meta[P].y]);
+	// Sweep zero projects the interior pin even for cards with volume correction disabled.
+	if (LocalVolumeIteration > 0 && LocalVolumeIteration >= (uint)SoftMaterials[2 * Meta[P].y + 1].y) return;
+	float Fraction = asfloat(SoftSafeFraction[P]);
 	float3 Base = Anchor(P);
 	float3 Mid = Base + BackingOffset(P) * .5;
 	if (Fraction < 1)

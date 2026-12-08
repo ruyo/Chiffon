@@ -179,6 +179,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 									Other->SoftBackingDirection[Axis] *= -1;
 									Other->SoftBodySoftness = Setting->SoftBodySoftness;
 									Other->VolumePreservation = Setting->VolumePreservation;
+									Other->LocalVolumeIterations = Setting->LocalVolumeIterations;
 									Other->SoftBodyViscosity = Setting->SoftBodyViscosity;
 									Other->Damping = Setting->Damping;
 									Other->bLimitSoftRegion = true;

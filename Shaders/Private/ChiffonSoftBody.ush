@@ -17,7 +17,7 @@ RWStructuredBuffer<float4> SoftPrevious;
 RWStructuredBuffer<float4> SoftOffsets;
 RWStructuredBuffer<float2> SoftLambdas;
 uint SoftBoneCount;
-uint SoftLocalLimit;
+uint LocalVolumeIteration;
 StructuredBuffer<uint2> SoftBoneRanges;
 StructuredBuffer<uint> SoftBoneWeights;
 StructuredBuffer<uint> SoftParticles;
@@ -54,7 +54,7 @@ void BoundSoftVolume(uint I)
 {
 	FSoftTet Tet = SoftTets[I];
 	uint Rep = Tet.Nodes.x % NumParticles;
-	if (!Active(Rep)) return;
+	if (!Active(Rep) || LocalVolumeIteration >= (uint)SoftMaterials[2 * Meta[Rep].y + 1].y) return;
 	float3 Base[4], Move[4];
 	[unroll] for (uint K=0; K<4; ++K)
 	{
@@ -88,12 +88,8 @@ void BoundSoftVolume(uint I)
 		if (SoftVolumeInterval(Poly, Middle, EffectiveLimits)) Low=Middle;
 		else High=Middle;
 	}
-	if (SoftLocalLimit != 0)
-	{
-		[unroll] for (uint Corner=0; Corner<4; ++Corner)
-			if (Tet.Nodes[Corner] < 2*NumParticles) InterlockedMin(SoftSafeFraction[Tet.Nodes[Corner]%NumParticles],asuint(Low));
-	}
-	else InterlockedMin(SoftSafeFraction[Meta[Rep].y],asuint(Low));
+	[unroll] for (uint Corner=0; Corner<4; ++Corner)
+		if (Tet.Nodes[Corner] < 2*NumParticles) InterlockedMin(SoftSafeFraction[Tet.Nodes[Corner]%NumParticles],asuint(Low));
 }
 
 void PrepareSoftBody(uint P)

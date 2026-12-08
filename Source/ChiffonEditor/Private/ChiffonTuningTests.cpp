@@ -159,17 +159,23 @@ bool FChiffonSoftBodyCardDetailsTest::RunTest(const FString& Parameters)
 		for (FName Field : {FName("Stiffness"), FName("BendStiffness"), FName("ShapeStiffness"), FName("ShapeIterations"),
 			FName("bUseTethers"), FName("MaxStretch"), FName("TetherAnchorMask")})
 			TestEqual(*Field.ToString(), Visible.Contains(Field), Mode == EChiffonCardMode::Simulate);
-		for (FName Field : {FName("SoftBodySoftness"), FName("VolumePreservation"), FName("SoftBodyViscosity")})
+		for (FName Field : {FName("SoftBodySoftness"), FName("VolumePreservation"), FName("LocalVolumeIterations"), FName("SoftBodyViscosity")})
 			TestEqual(*Field.ToString(), Visible.Contains(Field), Mode == EChiffonCardMode::SoftBody);
 		for (FName Field : {FName("Damping"), FName("MaxDistance"), FName("SkinPositionStiffness"), FName("Substeps"), FName("bPhysicsAssetCollision")})
 			TestTrue(*Field.ToString(), Visible.Contains(Field));
 	}
 	Card->Mode = EChiffonCardMode::SoftBody;
 	Card->ShapeIterations = 19;
+	TestEqual(TEXT("Existing soft cards inherit two local volume sweeps"), Owner->ResolveSolverCounts(*Card).LocalVolumeIterations, 2);
+	Owner->LocalVolumeIterations = 8;
+	TestEqual(TEXT("Inherited local sweeps follow the solver"), Owner->ResolveSolverCounts(*Card).LocalVolumeIterations, 8);
+	Card->LocalVolumeIterations = 0;
+	TestEqual(TEXT("A card can disable only its local sweeps"), Owner->ResolveSolverCounts(*Card).LocalVolumeIterations, 0);
 	Card->BendStiffness = 0.19f;
 	const auto& Preset = UChiffonCookLibrary::GetBuiltInTuningPresets()[0];
 	UChiffonCookLibrary::ApplyTuningPreset(*Card, Preset.Value);
 	TestEqual(TEXT("Soft body preset preserves hidden iterations"), Card->ShapeIterations, 19);
+	TestEqual(TEXT("Existing presets preserve local volume overrides"), Card->LocalVolumeIterations, 0);
 	TestEqual(TEXT("Soft body preset preserves hidden bend"), Card->BendStiffness, 0.19f);
 	TestFalse(TEXT("Hidden cloth values do not make the soft body preset custom"),
 		UChiffonCookLibrary::FindMatchingTuningPreset(*Card).IsEmpty());

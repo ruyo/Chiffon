@@ -103,7 +103,8 @@ FChiffonCardSolverCounts UChiffonDeformer::ResolveSolverCounts(const UChiffonSet
 	return {
 		FMath::Clamp(Card.Substeps > 0 ? Card.Substeps : Substeps, 1, 16),
 		FMath::Clamp(Card.ShapeIterations >= 0 ? Card.ShapeIterations : ShapeIterations, 0, 32),
-		FMath::Clamp(Card.SkinPositionIterations >= 0 ? Card.SkinPositionIterations : SkinPositionIterations, 0, 32)
+		FMath::Clamp(Card.SkinPositionIterations >= 0 ? Card.SkinPositionIterations : SkinPositionIterations, 0, 32),
+		FMath::Clamp(Card.LocalVolumeIterations >= 0 ? Card.LocalVolumeIterations : LocalVolumeIterations, 0, 32)
 	};
 }
 
