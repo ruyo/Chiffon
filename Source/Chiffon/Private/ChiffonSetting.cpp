@@ -6,7 +6,7 @@
 namespace
 {
 const FGuid ChiffonSettingVersion(0xDDAE15C3, 0x94F74481, 0xA5840239, 0x0C1A5BE7);
-FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 6, TEXT("ChiffonSetting"));
+FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 7, TEXT("ChiffonSetting"));
 }
 
 void UChiffonSetting::Serialize(FArchive& Ar)
@@ -36,6 +36,11 @@ void UChiffonSetting::Serialize(FArchive& Ar)
 		// Preserve defaults omitted by existing assets; saved overrides load below.
 		bSelfCollision = false;
 		bContinuousCollisionDetection = true;
+	}
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 7)
+	{
+		// Rotation Inertia arrived in version 7 with a default of 0.5; older cards turned with the component.
+		AngularInertia = 0.f;
 	}
 	Super::Serialize(Ar);
 	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 5)

@@ -206,6 +206,9 @@ public:
 		SHADER_PARAMETER(float, FrameStep)
 		SHADER_PARAMETER(float, FirstVelocityScale)
 		SHADER_PARAMETER(FVector3f, ComponentDelta)
+		SHADER_PARAMETER(float, RotationFraction)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, GroupExtras)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, NormalSigns)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, MotionGroups)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Capsules)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, PreviousCapsules)
@@ -460,6 +463,11 @@ private:
 	// History and clock.
 	FVector Displacement = FVector::ZeroVector;
 	FVector3f FrameShift = FVector3f::ZeroVector;
+	// This frame's turn of the component as a rotation vector in component space (new = Turn applied to old),
+	// and whether any group takes part of it (Rotation Inertia).
+	FVector3f FrameTurn = FVector3f::ZeroVector;
+	float FrameDelta = 0.f;
+	bool bTurn = false;
 	bool bTeleport = false, bEnabled = true, bRequestedReset = false;
 	int32 WarmupTicks = 0;
 	const TArray<int32>* Transfer = nullptr;
@@ -522,6 +530,19 @@ void FChiffonSolverRecorder::PrepareHistory(bool& bReset)
 	const FVector Location = Frame.Transform.GetLocation();
 	Displacement = !State.Positions.IsValid() ? FVector::ZeroVector : Location - State.LastLocation;
 	bTeleport = Frame.TeleportDistance > 0 && Displacement.SizeSquared() > FMath::Square(Frame.TeleportDistance);
+	{
+		// The turn that keeps a point's world position: new component space = Rotation^-1 * LastRotation * old.
+		const FQuat Rotation = Frame.Transform.GetRotation().GetNormalized();
+		FQuat Turn = State.Positions.IsValid() ? Rotation.Inverse() * State.LastRotation : FQuat::Identity;
+		Turn.Normalize();
+		if (Turn.W < 0) Turn = FQuat(-Turn.X, -Turn.Y, -Turn.Z, -Turn.W);
+		FVector Axis;
+		double Angle = 0;
+		Turn.ToAxisAndAngle(Axis, Angle);
+		FrameTurn = Angle > UE_DOUBLE_KINDA_SMALL_NUMBER ? FVector3f(Axis * Angle) : FVector3f::ZeroVector;
+		bTeleport |= Frame.TeleportAngle > 0 && Angle > Frame.TeleportAngle;
+		State.LastRotation = Rotation;
+	}
 	if (bTeleport) UE_LOG(LogChiffonSolver, Display, TEXT("Teleport reset: %s"), *Data->Name);
 	State.LastLocation = Location;
 	Transfer = State.Data && State.Data != Data && !bTeleport ? Data->TransferFrom.Find(State.Data->Name) : nullptr;
@@ -570,6 +591,7 @@ void FChiffonSolverRecorder::AdvanceClock(float DeltaSeconds)
 	State.LastFrame = SimulationFrame;
 	if (!bEnabled || bTeleport) State.Clock = {};
 	Plan = Frame.AdvanceClock(State.Clock, bEnabled && !bTeleport && bNewFrame ? DeltaSeconds : 0.f);
+	FrameDelta = bNewFrame ? DeltaSeconds : 0.f;
 	Ticks = Plan.Count;
 	State.TickCount += Ticks;
 	WarmupTicks = bRequestedReset && bEnabled ? FMath::Clamp(Frame.WarmupTicks, 0, ChiffonMaxWarmupTicks) : 0;
@@ -697,6 +719,27 @@ void FChiffonSolverRecorder::BindFrame(FRDGBufferRef SkinPositions, FRDGBufferRe
 	// ticks by the time each covers (InertiaShift), not all at once, so a large move at a low frame rate does
 	// not throw the cloth against its pin and tether limits in the first tick.
 	FrameShift = FVector3f(Frame.Transform.InverseTransformVector(Displacement));
+	{
+		// Per group: the part of the frame's turn the cloth resists (Rotation Inertia, capped by Max Rotation
+		// Speed), friction and the backstop limits.
+		const float Angle = FrameTurn.Size();
+		const FVector3f Axis = Angle > 0.f ? FrameTurn / Angle : FVector3f::ZeroVector;
+		const bool bSkinNormals = Data->HasSkinNormals();
+		TArray<FVector4f> Extras;
+		Extras.SetNumUninitialized(2 * Data->NumGroups);
+		bTurn = false;
+		for (int32 G = 0; G < Data->NumGroups; ++G)
+		{
+			const FVector4f Motion = Frame.GetExtraGroup(G, 0), Limits = Frame.GetExtraGroup(G, 1);
+			const float GroupAngle = Motion.Y > 0.f ? FMath::Min(Angle, Motion.Y * FrameDelta) : Angle;
+			const FVector3f Turn = Axis * (GroupAngle * FMath::Clamp(Motion.X, 0.f, 1.f));
+			bTurn |= !Turn.IsZero();
+			Extras[2 * G] = FVector4f(Turn, FMath::Clamp(Motion.Z, 0.f, 1.f));
+			Extras[2 * G + 1] = FVector4f(bSkinNormals && Limits.X >= 0.f ? Limits.X : -1.f, FMath::Max(0.f, Limits.Y), 0.f, 0.f);
+		}
+		Common.GroupExtras = UploadFrame(Extras, TEXT("Chiffon.GroupExtras"));
+		Common.NormalSigns = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->NormalSigns));
+	}
 	Common.ResetState = bReset || bTeleport || !bEnabled; Common.FrameStep = Plan.Step; Common.NumTicks = Ticks;
 	Common.FirstVelocityScale = Plan.FirstVelocityScale;
 	Common.Meta = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Meta)); Common.Mapping = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Mapping));
@@ -1178,7 +1221,8 @@ void FChiffonSolverRecorder::SolveClothContacts()
 void FChiffonSolverRecorder::ApplyInertia(float FrameFraction)
 {
 	Common.ComponentDelta = FrameShift * FrameFraction;
-	if (!Common.ResetState && !Common.ComponentDelta.IsZero())
+	Common.RotationFraction = bTurn ? FrameFraction : 0.f;
+	if (!Common.ResetState && (!Common.ComponentDelta.IsZero() || Common.RotationFraction > 0.f))
 	{
 		Pass(ChiffonPass::InertiaShift, ParticleCount);
 		if (bSoftBody) Pass(ChiffonPass::SoftInertiaShift, NumSoftParticles);
@@ -1243,6 +1287,7 @@ void FChiffonSolverRecorder::RunWarmup()
 	Common.ResetState = 0;
 	Common.TickStartFrac = Common.TickEndFrac = 1.0f;
 	Common.ComponentDelta = FVector3f::ZeroVector;
+	Common.RotationFraction = 0.f;
 	for (int32 Warm = 0; Warm < WarmupTicks; ++Warm)
 	{
 		const uint32 Tick = Ticks + 1 + uint32(Warm);

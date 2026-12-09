@@ -192,6 +192,14 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, WindResponse));
+	{
+		const FName Rows[] = {
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, BackstopDistance),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, BackstopRadius),
+		};
+		AddToggleGroup(TEXT("Backstop"), LOCTEXT("BackstopGroup", "Backstop"), GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseBackstop),
+			Rows, &UChiffonSetting::bUseBackstop);
+	}
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &FChiffonCardSolverCounts::Substeps, 1, 16, EPropertyLocation::Default);
 	{
 		const FName Rows[] = {
@@ -216,6 +224,8 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Inertia), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxSpeed), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, AngularInertia), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxAngularSpeed), EPropertyLocation::Advanced);
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32, EPropertyLocation::Advanced);
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &FChiffonCardSolverCounts::SkinPositionIterations, 0, 32, EPropertyLocation::Advanced);
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, LocalVolumeIterations), &FChiffonCardSolverCounts::LocalVolumeIterations, 0, 32, EPropertyLocation::Advanced);
@@ -251,6 +261,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bPhysicsAssetCollision));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, PhysicsAssetOverride));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionThickness));
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionFriction));
 	// Unsimulated parts, the Body Mesh and Collide With Groups are targets in both modes.
 	// Cloth CCD and Edge Contacts are costly refinements of cloth contacts, so they sit under Advanced.
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections));

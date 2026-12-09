@@ -164,6 +164,9 @@ struct CHIFFON_API FChiffonCookedData
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 OriginalParticleCount = 0;
 	UPROPERTY() TArray<FIntVector> RenderTriangles;
 	UPROPERTY() TArray<FVector2f> RenderUV;
+	/** Per render vertex: +1 or -1, so the cross products of its triangles (in RenderTriangles order) point along
+	 * the mesh normal. The backstop uses it to find the outside of the skin. 0 = no triangles. */
+	UPROPERTY() TArray<int8> RenderNormalSigns;
 	UPROPERTY() TArray<FVector3f> BodyPositions;
 	UPROPERTY() TArray<FIntPoint> BodyWeightRanges;
 	UPROPERTY() TArray<int32> BodyBones;
@@ -193,7 +196,7 @@ class CHIFFON_API UChiffonCookCache : public UObject
 	GENERATED_BODY()
 public:
 	/** Caches built with any other version are rejected and must be rebuilt. */
-	static constexpr int32 CurrentFormatVersion = 15;
+	static constexpr int32 CurrentFormatVersion = 16;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Cloth Mesh", ToolTip="Skeletal mesh this cache is built for."))
 	TObjectPtr<USkeletalMesh> Mesh;

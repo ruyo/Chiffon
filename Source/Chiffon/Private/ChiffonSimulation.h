@@ -36,6 +36,8 @@ struct FChiffonStaticBuffers
 	TRefCountPtr<FRDGPooledBuffer> Followers;
 	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
 	TRefCountPtr<FRDGPooledBuffer> BindingOffsets, ParticleSkinVertices, ParticleSkinWeights;
+	/** Per render vertex: +1 or -1 (FChiffonSimulationData::NormalSigns), all +1 when the cache has none. */
+	TRefCountPtr<FRDGPooledBuffer> NormalSigns;
 };
 
 struct FChiffonSimulationData;
@@ -90,6 +92,10 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	/** Per particle: tether anchor particle (-1 = none) and float bits of the rest surface distance. */
 	TArray<FIntPoint> Tethers;
 	TArray<float> PinDistances;
+	/** Per render vertex: +1 or -1 so that its triangles' summed cross products point along the mesh normal. Empty = unknown (no backstop). */
+	TArray<float> NormalSigns;
+	/** The backstop needs the skin normal: triangles around every render vertex and their signs. */
+	bool HasSkinNormals() const { return !CornerRanges.IsEmpty() && CornerRanges.Num() == RenderToParticle.Num() && NormalSigns.Num() == RenderToParticle.Num(); }
 	FString Name;
 	// Render-thread only, shared by instances using this cooked topology.
 	mutable TWeakPtr<FChiffonStaticBuffers, ESPMode::ThreadSafe> GPU;
@@ -148,6 +154,18 @@ struct FChiffonFrame
 	TWeakObjectPtr<UWorld> World;
 	FTransform Transform = FTransform::Identity;
 	float TeleportDistance = 0;
+	/** Radians. A larger turn of the component in one frame resets like a teleport. 0 = never. */
+	float TeleportAngle = 0;
+	/**
+	 * Two per group: (Rotation Inertia, Max Rotation Speed in rad/s with 0 = unlimited, Friction, 0) and
+	 * (backstop clearance in cm with a negative value = off, backstop sphere radius in cm, 0, 0). Empty = all off.
+	 */
+	TArray<FVector4f> ExtraGroups;
+	FVector4f GetExtraGroup(int32 Group, int32 Slot) const
+	{
+		const int32 Index = 2 * Group + Slot;
+		return ExtraGroups.IsValidIndex(2 * Group + 1) ? ExtraGroups[Index] : (Slot == 0 ? FVector4f::Zero() : FVector4f(-1, 0, 0, 0));
+	}
 	/** Bumped by UChiffonDeformerInstance::ResetSimulation. A solver whose history has another serial restarts at this pose. */
 	uint32 ResetSerial = 0;
 	/** Fixed 60 Hz ticks solved at the current pose right after a requested reset, before the frame is displayed. */
@@ -326,6 +344,7 @@ struct FChiffonSimulationState
 	TArray<FObjectKey> PreviousCapsuleAssets;
 	TSharedPtr<FChiffonStaticBuffers, ESPMode::ThreadSafe> Static;
 	FVector LastLocation = FVector::ZeroVector;
+	FQuat LastRotation = FQuat::Identity;
 	FChiffonStepClock Clock;
 	uint64 LastFrame = MAX_uint64;
 	uint64 TickCount = 0;

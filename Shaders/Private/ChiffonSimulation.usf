@@ -126,6 +126,13 @@ StructuredBuffer<float4> Springs; // local edge stiffness, skin spring at mask 0
 float FrameStep;
 float FirstVelocityScale;
 float3 ComponentDelta;
+// Part of this frame's component turn applied by this tick (InertiaShift); GroupExtras holds each group's whole-frame turn.
+float RotationFraction;
+// Two per group: (frame turn as a rotation vector in component space, already scaled by Rotation Inertia; friction),
+// (backstop clearance at mask 1, negative = off; backstop sphere radius, 0 = plane; unused; unused).
+StructuredBuffer<float4> GroupExtras;
+// Per render vertex: +1 or -1, so the sum of its triangles' cross products points along the mesh normal.
+StructuredBuffer<float> NormalSigns;
 StructuredBuffer<float4> Capsules;
 StructuredBuffer<float4> PreviousCapsules;
 RWStructuredBuffer<float4> FrameSkin;
@@ -161,6 +168,31 @@ float4 ParticleSkin(uint P)
 	return float4(W.x * SkinPositions[V.x].xyz + W.y * SkinPositions[V.y].xyz + W.z * SkinPositions[V.z].xyz, 1);
 }
 float Mask(uint P) { return asfloat(Meta[P].z); }
+// Area-weighted normal of a render vertex from its triangles at the skinned pose, turned to the mesh's normal side.
+float3 RenderSkinNormal(uint V)
+{
+	int2 Range = CornerRanges[V];
+	float3 X = SkinPositions[V].xyz, N = 0;
+	for (int K = 0; K < Range.y; ++K)
+	{
+		int2 Pair = Corners[Range.x + K];
+		N += cross(SkinPositions[Pair.x].xyz - X, SkinPositions[Pair.y].xyz - X);
+	}
+	return N * NormalSigns[V];
+}
+float3 SafeUnit(float3 N) { return dot(N, N) > 1.e-12 ? normalize(N) : 0; }
+float3 ParticleSkinNormal(uint P)
+{
+	float3 N;
+	if (HasParticleSkin == 0) N = RenderSkinNormal(Meta[P].x);
+	else
+	{
+		uint3 V = ParticleSkinVertices[P].xyz;
+		float3 W = ParticleSkinWeights[P].xyz;
+		N = W.x * SafeUnit(RenderSkinNormal(V.x)) + W.y * SafeUnit(RenderSkinNormal(V.y)) + W.z * SafeUnit(RenderSkinNormal(V.z));
+	}
+	return SafeUnit(N);
+}
 uint HasTipVariation;
 StructuredBuffer<float4> VariationGroups;
 RWStructuredBuffer<float> OutTipStrength;
@@ -239,13 +271,56 @@ float3 Anchor(uint P)
 {
 	return SkinAnchorAt(P, float(Substep + 1) / GroupParams(P).w) + SoftLumpOffset(P, 0);
 }
-float3 ProjectPin(uint P, float3 X, float3 Center)
+// Max Swing Distance only: a sphere around the skin target.
+float3 ClampToPin(uint P, float3 X, float3 Center)
 {
 	float Radius = PinRadius(P);
 	float3 Delta = X - Center;
 	float Length = length(Delta);
 	return Center + Delta * min(1.0, Radius / max(Length, 1.e-8));
 }
+float GroupFriction(uint G) { return GroupExtras[2 * G].w; }
+// Backstop: keep the particle from going deeper than Mask x Clearance under the skin surface at its target.
+// A positive radius limits it by a sphere behind the surface instead of the tangent plane.
+float3 ProjectBackstop(uint P, float3 X, float3 Center)
+{
+	float2 Backstop = GroupExtras[2 * Meta[P].y + 1].xy;
+	if (Backstop.x < 0) return X;
+	// Computed here rather than stored: a stored normal would need one more UAV, and the fused passes are at the limit.
+	float3 N = ParticleSkinNormal(P);
+	if (dot(N, N) < 0.25) return X;
+	float Clearance = Mask(P) * Backstop.x;
+	if (Backstop.y <= 0) return X + max(0, -Clearance - dot(X - Center, N)) * N;
+	float3 SphereCenter = Center - (Backstop.y + Clearance) * N;
+	float3 D = X - SphereCenter;
+	float L = length(D);
+	return L < Backstop.y ? SphereCenter + Backstop.y * (L > 1.e-6 ? D / L : N) : X;
+}
+// The solver's limits around the skin target: the backstop, then Max Swing Distance.
+float3 ProjectPin(uint P, float3 X, float3 Center)
+{
+	return ClampToPin(P, ProjectBackstop(P, X, Center), Center);
+}
+// Coulomb friction at position level: remove up to Mu x Depth of the tangential move since the substep began,
+// measured against the surface's own move (Carried). Depth is how far the contact pushed out along N.
+float3 ApplyFriction(float3 X, float3 Start, float3 Carried, float3 N, float Depth, float Mu)
+{
+	float3 Relative = (X - Start) - Carried;
+	float3 Tangent = Relative - dot(Relative, N) * N;
+	float L = length(Tangent);
+	return L > 1.e-8 ? X - Tangent * min(1.0, Mu * Depth / L) : X;
+}
+float SubstepStartTime(uint P) { return lerp(TickStartFrac, TickEndFrac, float(Substep) / GroupParams(P).w); }
+// Rodrigues: V turned by the rotation vector R (axis x angle in radians).
+float3 RotateByVector(float3 V, float3 R)
+{
+	float Angle = length(R);
+	if (Angle < 1.e-8) return V;
+	float3 K = R / Angle;
+	float C = cos(Angle), S = sin(Angle);
+	return V * C + cross(K, V) * S + K * dot(K, V) * (1 - C);
+}
+float3 GroupTurn(uint G) { return GroupExtras[2 * G].xyz * RotationFraction; }
 
 // Long range attachment: stay within the rest surface distance (plus slack) of the tether anchor's current
 // position. Measuring from the anchor's skin target instead would have to add the anchor's own swing range,
@@ -316,6 +391,20 @@ float3 ProjectCapsules(uint P, float3 X, float3 AnchorPosition, float Time)
 				// Pick the closest contact to the pin center when the first projection leaves its sphere.
 				Candidate=AnchorPosition+Out*clamp(A.w-Rd+1.e-4,0.,AllowedRadius);
 			}
+#if CJ_PASS != CJ_PASS_Output
+			float Mu = GroupFriction(Meta[P].y);
+			float3 Push = Candidate - X;
+			float Depth = length(Push);
+			if (Mu > 0 && Depth > 1.e-6)
+			{
+				// The capsule's own move over this substep at the contact, so the cloth rides along with it.
+				float StartTime = SubstepStartTime(P);
+				float4 SA = lerp(PreviousCapsules[Index], Capsules[Index], StartTime);
+				float3 SAxis = lerp(PreviousCapsules[Index + 1].xyz, Capsules[Index + 1].xyz, StartTime) - SA.xyz;
+				float3 Carried = (A.xyz + T * Axis) - (SA.xyz + T * SAxis);
+				Candidate = ApplyFriction(Candidate, PreviousPositions[P].xyz, Carried, Push / Depth, Depth, Mu);
+			}
+#endif
 			X=Candidate;
 		}
 	}
@@ -436,7 +525,7 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 {
 	uint G=Meta[I].y;
 	float Radius=Thickness[G], Best=0;
-	uint Source=0;
+	uint Source=0, BestFace=0;
 	float3 X=InputX, Correction=0;
 	uint Levels = ~Heads[HashMask+1];
 #if CJ_CANDIDATE_CACHE
@@ -538,12 +627,20 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 		float3 Dir=D>1.e-6 ? Delta/D : RestOffset/max(length(RestOffset),1.e-6);
 		if(dot(Dir,RestOffset)<0) Dir=-Dir;
 		Source=F.x>=NumVertices ? 3 : (F.w==0 ? 0 : (F.w==G+1 ? 2 : 1));
-		Best=Radius-D; Correction=(Q+Dir*Radius)-X;
+		Best=Radius-D; Correction=(Q+Dir*Radius)-X; BestFace=Face;
 	}
 #if CJ_CANDIDATE_CACHE
 	if (WriteCache) CandidateQueries[I] = float4(X, asfloat(min(Written, CandidateCapacity + 1)));
 #endif
 	if(CountContacts && Best>0) InterlockedAdd(ContactTotals[Source],1);
+	float Mu=GroupFriction(G), Depth=length(Correction);
+	if (Best>0 && Mu>0 && Depth>1.e-6)
+	{
+		// Skinned faces stay put within a tick; cloth faces (without stable contacts) move with their particles.
+		float3 Carried=0;
+		[unroll] for (uint K=0; K<3; ++K) Carried+=FacePositions[3*BestFace+K].xyz-FacePrevious[3*BestFace+K].xyz;
+		return ProjectPin(I,ApplyFriction(X+Correction,PreviousPositions[I].xyz,Carried/3,Correction/Depth,Depth,Mu),Anchor(I));
+	}
 	return ProjectPin(I,X+Correction,Anchor(I));
 }
 #endif
@@ -667,15 +764,16 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		Positions[P].xyz = lerp(Base, Positions[P].xyz, Fraction);
 		SoftInterior[P].xyz = lerp(Mid, SoftInterior[P].xyz, Fraction);
 	}
-	if (InvMass(P) > 0) SoftInterior[P].xyz = ProjectPin(P, SoftInterior[P].xyz, Mid);
+	if (InvMass(P) > 0) SoftInterior[P].xyz = ClampToPin(P, SoftInterior[P].xyz, Mid);
 	else SoftInterior[P].xyz = Mid;
 #elif CJ_PASS == CJ_PASS_SoftInertiaShift
 	if (I >= RangeCount) return;
 	uint P = SoftParticles[I];
 	if (InvMass(P) == 0) return;
-	float4 Shift = float4(ComponentDelta * MotionGroups[Meta[P].y].x, 0);
-	SoftInterior[P] -= Shift;
-	SoftPrevious[P] -= Shift;
+	float3 Shift = ComponentDelta * MotionGroups[Meta[P].y].x;
+	float3 Turn = GroupTurn(Meta[P].y);
+	SoftInterior[P].xyz = RotateByVector(SoftInterior[P].xyz, Turn) - Shift;
+	SoftPrevious[P].xyz = RotateByVector(SoftPrevious[P].xyz, Turn) - Shift;
 #elif CJ_PASS == CJ_PASS_SoftElastic
 	if (I < RangeCount) SolveSoftPrism(RangeStart + I);
 #elif CJ_PASS == CJ_PASS_SoftViscosity
@@ -719,8 +817,9 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	uint Base = SOFT_LUMP_STRIDE * I;
 	if (SoftLumpState[Base + 2].w == 0) return;
 	float3 Shift = ComponentDelta * MotionGroups[I].x;
-	SoftLumpState[Base].xyz -= Shift;
-	SoftLumpState[Base + 1].xyz -= Shift;
+	float3 Turn = GroupTurn(I);
+	SoftLumpState[Base].xyz = RotateByVector(SoftLumpState[Base].xyz, Turn) - Shift;
+	SoftLumpState[Base + 1].xyz = RotateByVector(SoftLumpState[Base + 1].xyz, Turn) - Shift;
 #elif CJ_PASS == CJ_PASS_TipVariation // Sample the free-tip skin spring in reference-mesh space.
 	if (I >= NumParticles) return;
 	uint Group = Meta[I].y;
@@ -1045,10 +1144,10 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	// Interpolate the offset from the skin between the previous and latest fixed ticks, then
 	// apply it to this frame's skin so pinned regions track the animation at render rate.
 	float3 Offset = lerp(PreviousOffsets[P].xyz, Positions[P].xyz - LastTargets[P].xyz, InterpolationAlpha);
-	float3 X = ProjectPin(P, Center + Offset, Center);
+	float3 X = ClampToPin(P, Center + Offset, Center);
 	if (ResetState == 0 && InvMass(P) > 0)
 	{
-		float3 Contact = ProjectPin(P, PushCapsules(P, X, Center, 1.0), Center);
+		float3 Contact = ClampToPin(P, PushCapsules(P, X, Center, 1.0), Center);
 		// Match the solver's pose spring response: render-only capsule projection must
 		// not undo a near-rigid pose constraint and create a discontinuity at skin strength 1.
 		float Compliance = PoseCompliance(RenderStrength);
@@ -1185,15 +1284,15 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	int Old=TransferMap[I];
 	if (Old<0) return;
 	float3 Center=Targets[I].xyz, Base=OldTargets[Old].xyz;
-	Positions[I]=float4(ProjectPin(I,Center+OldPositions[Old].xyz-Base,Center),1);
-	PreviousPositions[I]=float4(ProjectPin(I,Center+OldPrevious[Old].xyz-Base,Center),1);
+	Positions[I]=float4(ClampToPin(I,Center+OldPositions[Old].xyz-Base,Center),1);
+	PreviousPositions[I]=float4(ClampToPin(I,Center+OldPrevious[Old].xyz-Base,Center),1);
 	PreviousOffsets[I]=float4(Positions[I].xyz-Center,0);
 	if (HasSoftContacts != 0 && SoftInvMass[I] > 0)
 	{
 		float3 MidCenter = Center + SoftOffsets[I].xyz * 0.5;
 		float3 OldMidBase = Base + OldSoftOffsets[Old].xyz * 0.5;
-		SoftInterior[I] = float4(ProjectPin(I, MidCenter + OldSoftInterior[Old].xyz - OldMidBase, MidCenter), 1);
-		SoftPrevious[I] = float4(ProjectPin(I, MidCenter + OldSoftPrevious[Old].xyz - OldMidBase, MidCenter), 1);
+		SoftInterior[I] = float4(ClampToPin(I, MidCenter + OldSoftInterior[Old].xyz - OldMidBase, MidCenter), 1);
+		SoftPrevious[I] = float4(ClampToPin(I, MidCenter + OldSoftPrevious[Old].xyz - OldMidBase, MidCenter), 1);
 	}
 #elif CJ_PASS == CJ_PASS_BodySkin
 	if(I>=RangeCount) return;
@@ -1213,9 +1312,21 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 #elif CJ_PASS == CJ_PASS_InertiaShift // Inertia: keep free particles where they were in the world while the component moves (ComponentDelta = this part of the move).
 	if (I >= NumParticles || ResetState != 0 || InvMass(I) == 0) return;
 	float3 Shift = ComponentDelta * MotionGroups[Meta[I].y].x;
-	Positions[I] -= float4(Shift, 0);
-	PreviousPositions[I] -= float4(Shift, 0);
-	PreviousOffsets[I] -= float4(Shift, 0);
+	float3 Turn = GroupTurn(Meta[I].y);
+	if (all(Turn == 0))
+	{
+		Positions[I] -= float4(Shift, 0);
+		PreviousPositions[I] -= float4(Shift, 0);
+		PreviousOffsets[I] -= float4(Shift, 0);
+	}
+	else
+	{
+		// Rotation Inertia: also keep the free particles' world direction from the component origin while it turns.
+		float3 X = Positions[I].xyz, Moved = RotateByVector(X, Turn) - Shift;
+		Positions[I].xyz = Moved;
+		PreviousPositions[I].xyz = RotateByVector(PreviousPositions[I].xyz, Turn) - Shift;
+		PreviousOffsets[I].xyz += Moved - X;
+	}
 #elif CJ_PASS == CJ_PASS_StrainLimit // Strain limit, one color of distance constraints: shorten edges longer than rest x (1 + Allowed Stretch).
 	// Runs after the pins and capsules of each iteration, so a few iterations still end with no edge far beyond the limit.
 	if (I >= RangeCount) return;

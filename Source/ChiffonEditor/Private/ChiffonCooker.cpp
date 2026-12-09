@@ -306,6 +306,20 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	if (Mesh.BoneNames.Num() != Mesh.BonePositions.Num()) { Error = TEXT("Bone name/position count mismatch"); return false; }
 	for (const FIntVector& T : Mesh.Triangles) for (int32 K = 0; K < 3; ++K)
 		if (!Mesh.Vertices.IsValidIndex(T[K])) { Error = TEXT("Triangle vertex outside mesh"); return false; }
+	{
+		// Which side of the triangle winding the mesh normals are on, per vertex (the backstop's outside).
+		TArray<FVector3f> Sums;
+		Sums.Init(FVector3f::ZeroVector, N);
+		for (const FIntVector& T : Mesh.Triangles)
+		{
+			const FVector3f A = Mesh.Vertices[T.X].Position, B = Mesh.Vertices[T.Y].Position, C = Mesh.Vertices[T.Z].Position;
+			const FVector3f Cross = (B - A) ^ (C - A);
+			for (int32 K = 0; K < 3; ++K) Sums[T[K]] += Cross;
+		}
+		Out.RenderNormalSigns.SetNumUninitialized(N);
+		for (int32 V = 0; V < N; ++V)
+			Out.RenderNormalSigns[V] = Sums[V].IsNearlyZero(1.e-12f) ? 0 : ((Sums[V] | Mesh.Vertices[V].Normal) < 0.f ? -1 : 1);
+	}
 	FUnionFind Geometry(N); if (!BuildWeldMap(Mesh, WeldTolerance, Geometry.Parent, Error)) return false;
 	TArray<int32> Groups; Groups.Init(INDEX_NONE, N);
 	Out.GroupVertexCounts.Init(0, Settings.Num()); Out.GroupParticleCounts.Init(0, Settings.Num());

@@ -438,6 +438,26 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Speed (cm/s)", ClampMin="0", ToolTip="Speed limit relative to the character. 0 = unlimited."))
 	float MaxSpeed = 1200;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Rotation Inertia", ClampMin="0", ClampMax="1", UIMax="1",
+		ToolTip="How much the cloth lags behind when the character turns. 0 = turns with the character, 1 = full world inertia."))
+	float AngularInertia = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Max Rotation Speed (deg/s)", ClampMin="0",
+		ToolTip="Turning faster than this counts only up to this speed for Rotation Inertia, so a sudden about-turn does not throw the cloth. 0 = unlimited."))
+	float MaxAngularSpeed = 540.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Backstop", EditCondition="Mode != EChiffonCardMode::Follow", EditConditionHides,
+		ToolTip="Limit how far the cloth may move inward, below the skin surface, separately from Max Swing Distance."))
+	bool bUseBackstop = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Backstop Clearance (cm)", ClampMin="0", EditCondition="bUseBackstop && Mode != EChiffonCardMode::Follow", EditConditionHides,
+		ToolTip="How far a fully free vertex (mask 1) may go below the skin surface. Scales with the pin mask; 0 = never below the surface."))
+	float BackstopDistance = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Backstop Sphere Radius (cm)", ClampMin="0", EditCondition="bUseBackstop && Mode != EChiffonCardMode::Follow", EditConditionHides,
+		ToolTip="0 = a flat limit along the skin surface. Larger values use a sphere of this radius behind the skin, so the cloth slides around rounded parts (head, chest, hips)."))
+	float BackstopRadius = 0.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Substeps", ClampMin="0", ClampMax="16", ToolTip="Inherit Solver > Substeps, or override the subdivisions per physics tick for this card (1 to 16)."))
 	int32 Substeps = 0;
 
@@ -495,6 +515,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Thickness (cm)", ClampMin="0", ToolTip="Gap kept between the cloth and collision surfaces."))
 	float CollisionThickness = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Friction", ClampMin="0", ClampMax="1",
+		ToolTip="Friction against capsules and unsimulated body surfaces. 0 = slides freely; 0.3 to 0.6 keeps hair on the shoulders and cloth on the lap. Contacts between swings stay frictionless."))
+	float CollisionFriction = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Unsimulated Parts", ToolTip="Use the triangles of this mesh that are not simulated (for example the legs) as collision surfaces."))
 	bool bCollideWithBodySections = false;

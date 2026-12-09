@@ -136,6 +136,10 @@ public:
 		ToolTip="If the component moves farther than this in one frame, the cloth resets to the skin. 0 = never."))
 	float TeleportDistance = 100;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Teleport Angle (deg)", ClampMin="0", ClampMax="180",
+		ToolTip="If the component turns more than this in one frame, the cloth resets to the skin. 0 = never."))
+	float TeleportAngle = 0.f;
+
 	virtual void Serialize(FArchive& Ar) override;
 
 	virtual UMeshDeformerInstanceSettings* CreateSettingsInstance(UMeshComponent* InMeshComponent) override;

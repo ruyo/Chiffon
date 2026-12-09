@@ -280,6 +280,11 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 		static_cast<FChiffonCookTopology&>(*Out) = Cook.Topology;
 	}
 	if (!Cook.RenderTriangles.IsEmpty()) Out->UV = Cook.RenderUV;
+	if (Cook.RenderNormalSigns.Num() == Cook.RenderToParticle.Num())
+	{
+		Out->NormalSigns.Reserve(Cook.RenderNormalSigns.Num());
+		for (const int8 Sign : Cook.RenderNormalSigns) Out->NormalSigns.Add(Sign < 0 ? -1.f : 1.f);
+	}
 	if (!Cook.BodyPositions.IsEmpty())
 	{
 		if (Cook.BodyWeightRanges.Num()!=Cook.BodyPositions.Num() || Cook.BodyWeights.Num()!=Cook.BodyBones.Num()) return nullptr;

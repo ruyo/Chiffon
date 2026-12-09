@@ -124,7 +124,7 @@ enum class ELightweightTest { Standard, Lightweight, SwitchMode, SwitchReference
 FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
 	int32 Mode, bool bColored, int32 Scenario, int32 Frames, bool bReadback, int32 Fuse = 0, bool bTethers = false, bool bPerturb = false,
 	const TArray<FIntPoint>& SpringIterations = {}, ELightweightTest Lightweight = ELightweightTest::Standard,
-	TFunction<void(int32, FChiffonFrame&, float&)> ConfigureFrame = {}) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
+	TFunction<void(int32, FChiffonFrame&, float&)> ConfigureFrame = {}, bool bOutputTangents = true) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
 {
 	TGuardConsoleVariable<int32> FusePasses(TEXT("chiffon.FusePasses"), Fuse != 0 ? 1 : 0, ECVF_SetByConsole);
 	TGuardConsoleVariable<int32> FuseMask(TEXT("chiffon.FuseMask"), Fuse != 0 ? Fuse : 15, ECVF_SetByConsole);
@@ -217,7 +217,7 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 			const TArray<float> Shapes = Frame.ShapeStiffness;
 			if (bPerturb) for (float& Shape : Frame.ShapeStiffness) if (Shape > 0 && Shape < 1) Shape = std::nextafter(Shape, 1.f);
 			if (ConfigureFrame) ConfigureFrame(Tick, Frame, Dt);
-			AddChiffonSimulationPasses(GraphBuilder, ERHIFeatureLevel::SM6, State, Data, Targets, Output, Tangents, nullptr, Dt, Tick == 0, Frame);
+			AddChiffonSimulationPasses(GraphBuilder, ERHIFeatureLevel::SM6, State, Data, Targets, Output, bOutputTangents ? Tangents : nullptr, nullptr, Dt, Tick == 0, Frame);
 			Frame.ShapeStiffness = Shapes;
 			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.End"), ERDGPassFlags::None, [End](FRHICommandList& Cmd) { Cmd.EndRenderQuery(End); });
 			if (bReadback)
@@ -1282,6 +1282,255 @@ bool FChiffonCpuSimulationBlendTest::RunTest(const FString& Parameters)
 	const float ResumeAway = FVector3f(History->ParticleOffsets[Tip]).Size();
 	AddInfo(FString::Printf(TEXT("CPU tip offset on the first frame after the pause: %.3f cm"), ResumeAway));
 	TestTrue(TEXT("Raising the blend restarts at the current pose"), ResumeAway < 0.3f);
+	return !HasAnyErrors();
+}
+
+namespace
+{
+// Corners and normal signs for the test strips, as the cook builds them: the strips' triangles all wind toward +Y.
+TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> WithSkinNormals(const TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe>& Source)
+{
+	auto Data = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>(*Source);
+	const int32 Vertices = Data->RenderToParticle.Num();
+	TArray<TArray<FIntPoint>> PerVertex;
+	PerVertex.SetNum(Vertices);
+	for (const auto& F : Data->Faces)
+	{
+		const int32 V[3] = { int32(F.X), int32(F.Y), int32(F.Z) };
+		for (int32 K = 0; K < 3; ++K) PerVertex[V[K]].Emplace(V[(K + 1) % 3], V[(K + 2) % 3]);
+	}
+	Data->Corners.Reset();
+	Data->CornerRanges.Reset();
+	for (const auto& List : PerVertex)
+	{
+		Data->CornerRanges.Emplace(Data->Corners.Num(), List.Num());
+		Data->Corners.Append(List);
+	}
+	Data->NormalSigns.Init(1.f, Vertices);
+	return Data;
+}
+
+FChiffonFrame MakeCpuTestFrame()
+{
+	FChiffonFrame Frame;
+	Frame.bBendConstraints = false;
+	Frame.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
+	Frame.SolverGroups = {FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2), FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2)};
+	Frame.MotionGroups.Init(FVector4f(1,0,0,0), 2);
+	Frame.ShapeStiffness.Init(0.f, 2);
+	Frame.TetherSlack.Init(-1.f, 2);
+	return Frame;
+}
+
+FChiffonCpuSkinData MakeCpuTestSkin(const FChiffonSimulationData& Data)
+{
+	FChiffonCpuSkinData Skin;
+	Skin.Positions = Data.RestPositions;
+	Skin.Positions.Add(Data.RestPositions[4]); // Render seam duplicate.
+	for (int32 V = 0; V < Skin.Positions.Num(); ++V)
+	{
+		Skin.Ranges.Emplace(V, 1);
+		Skin.Influences.Add(65535);
+	}
+	return Skin;
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonRotationInertiaTest, "Chiffon.Solver.RotationInertia", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonRotationInertiaTest::RunTest(const FString& Parameters)
+{
+	// The component turns about Z from frame 3. Without Rotation Inertia the turn changes nothing in component
+	// space; with it the far strip (x ~ 100) lags behind the turn (toward -Y for a positive turn), less so when
+	// Max Rotation Speed caps it, and a turn beyond Teleport Angle resets to the skin.
+	const auto Data = MakeOptimizationMesh(5);
+	constexpr int32 Frames = 10, TurnFrom = 3, Tip = 47;
+	constexpr float Step = 0.02f;
+	auto Run = [&](float Inertia, float MaxSpeed, float TeleportAngle, bool bTurn)
+	{
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+			[=](int32 Tick, FChiffonFrame& Frame, float&)
+			{
+				const float Angle = bTurn ? Step * FMath::Max(0, Tick - TurnFrom + 1) : 0.f;
+				Frame.Transform = FTransform(FQuat(FVector::UpVector, Angle));
+				Frame.TeleportAngle = TeleportAngle;
+				Frame.ExtraGroups.Reset();
+				for (int32 G = 0; G < 2; ++G) { Frame.ExtraGroups.Emplace(Inertia, MaxSpeed, 0, 0); Frame.ExtraGroups.Emplace(-1, 0, 0, 0); }
+			});
+	};
+	const FOptimizationRun Still = Run(1.f, 0.f, 0.f, false), Follow = Run(0.f, 0.f, 0.f, true), Lag = Run(1.f, 0.f, 0.f, true);
+	const FOptimizationRun Capped = Run(1.f, 0.1f, 0.f, true), Teleport = Run(1.f, 0.f, 0.01f, true);
+	for (const FOptimizationRun* R : { &Still, &Follow, &Lag, &Capped, &Teleport })
+		if (!TestTrue(TEXT("Readbacks complete"), R->bOK && R->Particles.Num() == Frames)) return false;
+	bool bSame = true;
+	for (int32 Frame = 0; Frame < Frames; ++Frame) bSame &= Still.Particles[Frame] == Follow.Particles[Frame];
+	TestTrue(TEXT("Without Rotation Inertia a turn changes nothing in component space"), bSame);
+	const int32 Check = TurnFrom + 1;
+	const float LagY = Lag.Particles[Check][Tip].Y - Follow.Particles[Check][Tip].Y;
+	const float CappedY = Capped.Particles[Check][Tip].Y - Follow.Particles[Check][Tip].Y;
+	AddInfo(FString::Printf(TEXT("Far tip lag along Y one frame into the turn: %.3f cm, capped at 0.1 rad/s: %.3f cm"), LagY, CappedY));
+	TestTrue(TEXT("Rotation Inertia makes the far strip lag behind the turn"), LagY < -0.5f);
+	TestTrue(TEXT("Max Rotation Speed limits the lag"), CappedY > LagY * 0.3f && CappedY <= 0.f);
+	const FVector4f Skin(Data->RestPositions[Tip].X + FMath::Sin(Check * 0.13f),
+		2.f * FMath::Sin(Check * 0.11f) + 0.4f * FMath::Sin(Data->RestPositions[Tip].Z * 0.3f + Check * 0.17f), Data->RestPositions[Tip].Z, 0);
+	TestTrue(TEXT("A turn beyond Teleport Angle resets to the skin"), (Teleport.Particles[Check][Tip] - Skin).Size3() < 1.e-3f);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonBackstopTest, "Chiffon.Solver.Backstop", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonBackstopTest::RunTest(const FString& Parameters)
+{
+	// Gravity pulls the strips through their own surface (-Y, the outside is +Y). The backstop keeps every free
+	// particle above the skin surface; without it the tips sink well below.
+	const auto Data = WithSkinNormals(MakeOptimizationMesh(5));
+	constexpr int32 Frames = 12;
+	auto Run = [&](float Clearance)
+	{
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+			[=](int32, FChiffonFrame& Frame, float&)
+			{
+				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(0, -980, 0, 0.05f);
+				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
+				Frame.ExtraGroups.Reset();
+				for (int32 G = 0; G < 2; ++G) { Frame.ExtraGroups.Emplace(0, 0, 0, 0); Frame.ExtraGroups.Emplace(Clearance, 0, 0, 0); }
+			}, false); // The harness tangent buffer is not a real vertex buffer; the corners would turn the tangent pass on.
+	};
+	const FOptimizationRun Free = Run(-1.f), Limited = Run(0.f);
+	if (!TestTrue(TEXT("Readbacks complete"), Free.bOK && Limited.bOK && Free.Particles.Num() == Frames && Limited.Particles.Num() == Frames)) return false;
+	auto Deepest = [&](const FOptimizationRun& Run)
+	{
+		// Depth below the skin along +Y; the skin bends slowly, so its normal stays near +Y.
+		float Depth = 0;
+		for (int32 P = 0; P < Data->Particles.Num(); ++P)
+		{
+			const FVector3f Rest = Data->RestPositions[P];
+			const float SkinY = 2.f * FMath::Sin((Frames - 1) * 0.11f) + 0.4f * FMath::Sin(Rest.Z * 0.3f + (Frames - 1) * 0.17f);
+			Depth = FMath::Min(Depth, Run.Particles[Frames - 1][P].Y - SkinY);
+		}
+		return Depth;
+	};
+	const float FreeDepth = Deepest(Free), LimitedDepth = Deepest(Limited);
+	AddInfo(FString::Printf(TEXT("Deepest particle below the skin: %.3f cm free, %.3f cm with the backstop"), FreeDepth, LimitedDepth));
+	TestTrue(TEXT("Without the backstop the tips sink below the skin"), FreeDepth < -0.5f);
+	TestTrue(TEXT("The backstop keeps the particles at the skin surface"), LimitedDepth > -0.1f);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCapsuleFrictionTest, "Chiffon.Solver.CapsuleFriction", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonCapsuleFrictionTest::RunTest(const FString& Parameters)
+{
+	// The strips lie on a large sphere under gravity that pulls them into it and to the side. Friction must
+	// shorten how far the free particles travel; friction 0 must keep the frictionless result exactly.
+	const auto Data = MakeOptimizationMesh(5);
+	constexpr int32 Frames = 24;
+	auto Run = [&](float Friction, bool bExtras)
+	{
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+			[=](int32, FChiffonFrame& Frame, float&)
+			{
+				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(-400, -980, 0, 0.02f);
+				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
+				Frame.Capsules = { FVector4f(1, -30, -1, 30), FVector4f(1, -30, -1, 0), FVector4f(101, -30, -1, 30), FVector4f(101, -30, -1, 0) };
+				Frame.ExtraGroups.Reset();
+				if (bExtras) for (int32 G = 0; G < 2; ++G) { Frame.ExtraGroups.Emplace(0, 0, Friction, 0); Frame.ExtraGroups.Emplace(-1, 0, 0, 0); }
+			});
+	};
+	const FOptimizationRun Plain = Run(0.f, false), Zero = Run(0.f, true), Sticky = Run(1.f, true);
+	if (!TestTrue(TEXT("Readbacks complete"), Plain.bOK && Zero.bOK && Sticky.bOK && Plain.Particles.Num() == Frames && Sticky.Particles.Num() == Frames)) return false;
+	TestTrue(TEXT("Friction 0 keeps the frictionless result"), Plain.Particles.Last() == Zero.Particles.Last());
+	auto Travel = [&](const FOptimizationRun& Run)
+	{
+		double Sum = 0;
+		for (int32 Frame = 1; Frame < Frames; ++Frame)
+			for (int32 P = 0; P < Data->Particles.Num(); ++P) Sum += (Run.Particles[Frame][P] - Run.Particles[Frame - 1][P]).Size3();
+		return Sum;
+	};
+	const double PlainTravel = Travel(Plain), StickyTravel = Travel(Sticky);
+	AddInfo(FString::Printf(TEXT("Particle travel on the sphere: %.2f cm without friction, %.2f cm with friction 1"), PlainTravel, StickyTravel));
+	TestTrue(TEXT("Friction holds the cloth on the sphere"), StickyTravel < PlainTravel * 0.9);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCpuPhaseATest, "Chiffon.Solver.CpuRotationFrictionBackstop", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonCpuPhaseATest::RunTest(const FString& Parameters)
+{
+	const auto Data = WithSkinNormals(MakeOptimizationMesh(3));
+	const FChiffonCpuSkinData Skin = MakeCpuTestSkin(*Data);
+	constexpr float Dt = 1.f / 60.f;
+	constexpr int32 Tip = 7, FarTip = 16;
+	auto Solve = [&](const FChiffonFrame& Frame, const FChiffonCpuResult* Last)
+	{
+		return SolveChiffonCpu(*Data, Skin, {}, Frame, Dt, Last, true, true, false);
+	};
+	auto Settle = [&](FChiffonFrame& Frame, int32 Steps, TFunction<void(int32)> Before = {})
+	{
+		TSharedPtr<const FChiffonCpuResult> History;
+		for (int32 I = 0; I < Steps; ++I)
+		{
+			if (Before) Before(I);
+			History = Solve(Frame, History.Get());
+			if (!History) return History;
+		}
+		return History;
+	};
+	auto Extras = [](float Inertia, float MaxSpeed, float Friction, float Clearance, float Radius)
+	{
+		TArray<FVector4f> Out;
+		for (int32 G = 0; G < 2; ++G) { Out.Emplace(Inertia, MaxSpeed, Friction, 0); Out.Emplace(Clearance, Radius, 0, 0); }
+		return Out;
+	};
+
+	// Backstop: gravity into the surface (-Y). Plane keeps the tip above the skin; a sphere of radius 2 keeps it outside that sphere.
+	{
+		FChiffonFrame Frame = MakeCpuTestFrame();
+		const auto Free = Settle(Frame, 10);
+		Frame.ExtraGroups = Extras(0, 0, 0, 0, 0);
+		const auto Plane = Settle(Frame, 10);
+		Frame.ExtraGroups = Extras(0, 0, 0, 0, 2);
+		const auto Sphere = Settle(Frame, 10);
+		if (!TestTrue(TEXT("Valid CPU backstop results"), Free && Plane && Sphere)) return false;
+		const FVector3f Target = Data->RestPositions[Tip];
+		const float FreeDepth = Free->Positions[Tip].Y - Target.Y, PlaneDepth = Plane->Positions[Tip].Y - Target.Y;
+		const float SphereGap = (Sphere->Positions[Tip] - (Target - FVector3f(0, 2, 0))).Size() - 2.f;
+		AddInfo(FString::Printf(TEXT("CPU tip below the skin: %.3f cm free, %.5f cm plane; outside the sphere by %.5f cm"), FreeDepth, PlaneDepth, SphereGap));
+		TestTrue(TEXT("CPU: without the backstop the tip sinks"), FreeDepth < -0.5f);
+		TestTrue(TEXT("CPU: the plane backstop holds the tip at the surface"), PlaneDepth > -1.e-3f);
+		TestTrue(TEXT("CPU: the sphere backstop holds the tip outside the sphere"), SphereGap > -1.e-3f);
+	}
+	// Friction: a big sphere under the strips, gravity into it and to the side (-X).
+	{
+		FChiffonFrame Frame = MakeCpuTestFrame();
+		Frame.SolverGroups[0] = Frame.SolverGroups[2] = FVector4f(-400, -980, 0, 0.02f);
+		Frame.Capsules = { FVector4f(0.5f, -100, -1, 100), FVector4f(0.5f, -100, -1, 0), FVector4f(100.5f, -100, -1, 100), FVector4f(100.5f, -100, -1, 0) };
+		Frame.MotionGroups = { FVector4f(1, 0, 0, 1), FVector4f(1, 0, 1, 1) };
+		Frame.CapsulePushOutIterations = 2;
+		const auto Slide = Settle(Frame, 20);
+		Frame.ExtraGroups = Extras(0, 0, 1, -1, 0);
+		const auto Stick = Settle(Frame, 20);
+		if (!TestTrue(TEXT("Valid CPU friction results"), Slide && Stick)) return false;
+		const float SlideX = Data->RestPositions[Tip].X - Slide->Positions[Tip].X, StickX = Data->RestPositions[Tip].X - Stick->Positions[Tip].X;
+		AddInfo(FString::Printf(TEXT("CPU tip slid %.3f cm without friction, %.3f cm with friction 1"), SlideX, StickX));
+		TestTrue(TEXT("CPU: without friction the tip slides"), SlideX > 0.5f);
+		TestTrue(TEXT("CPU: friction holds the tip"), StickX < SlideX * 0.5f);
+	}
+	// Rotation: one turn of 0.02 rad about Z. Without inertia nothing changes; with it the far strip lags (-Y);
+	// beyond Teleport Angle the solver resets.
+	{
+		FChiffonFrame Frame = MakeCpuTestFrame();
+		Frame.SolverGroups[0] = Frame.SolverGroups[2] = FVector4f(0, 0, 0, 0.05f);
+		auto Turned = [&](float Inertia, float TeleportAngle)
+		{
+			Frame.ExtraGroups = Extras(Inertia, 0, 0, -1, 0);
+			Frame.TeleportAngle = TeleportAngle;
+			return Settle(Frame, 4, [&](int32 I) { Frame.Transform = FTransform(FQuat(FVector::UpVector, I == 3 ? 0.02 : 0.0)); });
+		};
+		const auto Follow = Turned(0, 0), Lag = Turned(1, 0), Teleport = Turned(1, 0.01f);
+		if (!TestTrue(TEXT("Valid CPU rotation results"), Follow && Lag && Teleport)) return false;
+		const float LagY = Lag->Positions[FarTip].Y - Follow->Positions[FarTip].Y;
+		AddInfo(FString::Printf(TEXT("CPU far tip lag along Y: %.3f cm"), LagY));
+		TestFalse(TEXT("CPU: a turn without inertia does not reset"), Follow->bReset);
+		TestTrue(TEXT("CPU: Rotation Inertia makes the far strip lag"), LagY < -0.5f);
+		TestTrue(TEXT("CPU: a turn beyond Teleport Angle resets"), Teleport->bReset);
+	}
 	return !HasAnyErrors();
 }
 

@@ -32,6 +32,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	const FVector3f WindAcceleration(Frame.Transform.InverseTransformVector(WorldWindVelocity) *
 		(50.0 * WorldWindVelocity.Size() * FMath::Max(0.f, Deformer.WindMultiplier)));
 	Frame.TeleportDistance = Deformer.TeleportDistance;
+	Frame.TeleportAngle = FMath::DegreesToRadians(FMath::Clamp(Deformer.TeleportAngle, 0.f, 180.f));
 	if (BudgetFrame != GFrameCounter)
 	{
 		UpdateBudget = MakeShared<FChiffonFrameUpdateBudget>();
@@ -136,6 +137,8 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			Frame.CapsuleAssets.AddDefaulted();
 			Frame.TetherSlack.Add(-1);
 			Frame.Thickness.Add(0);
+			Frame.ExtraGroups.Emplace(0, 0, 0, 0);
+			Frame.ExtraGroups.Emplace(-1, 0, 0, 0);
 			continue;
 		}
 		Frame.SpringIterations.Emplace(Counts.ShapeIterations, Counts.SkinPositionIterations);
@@ -223,6 +226,12 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		}
 		Frame.ShapeStiffness.Add(Setting->Mode != EChiffonCardMode::SoftBody && FMath::IsFinite(Setting->ShapeStiffness) ? FMath::Clamp(Setting->ShapeStiffness, 0.f, 1.f) : 0.f);
 		Frame.MotionGroups.Emplace(Setting->Inertia, Setting->MaxSpeed, Start, Frame.Capsules.Num() / 2 - Start);
+		auto Finite = [](float Value, float Fallback) { return FMath::IsFinite(Value) ? Value : Fallback; };
+		Frame.ExtraGroups.Emplace(FMath::Clamp(Finite(Setting->AngularInertia, 0.f), 0.f, 1.f),
+			FMath::DegreesToRadians(FMath::Max(0.f, Finite(Setting->MaxAngularSpeed, 0.f))),
+			FMath::Clamp(Finite(Setting->CollisionFriction, 0.f), 0.f, 1.f), 0.f);
+		Frame.ExtraGroups.Emplace(Setting->bUseBackstop ? FMath::Max(0.f, Finite(Setting->BackstopDistance, 0.f)) : -1.f,
+			FMath::Max(0.f, Finite(Setting->BackstopRadius, 0.f)), 0.f, 0.f);
 		// Both modes use the card's targets; Lightweight Mode only limits self collision (opt-in) and turns off CCD and Edge Contacts.
 		const bool bUnsimulated = Deformer.bAllowUnsimulatedMeshCollision;
 		if (Binding.Rules.Num() != GroupCount + 1 || Binding.CollisionGroups != Setting->CollisionGroups)

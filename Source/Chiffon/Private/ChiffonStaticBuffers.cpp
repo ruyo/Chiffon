@@ -149,6 +149,11 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 		Buffers->UV = Upload(Data->UV, TEXT("Chiffon.UV"));
 		Buffers->Corners = Upload(Data->Corners, TEXT("Chiffon.Corners"));
 		Buffers->CornerRanges = Upload(Data->CornerRanges, TEXT("Chiffon.CornerRanges"));
+		{
+			TArray<float> Signs = Data->NormalSigns;
+			if (Signs.IsEmpty()) Signs.Init(1.f, FMath::Max(1, Data->RenderToParticle.Num()));
+			Buffers->NormalSigns = Upload(Signs, TEXT("Chiffon.NormalSigns"));
+		}
 		Buffers->Members = Upload(Data->Members, TEXT("Chiffon.Members"));
 		Buffers->MemberRanges = Upload(Data->MemberRanges, TEXT("Chiffon.MemberRanges"));
 		Buffers->NormalMapping = Upload(Data->NormalMapping.IsEmpty() ? Data->RenderToParticle : Data->NormalMapping, TEXT("Chiffon.NormalMapping"));
