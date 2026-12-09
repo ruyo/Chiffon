@@ -110,13 +110,24 @@ TSharedPtr<FCollisionTestMesh, ESPMode::ThreadSafe> MakeCollisionSheets(int32 Si
 FChiffonFrame MakeCollisionFrame(const FCollisionTestMesh& Data, int32 Mode)
 {
 	FChiffonFrame Frame;
+	Frame.Groups.SetNum(2);
 	Frame.Iterations = 4; Frame.bColored = true;
-	Frame.SolverGroups = Data.Groups;
-	Frame.MotionGroups = { FVector4f(1, 0, 0, 0), FVector4f(1, 0, 0, 0) };
-	Frame.ShapeStiffness = { 0.4f, 1.f }; Frame.TetherSlack = { -1.f, -1.f };
-	Frame.SkinPositionRanges = { FVector2f(0.4f, 0.4f), FVector2f(1.f, 1.f) };
-	Frame.Thickness = { 0.5f, 0.5f };
-	Frame.EdgeContacts = { Mode == 2 ? GTestEdgeContactMode : 0u, 0 };
+	for (int32 G = 0; G < Frame.Groups.Num(); ++G)
+	{
+		Frame.Groups[G].Acceleration = Data.Groups[2 * G];
+		Frame.Groups[G].Constraints = Data.Groups[2 * G + 1];
+	}
+	Frame.Groups[0].Motion = FVector4f(1, 0, 0, 0);
+	Frame.Groups[1].Motion = FVector4f(1, 0, 0, 0);
+	Frame.Groups[0].ShapeStiffness = 0.4f;
+	Frame.Groups[1].ShapeStiffness = 1.f; Frame.Groups[0].TetherSlack = -1.f;
+	Frame.Groups[1].TetherSlack = -1.f;
+	Frame.Groups[0].SkinPositionRange = FVector2f(0.4f, 0.4f);
+	Frame.Groups[1].SkinPositionRange = FVector2f(1.f, 1.f);
+	Frame.Groups[0].Thickness = 0.5f;
+	Frame.Groups[1].Thickness = 0.5f;
+	Frame.Groups[0].EdgeContacts = Mode == 2 ? GTestEdgeContactMode : 0u;
+	Frame.Groups[1].EdgeContacts = 0;
 	Frame.CollisionRules = { 0, Mode > 0 ? 1u : 0u, 0, 0, 0, 0, 0, 0 };
 	Frame.bTriangleCollision = Mode > 0;
 	return Frame;
@@ -154,20 +165,27 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::T
 	Switch->Set(bCompact ? 1 : 0, ECVF_SetByConsole, TestTag);
 	ENQUEUE_RENDER_COMMAND(ChiffonCollisionTest)([&](FRHICommandListImmediate& RHICmdList)
 	{
-		FChiffonFrame Frame = MakeCollisionFrame(*Data, Mode);
-		Frame.Iterations = Iterations;
-		Frame.ContinuousContacts = { bCCD ? 1u : 0u, 0u };
-		Frame.bColored = !bJacobi; Frame.TetherSlack={StretchSlack,StretchSlack};
-		Frame.Thickness = { Thickness, Thickness };
-		if (bFreeContact)
+		FChiffonFrame Frame = AssetFrame ? *AssetFrame : MakeCollisionFrame(*Data, Mode);
+		if (!AssetFrame)
 		{
-			Frame.ShapeStiffness = { 0.f, 1.f };
-			Frame.SolverGroups[0] = FVector4f(0, 0, 0, 0);
-			Frame.SolverGroups[1].Z = 1000;
+			Frame.Iterations = Iterations;
+			Frame.Groups[0].ContinuousContacts = bCCD ? 1u : 0u;
+			Frame.Groups[1].ContinuousContacts = 0u;
+			Frame.bColored = !bJacobi;
+			Frame.Groups[0].TetherSlack = StretchSlack;
+			Frame.Groups[1].TetherSlack = StretchSlack;
+			Frame.Groups[0].Thickness = Thickness;
+			Frame.Groups[1].Thickness = Thickness;
+			if (bFreeContact)
+			{
+				Frame.Groups[0].ShapeStiffness = 0.f;
+				Frame.Groups[1].ShapeStiffness = 1.f;
+				Frame.Groups[0].Acceleration = FVector4f(0, 0, 0, 0);
+				Frame.Groups[0].Constraints.Z = 1000;
+			}
+			if (GravityZ!=0) Frame.Groups[0].Acceleration.Z=GravityZ;
+			if (bCapsuleFixture) { Frame.Capsules={FVector4f(0,0,0,2.5f),FVector4f(0,0,0,0)}; Frame.Groups[0].Motion.W=1; }
 		}
-		if (GravityZ!=0) Frame.SolverGroups[0].Z=GravityZ;
-		if (bCapsuleFixture) { Frame.Capsules={FVector4f(0,0,0,2.5f),FVector4f(0,0,0,0)}; Frame.MotionGroups[0].W=1; }
-		if (AssetFrame) Frame = *AssetFrame;
 		TArray<TUniquePtr<FChiffonPassTiming>> PassTimings;
 		FChiffonSimulationState State;
 		const uint32 Count = Data->Particles.Num();
@@ -180,19 +198,19 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::T
 			{
 				// Exercise invalidation without rebuilding topology or resetting particles.
 				Frame.CollisionRules[1] = Tick >= 8 && Tick < 12 ? 0u : 1u;
-				Frame.ShapeStiffness[0] = Tick >= 16 && Tick < 20 ? 1.f : 0.4f;
-				Frame.SolverGroups[1].Z = Tick >= 24 && Tick < 28 ? 0.f : 10.f;
-				Frame.EdgeContacts[0] = Mode == 2 && Tick % 8 < 4 ? GTestEdgeContactMode : 0u;
+				Frame.Groups[0].ShapeStiffness = Tick >= 16 && Tick < 20 ? 1.f : 0.4f;
+				Frame.Groups[0].Constraints.Z = Tick >= 24 && Tick < 28 ? 0.f : 10.f;
+				Frame.Groups[0].EdgeContacts = Mode == 2 && Tick % 8 < 4 ? GTestEdgeContactMode : 0u;
 				Frame.CollisionRules[2] = Tick >= 4 && Tick < 8 ? 1u : 0u; // Contact with a fully pinned target group.
 				Frame.CollisionRules[6] = Tick >= 12 && Tick < 16 ? 1u : 0u;
-				Frame.ShapeStiffness[1] = Tick >= 12 && Tick < 16 ? 0.4f : 1.f;
+				Frame.Groups[1].ShapeStiffness = Tick >= 12 && Tick < 16 ? 0.4f : 1.f;
 			}
 			if (!AssetFrame)
-				for (int32 G=0; G<Frame.ShapeStiffness.Num(); ++G) Frame.SkinPositionRanges[G] = FVector2f(Frame.ShapeStiffness[G], Frame.ShapeStiffness[G]);
-			if (bFastMotion) Frame.SolverGroups[0].X = 3000.f * FMath::Sin(Tick * 0.3f);
+				for (int32 G=0; G<Frame.Groups.Num(); ++G) Frame.Groups[G].SkinPositionRange = FVector2f(Frame.Groups[G].ShapeStiffness, Frame.Groups[G].ShapeStiffness);
+			if (bFastMotion) Frame.Groups[0].Acceleration.X = 3000.f * FMath::Sin(Tick * 0.3f);
 			if (Side == 0)
 			{
-				if (!AssetFrame) Frame.ShapeStiffness[0] = 0.633065f;
+				if (!AssetFrame) Frame.Groups[0].ShapeStiffness = 0.633065f;
 				Frame.Transform.SetLocation(FVector(21.f * FMath::Sin(Tick / 60.f * UE_TWO_PI / 1.2f),0,0));
 			}
 			TArray<FVector4f> Skin;
@@ -303,9 +321,9 @@ bool FChiffonCollisionWorkTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Unrelated faces excluded, including pinned faces retained as targets"), Work.HashFaces.Y, Data->Faces.Num() / 2);
 	TestEqual(TEXT("Pinned receivers excluded"), Work.Particles.Y, 96);
 	TestFalse(TEXT("Stable settings reuse cache"), UpdateChiffonCollisionWork(*Data, Frame, Work));
-	Frame.Thickness[0] = 1.f; Frame.ShapeStiffness[0] = 0.6f; Frame.SolverGroups[1].W = 8;
+	Frame.Groups[0].Thickness = 1.f; Frame.Groups[0].ShapeStiffness = 0.6f; Frame.Groups[0].Constraints.W = 8;
 	TestFalse(TEXT("Continuous parameters reuse cache"), UpdateChiffonCollisionWork(*Data, Frame, Work));
-	Frame.SkinPositionRanges[0] = FVector2f(1.f, 1.f);
+	Frame.Groups[0].SkinPositionRange = FVector2f(1.f, 1.f);
 	TestTrue(TEXT("Exact skinning invalidates receivers"), UpdateChiffonCollisionWork(*Data, Frame, Work));
 	TestEqual(TEXT("Kinematic receivers excluded"), Work.Particles.Y, 0);
 	const auto NoContact = RunCollisionSheets(Data, 8, 0, false, false, 32);
@@ -814,27 +832,29 @@ bool FChiffonContactAssetTest::RunTest(const FString& Parameters)
 	}
 	const bool bProfile = FParse::Param(FCommandLine::Get(), TEXT("ChiffonContactProfile"));
 	FChiffonFrame AssetFrame;
+	AssetFrame.Groups.SetNum(1);
 	if (bProfile)
 	{
 		if (!TestEqual(TEXT("Contact profile fixture has one swing"), Deformer->Settings.Num(), 1)) return false;
 		const UChiffonSetting& Setting = *Deformer->Settings[0];
 		AssetFrame.Iterations = Deformer->SolverIterations;
-		AssetFrame.SpringIterations = { Deformer->GetSpringIterations(Setting) };
+		AssetFrame.Groups[0].SpringIterations = Deformer->GetSpringIterations(Setting);
 		AssetFrame.MaxStretchIterations = Deformer->MaxStretchIterations;
 		AssetFrame.bCoarseToFineStretch = Deformer->bCoarseToFineStretch;
 		AssetFrame.CapsulePushOutIterations = Deformer->CapsulePushOutIterations;
 		AssetFrame.MeshPushOutIterations = Deformer->MeshPushOutIterations;
 		AssetFrame.bColored = Deformer->bUseColoredSolver;
-		AssetFrame.SolverGroups = Data->Groups;
-		AssetFrame.MotionGroups = { FVector4f(Setting.Inertia, Setting.MaxSpeed, 0, 0) };
-		AssetFrame.ShapeStiffness = { Setting.ShapeStiffness };
-		AssetFrame.SkinPositionRanges = { FVector2f(Setting.SkinPositionStiffness, Setting.SkinPositionStiffness * Setting.SkinPositionTipMultiplier) };
-		AssetFrame.TetherSlack = { Setting.bUseTethers ? Setting.MaxStretch : -1.f };
-		AssetFrame.Thickness = { Setting.CollisionThickness };
+		AssetFrame.Groups[0].Acceleration = Data->Groups[0];
+		AssetFrame.Groups[0].Constraints = Data->Groups[1];
+		AssetFrame.Groups[0].Motion = FVector4f(Setting.Inertia, Setting.MaxSpeed, 0, 0);
+		AssetFrame.Groups[0].ShapeStiffness = Setting.ShapeStiffness;
+		AssetFrame.Groups[0].SkinPositionRange = FVector2f(Setting.SkinPositionStiffness, Setting.SkinPositionStiffness * Setting.SkinPositionTipMultiplier);
+		AssetFrame.Groups[0].TetherSlack = Setting.bUseTethers ? Setting.MaxStretch : -1.f;
+		AssetFrame.Groups[0].Thickness = Setting.CollisionThickness;
 		uint32 EdgeMode = Setting.bEdgeCollision ? (Setting.bEdgeContactsBordersOnly ? 2u : 1u) : 0u;
 		FParse::Value(FCommandLine::Get(), TEXT("ChiffonProfileEdgeMode="), EdgeMode);
-		AssetFrame.EdgeContacts = { EdgeMode };
-		AssetFrame.ContinuousContacts = { Setting.bContinuousCollisionDetection ? 1u : 0u };
+		AssetFrame.Groups[0].EdgeContacts = EdgeMode;
+		AssetFrame.Groups[0].ContinuousContacts = Setting.bContinuousCollisionDetection ? 1u : 0u;
 		AssetFrame.CollisionRules = { 0, Setting.bSelfCollision ? 1u : 0u, 0 };
 		AssetFrame.bTriangleCollision = Setting.bSelfCollision;
 		AddInfo(FString::Printf(TEXT("Contact profile GPU=%s reduction=%g%% steps=%d iterations=%d colored=%d shape=%g self=%d CCD=%d edges=%d thickness=%g; deterministic 21cm/1.2s sway; excludes skinning, normals and external/body collision"),

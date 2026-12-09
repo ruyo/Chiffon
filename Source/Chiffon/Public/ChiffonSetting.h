@@ -286,6 +286,7 @@ public:
 	int32 GetEffectiveSubsteps() const;
 	void AppendSolverParameters(TArray<FVector4f>& Out) const;
 	void AppendSolverParameters(TArray<FVector4f>& Out, int32 EffectiveSubsteps) const;
+	void GetSolverParameters(FVector4f& Acceleration, FVector4f& Constraints, int32 EffectiveSubsteps) const;
 
 	virtual void Serialize(FArchive& Ar) override;
 

@@ -243,7 +243,7 @@ void ZeroArrayNoShrink(TArray<T>& Array, int32 Count)
 void ContactEdges(const FChiffonSimulationData& Data, const FChiffonFrame& Frame, const TArray<uint32>& Border,
 	TArray<FVector3f>& X, const TArray<FVector3f>& Old, const TArray<float>& Mass, int32 Sub, FChiffonCpuScratch& Scratch)
 {
-	const int32 Groups = Frame.MotionGroups.Num();
+	const int32 Groups = Frame.Groups.Num();
 	TArray<FChiffonContactEdge>& Edges = Scratch.Edges;
 	Edges.Reset();
 	for (int32 K=0; K<Data.Constraints.Num(); ++K)
@@ -251,8 +251,8 @@ void ContactEdges(const FChiffonSimulationData& Data, const FChiffonFrame& Frame
 		const auto& C = Data.Constraints[K];
 		if (C.Rest.Y != 0) continue;
 		const uint32 A=C.Indices.X, B=C.Indices.Y, G=Data.Particles[A].Y;
-		const FVector3f Padding(FMath::Max(.001f,Frame.Thickness[G]));
-		Edges.Add({A,B,G, Frame.EdgeContacts[G]==1 || (Frame.EdgeContacts[G]==2 && Border[K]),
+		const FVector3f Padding(FMath::Max(.001f,Frame.Groups[G].Thickness));
+		Edges.Add({A,B,G, Frame.Groups[G].EdgeContacts==1 || (Frame.Groups[G].EdgeContacts==2 && Border[K]),
 			X[A].ComponentMin(X[B]).ComponentMin(Old[A]).ComponentMin(Old[B])-Padding,
 			X[A].ComponentMax(X[B]).ComponentMax(Old[A]).ComponentMax(Old[B])+Padding});
 	}
@@ -267,10 +267,10 @@ void ContactEdges(const FChiffonSimulationData& Data, const FChiffonFrame& Frame
 			const auto& B=Edges[J];
 			if (A.Low.Y>B.High.Y || B.Low.Y>A.High.Y || A.Low.Z>B.High.Z || B.Low.Z>A.High.Z ||
 				A.A==B.A || A.A==B.B || A.B==B.A || A.B==B.B) continue;
-			const bool MoveA=A.bQuery && Frame.CollisionRules[A.Group*(Groups+2)+B.Group+1] && Sub<Frame.SolverGroups[2*A.Group+1].W;
-			const bool MoveB=B.bQuery && Frame.CollisionRules[B.Group*(Groups+2)+A.Group+1] && Sub<Frame.SolverGroups[2*B.Group+1].W;
+			const bool MoveA=A.bQuery && Frame.CollisionRules[A.Group*(Groups+2)+B.Group+1] && Sub<Frame.Groups[A.Group].Constraints.W;
+			const bool MoveB=B.bQuery && Frame.CollisionRules[B.Group*(Groups+2)+A.Group+1] && Sub<Frame.Groups[B.Group].Constraints.W;
 			if (!MoveA && !MoveB) continue;
-			const float Radius=FMath::Max(.001f,FMath::Max(MoveA?Frame.Thickness[A.Group]:0.f,MoveB?Frame.Thickness[B.Group]:0.f));
+			const float Radius=FMath::Max(.001f,FMath::Max(MoveA?Frame.Groups[A.Group].Thickness:0.f,MoveB?Frame.Groups[B.Group].Thickness:0.f));
 			auto Separation = [&](float T)
 			{
 				FVector3f P,Q;
@@ -280,7 +280,7 @@ void ContactEdges(const FChiffonSimulationData& Data, const FChiffonFrame& Frame
 			};
 			const float Speed=FMath::Max((X[A.A]-Old[A.A]).Size(),(X[A.B]-Old[A.B]).Size()) +
 				FMath::Max((X[B.A]-Old[B.A]).Size(),(X[B.B]-Old[B.B]).Size());
-			const bool Swept=(MoveA && Frame.ContinuousContacts[A.Group]) || (MoveB && Frame.ContinuousContacts[B.Group]);
+			const bool Swept=(MoveA && Frame.Groups[A.Group].ContinuousContacts) || (MoveB && Frame.Groups[B.Group].ContinuousContacts);
 			const FVector3f Normal=((X[A.B]-X[A.A])^(X[B.B]-X[B.A])).GetSafeNormal(UE_SMALL_NUMBER,FVector3f::UpVector);
 			FVector3f D=ContactCorrection(Separation,Radius,Speed,Swept,Normal);
 			if (MoveA && MoveB) D*=.5f;
@@ -295,26 +295,16 @@ void ContactEdges(const FChiffonSimulationData& Data, const FChiffonFrame& Frame
 	for (int32 I=0; I<X.Num(); ++I) X[I]+=Push[I];
 }
 
-// Coulomb friction at position level, as ApplyFriction in ChiffonSimulation.usf: remove up to Mu x Depth of the
-// tangential move since the substep began. CPU surfaces and capsules stay put within a frame (Carried = 0).
-FVector3f ApplyContactFriction(const FVector3f& X, const FVector3f& Start, const FVector3f& Normal, float Depth, float Mu)
-{
-	const FVector3f Relative = X - Start;
-	const FVector3f Tangent = Relative - (Relative | Normal) * Normal;
-	const float Length = Tangent.Size();
-	return Length > 1.e-8f ? X - Tangent * FMath::Min(1.f, Mu * Depth / Length) : X;
-}
-
 // Bucket particles rather than triangles so a large body triangle cannot explode hash storage.
 void ContactSurfaces(const FChiffonSimulationData& Data, const FChiffonFrame& Frame,
 	const TArray<FVector3f>& Surface, TArray<FVector3f>& X, const TArray<FVector3f>& Previous,
 	const TArray<float>& Mass, int32 Sub, FChiffonCpuScratch& Scratch)
 {
-	const int32 Groups = Frame.MotionGroups.Num();
+	const int32 Groups = Frame.Groups.Num();
 	float MaxMargin = .001f;
-	for (float T : Frame.Thickness) MaxMargin = FMath::Max(MaxMargin,T);
+	MaxMargin = FMath::Max(MaxMargin, Frame.MaxThickness());
 	float MaxSweep = 0;
-	for (int32 I=0; I<X.Num(); ++I) if (Frame.ContinuousContacts[Data.Particles[I].Y])
+	for (int32 I=0; I<X.Num(); ++I) if (Frame.Groups[Data.Particles[I].Y].ContinuousContacts)
 		MaxSweep=FMath::Max(MaxSweep,(X[I]-Previous[I]).Size());
 	const float CellSize = FMath::Max(4.f, 4*MaxMargin);
 	auto Cell = [CellSize](FVector3f V) { return FIntVector(FMath::FloorToInt(V.X/CellSize), FMath::FloorToInt(V.Y/CellSize), FMath::FloorToInt(V.Z/CellSize)); };
@@ -328,7 +318,7 @@ void ContactSurfaces(const FChiffonSimulationData& Data, const FChiffonFrame& Fr
 	for (int32 I = 0; I < X.Num(); ++I)
 	{
 		const uint32 G = Data.Particles[I].Y;
-		if (Mass[I] && Sub < Frame.SolverGroups[2*G+1].W && Receives[G])
+		if (Mass[I] && Sub < Frame.Groups[G].Constraints.W && Receives[G])
 			Grid.Add(Cell(X[I]),I);
 	}
 	TArray<FVector3f>& Push = Scratch.Push;
@@ -351,10 +341,10 @@ void ContactSurfaces(const FChiffonSimulationData& Data, const FChiffonFrame& Fr
 		auto Test = [&](int32 I)
 		{
 			const int32 G = Data.Particles[I].Y;
-			if (I == PA || I == PB || I == PC || !Mass[I] || Sub >= Frame.SolverGroups[2*G+1].W ||
+			if (I == PA || I == PB || I == PC || !Mass[I] || Sub >= Frame.Groups[G].Constraints.W ||
 				!Frame.CollisionRules[G*(Groups+2)+Face.W]) return;
-			const float Radius = FMath::Max(.001f, Frame.Thickness[G]);
-			if (Face.W>0 && Face.W<=uint32(Groups) && Frame.ContinuousContacts[G])
+			const float Radius = FMath::Max(.001f, Frame.Groups[G].Thickness);
+			if (Face.W>0 && Face.W<=uint32(Groups) && Frame.Groups[G].ContinuousContacts)
 			{
 				auto Separation = [&](float T)
 				{
@@ -397,8 +387,8 @@ void ContactSurfaces(const FChiffonSimulationData& Data, const FChiffonFrame& Fr
 	for (int32 I=0; I<X.Num(); ++I)
 	{
 		X[I] += Push[I];
-		const float Depth = Push[I].Size(), Mu = Frame.GetGroupMotionLimits(Data.Particles[I].Y).CollisionFriction;
-		if (FromSkin[I] && Mu > 0.f && Depth > 1.e-6f) X[I] = ApplyContactFriction(X[I], Previous[I], Push[I] / Depth, Depth, FMath::Min(Mu, 1.f));
+		const float Depth = Push[I].Size(), Mu = Frame.Groups[Data.Particles[I].Y].MotionLimits.CollisionFriction;
+		if (FromSkin[I] && Mu > 0.f && Depth > 1.e-6f) X[I] = ChiffonSolverMath::ApplyFriction(X[I], Previous[I], Push[I] / Depth, Depth, FMath::Min(Mu, 1.f));
 	}
 }
 
@@ -414,8 +404,8 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 #if WITH_EDITOR
 	const uint64 StartCycles = Frame.bCollectPreviewPerformance ? FPlatformTime::Cycles64() : 0;
 #endif
-	const int32 N = Data.Particles.Num(), VCount = Data.RenderToParticle.Num(), Groups = Frame.MotionGroups.Num();
-	if (!N || !Groups || Frame.SolverGroups.Num()!=2*Groups || Source.Positions.Num()!=VCount ||
+	const int32 N = Data.Particles.Num(), VCount = Data.RenderToParticle.Num(), Groups = Frame.Groups.Num();
+	if (!N || !Groups || Source.Positions.Num()!=VCount ||
 		Source.Ranges.Num()!=VCount || Frame.BoneRows.IsEmpty()) return nullptr;
 	FChiffonCpuScratch LocalScratch;
 	FChiffonCpuScratch& S = InScratch ? *InScratch : LocalScratch;
@@ -493,7 +483,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	}
 	// The backstop reads the skin normal from the triangles around each particle's render vertex.
 	bool bBackstop = false;
-	for (int32 G=0; G<Groups && Data.HasSkinNormals(); ++G) bBackstop |= Frame.GetGroupMotionLimits(G).BackstopClearanceCm >= 0.f;
+	for (int32 G=0; G<Groups && Data.HasSkinNormals(); ++G) bBackstop |= Frame.Groups[G].MotionLimits.BackstopClearanceCm >= 0.f;
 	bool bParallelSkin = bParallel;
 #if WITH_EDITOR
 	bParallelSkin &= !Frame.bValidateExecution;
@@ -544,7 +534,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		};
 		for (int32 I = 0; I < N; ++I)
 		{
-			const bool bNeedRing = bBackstop && Frame.GetGroupMotionLimits(Data.Particles[I].Y).BackstopClearanceCm >= 0.f;
+			const bool bNeedRing = bBackstop && Frame.Groups[Data.Particles[I].Y].MotionLimits.BackstopClearanceCm >= 0.f;
 			if (Data.ParticleSkinVertices.IsEmpty())
 			{
 				if (!(bNeedRing ? RequireNormalRing(Data.Particles[I].X) : RequireVertex(Data.Particles[I].X))) return nullptr;
@@ -602,7 +592,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		ZeroArrayNoShrink(SkinNormals, N);
 		ForCpuItems(bParallel, N, [&](int32 I)
 		{
-			if (Frame.GetGroupMotionLimits(Data.Particles[I].Y).BackstopClearanceCm < 0.f) return;
+			if (Frame.Groups[Data.Particles[I].Y].MotionLimits.BackstopClearanceCm < 0.f) return;
 			FVector3f Normal;
 			if (Data.ParticleSkinVertices.IsEmpty()) Normal = RenderNormal(Data.Particles[I].X);
 			else
@@ -624,7 +614,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	{
 		const auto& P = Data.Particles[I];
 		R.FrameTargets[I] = ParticleSkin(I);
-		Radius[I] = FMath::AsFloat(P.Z)*Frame.SolverGroups[2*P.Y+1].Z;
+		Radius[I] = FMath::AsFloat(P.Z)*Frame.Groups[P.Y].Constraints.Z;
 		SkinStrengths[I] = Frame.ParticleSkinStrength(P.Y, FMath::AsFloat(P.Z), Data.RestPositions[I]);
 		Mass[I] = Radius[I]>0 && SkinStrengths[I]<1 ? 1.f : 0.f;
 	});
@@ -640,7 +630,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		for (int32 I = 0; I < N; ++I)
 		{
 			const int32 AnchorIndex = Data.Tethers[I].X;
-			if (AnchorIndex >= 0 && Mass[AnchorIndex] && Frame.TetherSlack[Data.Particles[I].Y] >= 0)
+			if (AnchorIndex >= 0 && Mass[AnchorIndex] && Frame.Groups[Data.Particles[I].Y].TetherSlack >= 0)
 			{
 				bIndependentTethers = false;
 				break;
@@ -664,13 +654,13 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		TArray<FQuat4f, TInlineAllocator<16>> GroupTurns;
 		for (int32 G = 0; G < Groups; ++G)
 		{
-			const float GroupAngle = Frame.GetGroupMotionLimits(G).GetResistedAngle(Angle, Delta);
+			const float GroupAngle = Frame.Groups[G].MotionLimits.GetResistedAngle(Angle, Delta);
 			GroupTurns.Add(GroupAngle > 0.f ? FQuat4f(Axis, GroupAngle) : FQuat4f::Identity);
 		}
 		ForCpuItems(bParallel, N, [&](int32 I)
 		{
 			const uint32 G=Data.Particles[I].Y;
-			const FVector3f D=Shift*Frame.MotionGroups[G].X;
+			const FVector3f D=Shift*Frame.Groups[G].Motion.X;
 			if (GroupTurns[G].Equals(FQuat4f::Identity, 0.f))
 			{
 				X[I]-=D; R.Previous[I]-=D;
@@ -710,7 +700,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 			ForCpuBatches(true, Range.X, Range.Y, Batch);
 		}
 	};
-	const int32 StretchSweeps = !Frame.TetherSlack.ContainsByPredicate([](float Slack) { return Slack >= 0.f; }) ? 0 :
+	const int32 StretchSweeps = !Frame.Groups.ContainsByPredicate([](const auto& Card) { return Card.TetherSlack >= 0.f; }) ? 0 :
 		(Frame.bCoarseToFineStretch && Frame.MaxStretchIterations < 0 ? 2 : Frame.MaxStretchIterations);
 	int32 Steps=1;
 	TArray<FIntPoint, TInlineAllocator<16>> SpringCounts;
@@ -718,7 +708,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	const int32 Rounds = FMath::Max3(Frame.Iterations, MaxCounts.X, MaxCounts.Y);
 	for (int32 G = 0; G < Groups; ++G)
 		SpringCounts.Add(Frame.ResolveSpringIterations(G, Frame.Iterations));
-	for (int32 G=0; G<Groups; ++G) Steps=FMath::Max(Steps,int32(Frame.SolverGroups[2*G+1].W));
+	for (int32 G=0; G<Groups; ++G) Steps=FMath::Max(Steps,int32(Frame.Groups[G].Constraints.W));
 	TArray<float>& Lambdas = S.Lambdas;
 	TArray<FVector3f>& EdgeLambdas = S.EdgeLambdas;
 	TArray<FVector3f>& PoseLambdas = S.PoseLambdas;
@@ -727,9 +717,9 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	Anchor.SetNumUninitialized(N, EAllowShrinking::No);
 	auto PushCapsules = [&](int32 I, uint32 G)
 	{
-		for (int32 K=0; K<int32(Frame.MotionGroups[G].W); ++K)
+		for (int32 K=0; K<int32(Frame.Groups[G].Motion.W); ++K)
 		{
-			const int32 J=2*(int32(Frame.MotionGroups[G].Z)+K);
+			const int32 J=2*(int32(Frame.Groups[G].Motion.Z)+K);
 			const FVector3f A(Frame.Capsules[J]), B(Frame.Capsules[J+1]);
 			const FVector3f Q=FMath::ClosestPointOnSegment(X[I],A,B);
 			const FVector3f D=X[I]-Q;
@@ -737,8 +727,8 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 			{
 				const FVector3f Before=X[I];
 				X[I]=Q+D.GetSafeNormal(UE_SMALL_NUMBER,FVector3f::UpVector)*Frame.Capsules[J].W;
-				const float Depth=(X[I]-Before).Size(), Mu=Frame.GetGroupMotionLimits(G).CollisionFriction;
-				if (Mu > 0.f && Depth > 1.e-6f) X[I]=ApplyContactFriction(X[I], R.Previous[I], (X[I]-Before)/Depth, Depth, FMath::Min(Mu, 1.f));
+				const float Depth=(X[I]-Before).Size(), Mu=Frame.Groups[G].MotionLimits.CollisionFriction;
+				if (Mu > 0.f && Depth > 1.e-6f) X[I]=ChiffonSolverMath::ApplyFriction(X[I], R.Previous[I], (X[I]-Before)/Depth, Depth, FMath::Min(Mu, 1.f));
 			}
 		}
 	};
@@ -746,19 +736,12 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	auto ClampPin = [&](int32 I)
 	{
 		FVector3f P = X[I];
-		const FChiffonGroupMotionLimits& Limits = Frame.GetGroupMotionLimits(Data.Particles[I].Y);
+		const FChiffonGroupMotionLimits& Limits = Frame.Groups[Data.Particles[I].Y].MotionLimits;
 		if (!SkinNormals.IsEmpty() && Limits.BackstopClearanceCm >= 0.f && !SkinNormals[I].IsZero())
 		{
 			const FVector3f& Normal = SkinNormals[I];
 			const float Clearance = FMath::AsFloat(Data.Particles[I].Z) * Limits.BackstopClearanceCm;
-			if (Limits.BackstopRadiusCm <= 0.f) P += FMath::Max(0.f, -Clearance - ((P - Anchor[I]) | Normal)) * Normal;
-			else
-			{
-				const FVector3f SphereCenter = Anchor[I] - (Limits.BackstopRadiusCm + Clearance) * Normal;
-				const FVector3f D = P - SphereCenter;
-				const float Length = D.Size();
-				if (Length < Limits.BackstopRadiusCm) P = SphereCenter + Limits.BackstopRadiusCm * (Length > 1.e-6f ? D / Length : Normal);
-			}
+			P = ChiffonSolverMath::BackstopPosition(P, Anchor[I], Normal, Clearance, Limits.BackstopRadiusCm);
 		}
 		X[I] = Anchor[I] + (P - Anchor[I]).GetClampedToMaxSize(Radius[I]);
 	};
@@ -777,15 +760,15 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 			ForCpuItems(bParallel, N, [&](int32 I)
 			{
 				const uint32 G=Data.Particles[I].Y;
-				const float Substeps=Frame.SolverGroups[2*G+1].W;
+				const float Substeps=Frame.Groups[G].Constraints.W;
 				if (Sub>=Substeps) return;
 				const float Dt=Step/Substeps;
 				Anchor[I]=FMath::Lerp(StartPose[I],R.FrameTargets[I],FMath::Lerp(Begin,End,(Sub+1)/Substeps));
 				const FVector3f Old=X[I];
-				const FVector4f Motion=Frame.SolverGroups[2*G];
+				const FVector4f Motion=Frame.Groups[G].Acceleration;
 				const float VelocityScale = Tick == 0 && Sub == 0 && !bWarmup ? Plan.FirstVelocityScale : 1.f;
 				FVector3f V=(Old-R.Previous[I])*VelocityScale*FMath::Pow(1.f-Motion.W,Dt*60.f);
-				if (Frame.MotionGroups[G].Y>0) V=V.GetClampedToMaxSize(Frame.MotionGroups[G].Y*Dt);
+				if (Frame.Groups[G].Motion.Y>0) V=V.GetClampedToMaxSize(Frame.Groups[G].Motion.Y*Dt);
 				X[I]=Mass[I] ? Old+V+FVector3f(Motion)*(Dt*Dt) : Anchor[I];
 				R.Previous[I]=Old;
 			});
@@ -798,7 +781,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 					for (const FChiffonPreviewGrabPoint& Point : *Frame.PreviewGrabNeighbors)
 					{
 						const int32 I = Point.Particle;
-						if (!Mass.IsValidIndex(I) || Mass[I] == 0 || Sub >= Frame.SolverGroups[2*Data.Particles[I].Y+1].W) continue;
+						if (!Mass.IsValidIndex(I) || Mass[I] == 0 || Sub >= Frame.Groups[Data.Particles[I].Y].Constraints.W) continue;
 						const FVector3f Target = Anchor[I] + (Frame.PreviewGrabTarget + Point.Offset - Anchor[I]).GetClampedToMaxSize(Radius[I]);
 						const FVector3f Correction = (Target - X[I]) * Point.Weight;
 						X[I] += Correction;
@@ -819,19 +802,18 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 					{
 						const auto& Constraint=Data.Constraints[C];
 						const uint32 G=Data.Particles[Constraint.Indices.X].Y;
-						const auto Params=Frame.SolverGroups[2*G+1];
+						const auto Params=Frame.Groups[G].Constraints;
 						if (Sub>=Params.W) continue;
 						if (Iter >= 0) ProjectConstraint(Constraint,X,Mass,Params,Step/Params.W,Lambdas[C]);
 						if (SpringIndex >= SpringCounts[G].X) continue;
 						const int32 A=Constraint.Indices.X, B=Constraint.Indices.Y;
-						const float Shape=Frame.ShapeStiffness[G], Weight=Mass[A]+Mass[B];
+						const float Shape=Frame.Groups[G].ShapeStiffness, Weight=Mass[A]+Mass[B];
 						if (Constraint.Rest.Y<=0 && Shape>0 && Weight>0)
 						{
 							const FVector3f TargetEdge=Anchor[A]-Anchor[B];
 							if (TargetEdge.IsNearlyZero(1.e-8f)) continue;
 							const FVector3f Desired=TargetEdge.GetSafeNormal()*Constraint.Rest.X;
-							const float S2=Shape*Shape, S8=FMath::Pow(S2,4.f);
-							const float Compliance=(1.f-S8)/FMath::Max(100000.f*S2*(.0625f+.9375f*S8*S8),1.e-8f);
+							const float Compliance = ChiffonSolverMath::ShapeCompliance(Shape);
 							const float Alpha=Compliance/FMath::Square(Step/Params.W);
 							const FVector3f Correction=(Desired-(X[A]-X[B])-Alpha*EdgeLambdas[C])/(Weight+Alpha);
 							EdgeLambdas[C]+=Correction;
@@ -843,14 +825,12 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 				ForCpuItems(bParallel && (Iter < 0 || bIndependentTethers), N, [&](int32 I)
 				{
 					const uint32 G=Data.Particles[I].Y;
-					if (!Mass[I] || Sub>=Frame.SolverGroups[2*G+1].W) return;
+					if (!Mass[I] || Sub>=Frame.Groups[G].Constraints.W) return;
 					const float Shape=SkinStrengths[I];
-					const float Dt=Step/Frame.SolverGroups[2*G+1].W;
+					const float Dt=Step/Frame.Groups[G].Constraints.W;
 					if (Shape>0 && SpringIndex < SpringCounts[G].Y)
 					{
-						const float S4=FMath::Pow(Shape,4.f);
-						const float Scale=0.0625f+0.9375f*FMath::Pow(S4,4.f);
-						const float Compliance=FMath::Square(1.f-Shape)/FMath::Max(1000.f*S4*S4*Scale,1.e-12f);
+						const float Compliance = ChiffonSolverMath::PoseCompliance(Shape);
 						const float Alpha=Compliance/(Dt*Dt);
 						const FVector3f Correction=(Anchor[I]-X[I]-Alpha*PoseLambdas[I])/(1.f+Alpha);
 						PoseLambdas[I]+=Correction;
@@ -859,8 +839,8 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 					}
 					if (Iter < 0) return;
 					const auto T=Data.Tethers[I];
-					if (T.X>=0 && Frame.TetherSlack[G]>=0)
-						X[I]=X[T.X]+(X[I]-X[T.X]).GetClampedToMaxSize(FMath::AsFloat(uint32(T.Y))*(1+Frame.TetherSlack[G]));
+					if (T.X>=0 && Frame.Groups[G].TetherSlack>=0)
+						X[I]=X[T.X]+(X[I]-X[T.X]).GetClampedToMaxSize(FMath::AsFloat(uint32(T.Y))*(1+Frame.Groups[G].TetherSlack));
 					if (bCollide && Frame.CapsulePushOutIterations < 0) PushCapsules(I,G);
 					ClampPin(I);
 				});
@@ -870,9 +850,9 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 				{
 					const uint32 G = Data.Particles[A].Y;
 					const float Weight = Mass[A] + Mass[B];
-					if (Sub >= Frame.SolverGroups[2*G+1].W || Frame.TetherSlack[G] < 0 || Weight <= 0) return false;
+					if (Sub >= Frame.Groups[G].Constraints.W || Frame.Groups[G].TetherSlack < 0 || Weight <= 0) return false;
 					const FVector3f Segment = X[B] - X[A];
-					const float Length = Segment.Size(), Limit = Rest * (1.f + Frame.TetherSlack[G]);
+					const float Length = Segment.Size(), Limit = Rest * (1.f + Frame.Groups[G].TetherSlack);
 					if (Length <= Limit || Length <= UE_SMALL_NUMBER) return false;
 					const FVector3f Correction = Segment * ((Length - Limit) / (Length * Weight));
 					X[A] += Mass[A] * Correction;
@@ -895,7 +875,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 						{
 							CoarseDisplacement[I] = FVector3f::ZeroVector;
 							const uint32 G = Data.Particles[I].Y;
-							if (Mass[I] <= 0 || Sub >= Frame.SolverGroups[2*G+1].W || Frame.TetherSlack[G] < 0) return;
+							if (Mass[I] <= 0 || Sub >= Frame.Groups[G].Constraints.W || Frame.Groups[G].TetherSlack < 0) return;
 							const auto& Range = Data.CoarseRanges[Base + I];
 							FVector3f Sum = FVector3f::ZeroVector;
 							float TotalWeight = 0;
@@ -906,7 +886,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 								const FVector3f Segment = X[Other] - X[I];
 								const float Length = Segment.Size();
 								const float Rest = FMath::AsFloat(Data.CoarseAdjacency[Entry+1]);
-								const float Limit = Rest * (1.f + Frame.TetherSlack[G]);
+								const float Limit = Rest * (1.f + Frame.Groups[G].TetherSlack);
 								if (Length <= Limit || Length <= UE_SMALL_NUMBER) continue;
 								const float Strain = (Length - Limit) / FMath::Max(Rest, 1.e-6f);
 								Sum += Segment * (Strain * Mass[I] * (Length - Limit) / (Length * (Mass[I] + Mass[Other])));
@@ -917,7 +897,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 						ForCpuItems(bParallel, N, [&](int32 I)
 						{
 							const uint32 G = Data.Particles[I].Y;
-							if (Mass[I] <= 0 || Sub >= Frame.SolverGroups[2*G+1].W) return;
+							if (Mass[I] <= 0 || Sub >= Frame.Groups[G].Constraints.W) return;
 							const auto& Range = Data.CoarseRanges[Base + I];
 							FVector3f Correction = FVector3f::ZeroVector;
 							for (uint32 K = 0; K < Range.Y; ++K)
@@ -949,7 +929,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 				ForCpuItems(bParallel, N, [&](int32 I)
 				{
 					const uint32 G = Data.Particles[I].Y;
-					if (!Mass[I] || Sub >= Frame.SolverGroups[2*G+1].W || Frame.MotionGroups[G].W == 0) return;
+					if (!Mass[I] || Sub >= Frame.Groups[G].Constraints.W || Frame.Groups[G].Motion.W == 0) return;
 					for (int32 Sweep = 0; Sweep < Frame.CapsulePushOutIterations; ++Sweep)
 					{
 						const FVector3f Before = X[I];
@@ -962,12 +942,12 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 			for (int32 Sweep = 0; bCollide && Frame.bTriangleCollision && Sweep < Frame.MeshPushOutIterations; ++Sweep)
 			{
 				ContactSurfaces(Data,Frame,Surface,X,R.Previous,Mass,Sub,S);
-				if (Frame.EdgeContacts.ContainsByPredicate([](uint32 Mode){ return Mode!=0; }))
+				if (Frame.HasEdgeContacts())
 					ContactEdges(Data,Frame,Border,X,R.Previous,Mass,Sub,S);
 			}
 			ForCpuItems(bParallel, N, [&](int32 I)
 			{
-				if (Sub < Frame.SolverGroups[2*Data.Particles[I].Y+1].W)
+				if (Sub < Frame.Groups[Data.Particles[I].Y].Constraints.W)
 					ClampPin(I);
 			});
 		}
@@ -995,7 +975,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	{
 		const FVector3f Offset=Mass[I] ? FMath::Lerp(R.PreviousOffsets[I],X[I]-R.Targets[I],InterpolationAlpha).GetClampedToMaxSize(Radius[I]) : FVector3f::ZeroVector;
 		if (Offset.ContainsNaN() || X[I].ContainsNaN()) bInvalidOffset.store(true, std::memory_order_relaxed);
-		R.ParticleOffsets[I] = FVector4f(Offset * SimulationBlend, Frame.SolverGroups[2*Data.Particles[I].Y+1].Z);
+		R.ParticleOffsets[I] = FVector4f(Offset * SimulationBlend, Frame.Groups[Data.Particles[I].Y].Constraints.Z);
 	});
 	if (bInvalidOffset.load(std::memory_order_relaxed)) return nullptr;
 #if WITH_EDITOR
@@ -1011,7 +991,7 @@ void PrepareChiffonCpu(TSharedPtr<FChiffonCpuContext>& Context, const USkinnedMe
 	const auto Data=Input.LODs.FindRef(LOD);
 	const auto* Mesh=Component.GetSkinnedAsset();
 	const auto* Render=Mesh ? Mesh->GetResourceForRendering() : nullptr;
-	if (!Data || Frame.BoneRows.IsEmpty() || Frame.MotionGroups.IsEmpty() || !Render || !Render->LODRenderData.IsValidIndex(LOD))
+	if (!Data || Frame.BoneRows.IsEmpty() || Frame.Groups.IsEmpty() || !Render || !Render->LODRenderData.IsValidIndex(LOD))
 	{
 		Context.Reset();
 		Frame.CpuUnavailable=TEXT("CPU pose or LOD unavailable");
@@ -1024,7 +1004,7 @@ void PrepareChiffonCpu(TSharedPtr<FChiffonCpuContext>& Context, const USkinnedMe
 		Context->Data=Data; Context->WeightKey=Weights;
 		if (Weights) Context->Skin=ReadChiffonSkinData(Render->LODRenderData[LOD],*Weights,*Data);
 	}
-	if (!Context->BorderEdges && Frame.bTriangleCollision && Frame.EdgeContacts.Contains(2u))
+	if (!Context->BorderEdges && Frame.bTriangleCollision && Frame.Groups.ContainsByPredicate([](const auto& Card) { return Card.EdgeContacts == 2; }))
 		Context->BorderEdges = MakeShared<TArray<uint32>>(GetChiffonBorderEdgeFlags(*Data));
 	if (!Context->Skin)
 	{

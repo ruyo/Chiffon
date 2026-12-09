@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "ChiffonSolverMath.h"
 #include "RenderGraphResources.h"
 #include "ChiffonExecution.h"
 #include "ChiffonPreviewGrabPoint.h"
@@ -116,7 +117,7 @@ struct FChiffonPassTiming
 };
 #endif
 
-/** Live inputs shared by the CPU and GPU solvers. Missing groups keep rotation, friction and backstop off. */
+/** Live inputs shared by the CPU and GPU solvers. Default limits leave rotation, friction and backstop off. */
 struct FChiffonGroupMotionLimits
 {
 	float AngularInertia = 0.f;
@@ -132,6 +133,38 @@ struct FChiffonGroupMotionLimits
 	}
 
 	bool operator==(const FChiffonGroupMotionLimits&) const = default;
+};
+
+/** One slot per authored card, including disabled and follow cards. No GPU ABI dependencies. */
+struct FChiffonGroupFrame
+{
+	FVector4f Motion{0, 0, 0, 0}; // inertia, speed limit, capsule start and count
+	FVector4f Acceleration{0, 0, 0, 0}; // xyz and damping
+	FVector4f Constraints{0, 0, 0, 1}; // stretch, bend, pin distance, substeps
+	FChiffonGroupMotionLimits MotionLimits;
+	FObjectKey CapsuleAsset;
+	float Thickness = 0.f;
+	float TetherSlack = -1.f;
+	uint32 EdgeContacts = 0; // 1 = all, 2 = borders and folds
+	uint32 ContinuousContacts = 1;
+	float ShapeStiffness = 0.f;
+	FVector2f SkinPositionRange{0, 0};
+	FIntPoint SpringIterations{-1, -1}; // negative inherits the solver count
+	FVector4f TipVariation{0, 0, 0, 0};
+	FVector4f SoftMaterial{0, 0, 0, 0};
+	FVector4f SoftVolume{0, 0, 0, 0};
+	FVector4f SoftLump{0, 0, 0, 0};
+	FVector4f SoftLimit{0, 0, 0, 0};
+
+	static FChiffonGroupFrame Disabled()
+	{
+		FChiffonGroupFrame Slot;
+		Slot.ContinuousContacts = 0;
+		Slot.SkinPositionRange = FVector2f(1, 1);
+		Slot.SpringIterations = FIntPoint(0, 1);
+		return Slot;
+	}
+	bool operator==(const FChiffonGroupFrame&) const = default;
 };
 
 struct FChiffonFrame
@@ -172,11 +205,16 @@ struct FChiffonFrame
 	float TeleportDistance = 0;
 	/** Radians. A larger turn of the component in one frame resets like a teleport. 0 = never. */
 	float TeleportAngle = 0;
-	TArray<FChiffonGroupMotionLimits> GroupMotionLimits;
-	const FChiffonGroupMotionLimits& GetGroupMotionLimits(int32 Group) const
+	TArray<FChiffonGroupFrame> Groups;
+	bool HasSoftBody() const { return Groups.ContainsByPredicate([](const auto& G) { return G.SoftMaterial.X > 0.f; }); }
+	bool HasSoftLumps() const { return Groups.ContainsByPredicate([](const auto& G) { return G.SoftLump.X > 0.f; }); }
+	bool HasTipVariation() const { return Groups.ContainsByPredicate([](const auto& G) { return G.TipVariation.X > 0.f; }); }
+	bool HasEdgeContacts() const { return Groups.ContainsByPredicate([](const auto& G) { return G.EdgeContacts != 0; }); }
+	float MaxThickness() const
 	{
-		static const FChiffonGroupMotionLimits Disabled;
-		return GroupMotionLimits.IsValidIndex(Group) ? GroupMotionLimits[Group] : Disabled;
+		float Max = 0.f;
+		for (const auto& G : Groups) Max = FMath::Max(Max, G.Thickness);
+		return Max;
 	}
 	/** Bumped by UChiffonDeformerInstance::ResetSimulation. A solver whose history has another serial restarts at this pose. */
 	uint32 ResetSerial = 0;
@@ -203,30 +241,9 @@ struct FChiffonFrame
 	/** Edge contact candidate lists of 256 instead of 64 per edge (fewer edges fall back to the serial search). */
 	bool bLargeEdgeCandidateLists = true;
 	TArray<FVector4f> Capsules;
-	TArray<FObjectKey> CapsuleAssets;
-	TArray<FVector4f> SoftMaterials;
-	/** Whole-body swing, two per group (strength, angular frequency, damping ratio, feedback), (limit cm, 0, 0, 0). Empty when no card uses it. */
-	TArray<FVector4f> SoftLumps;
-	TArray<FVector4f> MotionGroups;
-	TArray<FVector4f> SolverGroups;
-	TArray<float> Thickness;
-	/** Per group: 0 = no edge contacts, 1 = every edge is tested against cloth edges, 2 = only border and fold edges. */
-	TArray<uint32> EdgeContacts;
-	/** Per group: enable continuous cloth contacts. Empty retains the default (enabled). */
-	TArray<uint32> ContinuousContacts;
-	/** Per group allowed stretch of the tethers; negative = tethers off. */
-	TArray<float> TetherSlack;
-	/** Per-group local edge shape spring. */
-	TArray<float> ShapeStiffness;
-	/** Per-group skin spring at mask 0 and 1. */
-	TArray<FVector2f> SkinPositionRanges;
-	/** Empty when all cards are off. Per card: stiffness excursion, inverse wavelength, two phases in cycles. */
-	TArray<FVector4f> TipVariation;
-	/** Local edge and skin position iterations, respectively. -1 inherits the effective solver iteration count. */
-	TArray<FIntPoint> SpringIterations;
 	FIntPoint ResolveSpringIterations(int32 Group, int32 SolverCount) const
 	{
-		const FIntPoint Counts = SpringIterations.IsValidIndex(Group) ? SpringIterations[Group] : FIntPoint(-1, -1);
+		const FIntPoint Counts = Groups[Group].SpringIterations;
 		return FIntPoint(Counts.X < 0 ? SolverCount : FMath::Min(Counts.X, 32),
 			Counts.Y < 0 ? SolverCount : FMath::Min(Counts.Y, 32));
 	}
@@ -237,34 +254,32 @@ struct FChiffonFrame
 	}
 	float SkinStrength(int32 Group, float Mask) const
 	{
-		if (!SkinPositionRanges.IsValidIndex(Group) || (SpringIterations.IsValidIndex(Group) && SpringIterations[Group].Y == 0)) return 0.f;
-		const FVector2f Range = SkinPositionRanges[Group];
+		if (Groups[Group].SpringIterations.Y == 0) return 0.f;
+		const FVector2f Range = Groups[Group].SkinPositionRange;
 		return FMath::Lerp(Range.X, Range.Y, Mask);
 	}
 	float MinimumTipStrength(int32 Group) const
 	{
 		const float Base = SkinStrength(Group, 1.f);
-		return TipVariation.IsValidIndex(Group) ? FMath::Max(0.f, Base - TipVariation[Group].X) : Base;
+		return FMath::Max(0.f, Base - Groups[Group].TipVariation.X);
 	}
 	float ParticleSkinStrength(int32 Group, float Mask, const FVector3f& Rest) const
 	{
-		if (!TipVariation.IsValidIndex(Group) || TipVariation[Group].X <= 0.f) return SkinStrength(Group, Mask);
-		const FVector4f& V = TipVariation[Group];
+		if (Groups[Group].TipVariation.X <= 0.f) return SkinStrength(Group, Mask);
+		const FVector4f& V = Groups[Group].TipVariation;
 		const FVector3f P = Rest * V.Y;
-		// Keep these two smooth waves in sync with the TipVariation shader pass.
-		const float Wave = 0.6f * FMath::Sin(UE_TWO_PI * (FVector3f::DotProduct(P, FVector3f(.8f,.48f,.36f)) + V.Z))
-			+ 0.4f * FMath::Sin(UE_TWO_PI * (FVector3f::DotProduct(P, FVector3f(-.36f,.8f,-.48f)) + V.W + .23f));
-		const FVector2f Range = SkinPositionRanges[Group];
+		const float Wave = ChiffonSolverMath::TipVariationWave(P, FVector2f(V.Z, V.W));
+		const FVector2f Range = Groups[Group].SkinPositionRange;
 		return FMath::Lerp(Range.X, FMath::Clamp(Range.Y + V.X * Wave, 0.f, Range.X), Mask);
 	}
 	FIntPoint MaxSpringIterations(int32 SolverCount) const
 	{
 		FIntPoint MaxCounts(0, 0);
-		for (int32 G = 0; G < MotionGroups.Num(); ++G)
+		for (int32 G = 0; G < Groups.Num(); ++G)
 		{
 			if (MinimumTipStrength(G) >= 1.f) continue;
 			const FIntPoint Counts = ResolveSpringIterations(G, SolverCount);
-			if (ShapeStiffness.IsValidIndex(G) && ShapeStiffness[G] > 0.f)
+			if (Groups[G].ShapeStiffness > 0.f)
 				MaxCounts.X = FMath::Max(MaxCounts.X, Counts.X);
 			if (SkinStrength(G, 0.f) > 0.f)
 				MaxCounts.Y = FMath::Max(MaxCounts.Y, Counts.Y);
@@ -278,8 +293,8 @@ struct FChiffonFrame
 	/** Add the preview sphere to this card's contiguous capsule range. */
 	void AddPressSphere(int32 Group, FVector4f Sphere)
 	{
-		if (!MotionGroups.IsValidIndex(Group) || !Thickness.IsValidIndex(Group)) return;
-		auto& Motion = MotionGroups[Group];
+		if (!Groups.IsValidIndex(Group)) return;
+		auto& Motion = Groups[Group].Motion;
 		const int32 Start = int32(Motion.Z) * 2, Count = int32(Motion.W) * 2;
 		Motion.Z = Capsules.Num() / 2;
 		Capsules.Reserve(Capsules.Num() + Count + 2);
@@ -288,7 +303,7 @@ struct FChiffonFrame
 			const FVector4f Copy = Capsules[Start+I];
 			Capsules.Add(Copy);
 		}
-		Sphere.W += Thickness[Group];
+		Sphere.W += Groups[Group].Thickness;
 		Capsules.Add(Sphere);
 		Capsules.Emplace(FVector3f(Sphere),0);
 		Motion.W += 1;
@@ -296,11 +311,11 @@ struct FChiffonFrame
 	/** True when any group collides with the separate body mesh (the last column of its collision rule row). */
 	bool UsesBodyMesh() const
 	{
-		const int32 Groups = MotionGroups.Num();
-		if (!bTriangleCollision || CollisionRules.Num() != Groups * (Groups + 2)) return false;
-		for (int32 G = 0; G < Groups; ++G)
+		const int32 Count = Groups.Num();
+		if (!bTriangleCollision || CollisionRules.Num() != Count * (Count + 2)) return false;
+		for (int32 G = 0; G < Count; ++G)
 		{
-			if (CollisionRules[G * (Groups + 2) + Groups + 1]) return true;
+			if (CollisionRules[G * (Count + 2) + Count + 1]) return true;
 		}
 		return false;
 	}

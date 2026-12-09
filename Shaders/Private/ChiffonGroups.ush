@@ -1,0 +1,19 @@
+// Structured buffer stride is 11 float4s. Keep in sync with FChiffonGpuGroup in ChiffonSimulation.cpp.
+struct FChiffonGpuGroup
+{
+	float4 Acceleration;
+	float4 Constraints;
+	float4 Motion;
+	float4 TurnFriction;
+	float4 Backstop; // clearance, sphere radius, collision thickness, tether slack
+	float4 Springs; // local edge stiffness, skin spring at mask 0 and 1, packed iteration counts
+	float4 TipVariation;
+	float4 SoftMaterial;
+	float4 SoftVolume;
+	float4 SoftLump;
+	float SoftLimit;
+	uint EdgeContacts;
+	uint ContinuousContacts;
+	uint Padding;
+};
+StructuredBuffer<FChiffonGpuGroup> GroupData;

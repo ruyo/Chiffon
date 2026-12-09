@@ -41,8 +41,8 @@ void MarkChiffonEarlyStage(FRDGBuilder& Graph, FChiffonRenderState& State, const
 	auto& Samples = State.EarlyMeasurements->Samples;
 	auto& S = Samples.FindOrAdd(Frame.PoseFrame);
 	S.bMorph = Frame.bUseMorphTargets;
-	for (int32 G = 0; G < Frame.MotionGroups.Num(); ++G)
-		S.bUnsimulated |= Frame.CollisionRules[G * (Frame.MotionGroups.Num()+2)] != 0;
+	for (int32 G = 0; G < Frame.Groups.Num(); ++G)
+		S.bUnsimulated |= Frame.CollisionRules[G * (Frame.Groups.Num()+2)] != 0;
 #if PLATFORM_WINDOWS
 	if (Stage == 0 && RHIGetInterfaceType() == ERHIInterfaceType::D3D12)
 	{

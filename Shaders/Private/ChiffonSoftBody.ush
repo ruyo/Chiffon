@@ -6,7 +6,6 @@ struct FSoftTet
 	float4 Row2;
 };
 StructuredBuffer<FSoftTet> SoftTets;
-StructuredBuffer<float4> SoftMaterials;
 StructuredBuffer<float4> SoftBacking;
 StructuredBuffer<float4> PreviousSoftOffsets;
 StructuredBuffer<float4> OldSoftInterior;
@@ -54,7 +53,7 @@ void BoundSoftVolume(uint I)
 {
 	FSoftTet Tet = SoftTets[I];
 	uint Rep = Tet.Nodes.x % NumParticles;
-	if (!Active(Rep) || LocalVolumeIteration >= (uint)SoftMaterials[2 * Meta[Rep].y + 1].y) return;
+	if (!Active(Rep) || LocalVolumeIteration >= (uint)GroupData[Meta[Rep].y].SoftVolume.y) return;
 	float3 Base[4], Move[4];
 	[unroll] for (uint K=0; K<4; ++K)
 	{
@@ -71,7 +70,7 @@ void BoundSoftVolume(uint I)
 	float3 H0=cross(B,C), H1=cross(B,W)+cross(V,C), H2=cross(V,W);
 	float InvDet = dot(Tet.Row0.xyz, cross(Tet.Row1.xyz, Tet.Row2.xyz));
 	float4 Poly = float4(dot(A,H0), dot(U,H0)+dot(A,H1), dot(U,H1)+dot(A,H2), dot(U,H2)) * InvDet;
-	float2 Limits = SoftMaterials[2 * Meta[Rep].y].zw;
+	float2 Limits = GroupData[Meta[Rep].y].SoftMaterial.zw;
 	if (Poly.x <= 1.e-3)
 	{
 		// Keep a solved element if XPBD un-inverted or improved a degenerate skinned pose.
@@ -139,14 +138,14 @@ void PrepareSoftBody(uint P)
 void IntegrateSoftBody(uint P)
 {
 	if (P >= NumParticles || !Active(P) || SoftInvMass[P] <= 0) return;
-	float4 G = Groups[Meta[P].y * 2];
+	float4 G = GroupData[Meta[P].y].Acceleration;
 	float Dt = FrameStep / GroupParams(P).w;
 	float3 X = SoftInterior[P].xyz;
 	float3 Prev = SoftPrevious[P].xyz;
 	float Scale = TickIndex == 0 && Substep == 0 ? FirstVelocityScale : 1;
 	float3 Mid = Anchor(P) + BackingOffset(P) * 0.5;
 	float3 Next = X + (X - Prev) * Scale * pow(saturate(1-G.w), Dt * 60) + G.xyz * Dt * Dt;
-	float Limit = MotionGroups[Meta[P].y].y * Dt;
+	float Limit = GroupData[Meta[P].y].Motion.y * Dt;
 	if (InvMass(P) > 0 && Limit > 0)
 	{
 		float3 Step = Next - X;
@@ -182,7 +181,7 @@ void SolveSoftTet(uint Index)
 		W[K] = 0;
 		if (Layer < 2) W[K] = max(SoftInvMass[Node], 0.0) * InvMass(P);
 	}
-	float2 Material = SoftMaterials[2 * Meta[Representative].y].xy;
+	float2 Material = GroupData[Meta[Representative].y].SoftMaterial.xy;
 	float BulkRatio = Material.y / Material.x;
 	float Dt = FrameStep / GroupParams(Representative).w;
 	float Volume = Tet.Row0.w;
@@ -294,7 +293,7 @@ void ComputeSoftViscosity(uint Slot)
 	float4 OutPrev1 = SoftPrevious[P];
 	if (Active(P) && InvMass(P) > 0 && SoftInvMass[P] > 0)
 	{
-		float Viscosity = saturate(SoftMaterials[2 * Meta[P].y + 1].x);
+		float Viscosity = saturate(GroupData[Meta[P].y].SoftVolume.x);
 		if (Viscosity > 0)
 		{
 			float Dt = FrameStep / GroupParams(P).w;
@@ -347,8 +346,8 @@ void ApplySoftViscosity(uint Slot)
 void StepSoftLump(uint Group, float4 CenterSum, float3 DeviationSum)
 {
 	uint Base = SOFT_LUMP_STRIDE * Group;
-	float4 Params = SoftLumps[2 * Group];
-	float Limit = SoftLumps[2 * Group + 1].x;
+	float4 Params = GroupData[Group].SoftLump;
+	float Limit = GroupData[Group].SoftLimit;
 	float Target = saturate(Params.x);
 	float4 State0 = SoftLumpState[Base];
 	float4 State2 = SoftLumpState[Base + 2];
@@ -358,7 +357,7 @@ void StepSoftLump(uint Group, float4 CenterSum, float3 DeviationSum)
 		[unroll] for (uint K = 0; K < SOFT_LUMP_STRIDE; ++K) SoftLumpState[Base + K] = 0;
 		return;
 	}
-	float Dt = FrameStep / Groups[Group * 2 + 1].w;
+	float Dt = FrameStep / GroupData[Group].Constraints.w;
 	float3 Center = CenterSum.xyz / CenterSum.w;
 	float3 Offset = bStarted ? State0.xyz : 0;
 	float3 Velocity = bStarted ? State2.xyz : 0;

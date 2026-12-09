@@ -1,0 +1,19 @@
+#include "/Engine/Private/Common.ush"
+#include "/Plugin/Chiffon/Private/ChiffonSolverMath.ush"
+
+StructuredBuffer<float4> Cases;
+RWStructuredBuffer<float4> Results;
+uint CaseCount;
+
+[numthreads(64, 1, 1)]
+void MainCS(uint I : SV_DispatchThreadID)
+{
+	if (I >= CaseCount) return;
+	float4 C = Cases[I];
+	float3 X = float3(0, C.y, 0);
+	float3 N = float3(0, 1, 0);
+	float3 B = BackstopPosition(X, 0, N, .25, C.z);
+	float3 F = ApplyFriction(float3(C.w, 0, 0), 0, 0, N, .5, C.x);
+	Results[2 * I] = float4(ShapeCompliance(C.x), PoseCompliance(C.x), TipVariationWave(C.xyz, C.zw), B.y);
+	Results[2 * I + 1] = float4(F, ShapeStiffnessScale(C.x));
+}

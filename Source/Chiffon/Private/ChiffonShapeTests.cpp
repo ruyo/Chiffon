@@ -170,8 +170,9 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 			Data->AdjacencyRanges.Add({ Start, uint32(Data->Adjacency.Num()) - Start, 0, 0 });
 		}
 		FChiffonFrame Frame;
+		Frame.Groups.SetNum(1);
 		Frame.Iterations = 4; Frame.bColored = bColored;
-		Frame.SpringIterations = { Options.SpringIterations };
+		Frame.Groups[0].SpringIterations = Options.SpringIterations;
 		Frame.MaxStretchIterations = Options.MaxStretchIterations;
 		Frame.bCoarseToFineStretch = Options.bSlackCoarseFixture;
 		if (Options.bSlackCoarseFixture)
@@ -193,19 +194,20 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 			}
 		}
 		Frame.CapsulePushOutIterations = Options.CapsulePushOutIterations;
-		Frame.SolverGroups = { FVector4f(Options.Gravity, Damping), FVector4f(1, 0, Options.MaxDistance, float(Substeps)) };
-		Frame.MotionGroups = { FVector4f(1, 0, 0, 0) };
-		Frame.ShapeStiffness = { Shape }; Frame.TetherSlack = { Options.TetherSlack };
+		Frame.Groups[0].Acceleration = FVector4f(Options.Gravity, Damping);
+		Frame.Groups[0].Constraints = FVector4f(1, 0, Options.MaxDistance, float(Substeps));
+		Frame.Groups[0].Motion = FVector4f(1, 0, 0, 0);
+		Frame.Groups[0].ShapeStiffness = Shape; Frame.Groups[0].TetherSlack = Options.TetherSlack;
 		Frame.CollisionRules = { 0, 0, 0 };
 		if (Options.bStressSkinning)
 		{
-			Frame.SolverGroups[0].Z = -980;
-			Frame.MotionGroups[0].W = 1;
+			Frame.Groups[0].Acceleration.Z = -980;
+			Frame.Groups[0].Motion.W = 1;
 			Frame.Capsules = { FVector4f(0, 0, -15, 50), FVector4f(0, 0, -15, 0) };
 		}
 		if (Options.bStrainCapsule)
 		{
-			Frame.MotionGroups[0].W = 1;
+			Frame.Groups[0].Motion.W = 1;
 			Frame.Capsules = { FVector4f(0, 1, -14, 3), FVector4f(0, 1, -14, 0) };
 		}
 		FChiffonSimulationState State;
@@ -237,15 +239,15 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 				}
 				Skin.Last() = Skin[0] + FVector4f(0.3f, 0.2f, 0.1f, 0);
 			}
-			if (Options.bEndpointTransition) Frame.ShapeStiffness[0] = Tick >= 13 && Tick < 31 ? 1.f : 0.5f;
-			const float Local = Frame.ShapeStiffness[0];
-			Frame.SkinPositionRanges = { Options.SkinRange.Get(FVector2f(Local, Local)) };
+			if (Options.bEndpointTransition) Frame.Groups[0].ShapeStiffness = Tick >= 13 && Tick < 31 ? 1.f : 0.5f;
+			const float Local = Frame.Groups[0].ShapeStiffness;
+			Frame.Groups[0].SkinPositionRange = Options.SkinRange.Get(FVector2f(Local, Local));
 			if (Options.TipVariationAmplitude > 0.f)
 			{
 				const float Time = Tick * Options.DeltaSeconds;
-				Frame.TipVariation = {FVector4f(Options.TipVariationAmplitude, .1f, Time, .713f * Time)};
+				Frame.Groups[0].TipVariation = FVector4f(Options.TipVariationAmplitude, .1f, Time, .713f * Time);
 			}
-			Result.Shapes.Add(Frame.SkinPositionRanges[0].Y);
+			Result.Shapes.Add(Frame.Groups[0].SkinPositionRange.Y);
 			auto& Expected = Result.ExpectedSkin.AddDefaulted_GetRef();
 			for (const FVector4f& V : Skin) Expected.Add(FVector3f(V));
 			FRDGBuilder GraphBuilder(RHICmdList);
@@ -289,13 +291,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonTipVariationTest, "Chiffon.Solver.TipVa
 bool FChiffonTipVariationTest::RunTest(const FString& Parameters)
 {
 	FChiffonFrame Frame;
-	Frame.SkinPositionRanges = {FVector2f(1.f, .5f)};
+	Frame.Groups.SetNum(1);
+	Frame.Groups[0].SkinPositionRange = FVector2f(1.f, .5f);
 	const FVector3f Left(-6.f, 0.f, 0.f), Right(6.f, 0.f, 0.f);
 	TestEqual(TEXT("Off uses the authored multiplier"), Frame.ParticleSkinStrength(0, 1.f, Left), .5f);
-	Frame.TipVariation = {FVector4f(.2f, .05f, 0.f, 0.f)};
+	Frame.Groups[0].TipVariation = FVector4f(.2f, .05f, 0.f, 0.f);
 	const float First = Frame.ParticleSkinStrength(0, 1.f, Left);
 	TestTrue(TEXT("Opposite sides of one card can differ"), FMath::Abs(First - Frame.ParticleSkinStrength(0, 1.f, Right)) > .01f);
-	Frame.TipVariation[0].Z += .25f;
+	Frame.Groups[0].TipVariation.Z += .25f;
 	TestTrue(TEXT("Response at a fixed position changes with time"), FMath::Abs(First - Frame.ParticleSkinStrength(0, 1.f, Left)) > .01f);
 	TestEqual(TEXT("Root strength is preserved"), Frame.ParticleSkinStrength(0, 0.f, Left), 1.f);
 

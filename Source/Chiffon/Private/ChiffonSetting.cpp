@@ -78,7 +78,15 @@ void UChiffonSetting::AppendSolverParameters(TArray<FVector4f>& Out) const
 
 void UChiffonSetting::AppendSolverParameters(TArray<FVector4f>& Out, int32 EffectiveSubsteps) const
 {
-	Out.Emplace(FVector3f(Gravity), FMath::Clamp(Damping, 0.f, 1.f));
-	Out.Emplace(FMath::Clamp(Stiffness, 0.f, 1.f), FMath::Clamp(BendStiffness, 0.f, 1.f),
+	FVector4f Acceleration, Constraints;
+	GetSolverParameters(Acceleration, Constraints, EffectiveSubsteps);
+	Out.Add(Acceleration);
+	Out.Add(Constraints);
+}
+
+void UChiffonSetting::GetSolverParameters(FVector4f& Acceleration, FVector4f& Constraints, int32 EffectiveSubsteps) const
+{
+	Acceleration = FVector4f(FVector3f(Gravity), FMath::Clamp(Damping, 0.f, 1.f));
+	Constraints = FVector4f(FMath::Clamp(Stiffness, 0.f, 1.f), FMath::Clamp(BendStiffness, 0.f, 1.f),
 		FMath::Max(0.f, MaxDistance), EffectiveSubsteps);
 }

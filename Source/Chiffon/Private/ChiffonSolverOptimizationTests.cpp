@@ -137,15 +137,23 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 	ENQUEUE_RENDER_COMMAND(ChiffonOptimizationTest)([&](FRHICommandListImmediate& RHICmdList)
 	{
 		FChiffonFrame Frame;
-		Frame.SpringIterations = SpringIterations;
-		Frame.Iterations = 4; Frame.bColored = bColored; Frame.SolverGroups = { FVector4f(0, 0, -980, 0.05f), FVector4f(0.9f, 0.2f, 30, 4),
-		FVector4f(0, 0, -980, 0.05f), FVector4f(0.7f, 0, 30, 2) };
-		Frame.MotionGroups = { FVector4f(1, 0, 0, 1), FVector4f(1, 0, 1, 1) };
-		Frame.ShapeStiffness = { 0.6f, 0.35f }; Frame.TetherSlack = { 0.05f, -1.f };
-		Frame.Thickness = { 0.2f, 0.2f }; Frame.EdgeContacts = { 0, 0 };
+		Frame.Groups.SetNum(2);
+		for (int32 G = 0; G < Frame.Groups.Num() && G < SpringIterations.Num(); ++G) Frame.Groups[G].SpringIterations = SpringIterations[G];
+		Frame.Iterations = 4; Frame.bColored = bColored; Frame.Groups[0].Acceleration = FVector4f(0, 0, -980, 0.05f);
+		Frame.Groups[0].Constraints = FVector4f(0.9f, 0.2f, 30, 4);
+		Frame.Groups[1].Acceleration = FVector4f(0, 0, -980, 0.05f);
+		Frame.Groups[1].Constraints = FVector4f(0.7f, 0, 30, 2);
+		Frame.Groups[0].Motion = FVector4f(1, 0, 0, 1);
+		Frame.Groups[1].Motion = FVector4f(1, 0, 1, 1);
+		Frame.Groups[0].ShapeStiffness = 0.6f;
+		Frame.Groups[1].ShapeStiffness = 0.35f; Frame.Groups[0].TetherSlack = 0.05f;
+		Frame.Groups[1].TetherSlack = -1.f;
+		Frame.Groups[0].Thickness = 0.2f;
+		Frame.Groups[1].Thickness = 0.2f; Frame.Groups[0].EdgeContacts = 0;
+		Frame.Groups[1].EdgeContacts = 0;
 		Frame.CollisionRules.Init(0, 8);
 		Frame.Capsules = { FVector4f(2, 0, -3, 1), FVector4f(2, 0, -3, 0), FVector4f(102, 0, -3, 1), FVector4f(102, 0, -3, 0) };
-		if (bPerturb) Frame.SolverGroups[0].Z = std::nextafter(Frame.SolverGroups[0].Z, 0.f);
+		if (bPerturb) Frame.Groups[0].Acceleration.Z = std::nextafter(Frame.Groups[0].Acceleration.Z, 0.f);
 		FChiffonSimulationState State;
 		const uint32 Count = Data->Particles.Num(), RenderCount = Data->RenderToParticle.Num();
 		TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Tethered;
@@ -178,20 +186,20 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 			if (Lightweight == ELightweightTest::SwitchMode || Lightweight == ELightweightTest::SwitchReference)
 			{
 				// The explicit reference disables exactly the constraints skipped by the profile.
-				Frame.SolverGroups[1].Y = Lightweight == ELightweightTest::SwitchReference && bSwitchInterval ? 0.f : 0.2f;
+				Frame.Groups[0].Constraints.Y = Lightweight == ELightweightTest::SwitchReference && bSwitchInterval ? 0.f : 0.2f;
 				Frame.bTriangleCollision = bSwitchInterval;
 				Frame.CollisionRules[1] = Frame.bTriangleCollision;
 			}
-			if (Scenario == 1) { Frame.SolverGroups[1].Y = 0; Frame.SolverGroups[3].Y = 0; }
+			if (Scenario == 1) { Frame.Groups[0].Constraints.Y = 0; Frame.Groups[1].Constraints.Y = 0; }
 			if (Scenario == 2)
 			{
 				// Live settings toggle both zero stiffness and kinematic endpoints without a reset.
-				Frame.SolverGroups[1].X = Tick % 24 < 12 ? 0 : 0.9f;
-				Frame.SolverGroups[1].Y = Tick % 20 < 10 ? 0 : 0.2f;
-				Frame.SolverGroups[3].Y = Tick % 18 < 9 ? 0.3f : 0;
-				Frame.ShapeStiffness[0] = Tick < 12 ? 0 : Tick < 24 ? 1 : 0.6f;
-				Frame.ShapeStiffness[1] = Tick >= 36 && Tick < 48 ? 1 : 0.35f;
-				Frame.SolverGroups[1].W = Tick < 30 ? 1 : 4;
+				Frame.Groups[0].Constraints.X = Tick % 24 < 12 ? 0 : 0.9f;
+				Frame.Groups[0].Constraints.Y = Tick % 20 < 10 ? 0 : 0.2f;
+				Frame.Groups[1].Constraints.Y = Tick % 18 < 9 ? 0.3f : 0;
+				Frame.Groups[0].ShapeStiffness = Tick < 12 ? 0 : Tick < 24 ? 1 : 0.6f;
+				Frame.Groups[1].ShapeStiffness = Tick >= 36 && Tick < 48 ? 1 : 0.35f;
+				Frame.Groups[0].Constraints.W = Tick < 30 ? 1 : 4;
 			}
 			TArray<FVector4f> Skin;
 			for (int32 V = 0; V < int32(RenderCount); ++V)
@@ -212,13 +220,12 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.Begin"), ERDGPassFlags::None, [Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
 			State.LastFrame = MAX_uint64;
 			float Dt = Scenario == 2 && Tick % 8 < 2 ? 1.f / 120.f : Scenario == 2 && Tick % 8 == 2 ? 1.f / 30.f : 1.f / 60.f;
-			Frame.SkinPositionRanges.Reset();
-			for (float Shape : Frame.ShapeStiffness) Frame.SkinPositionRanges.Emplace(Shape, Shape);
-			const TArray<float> Shapes = Frame.ShapeStiffness;
-			if (bPerturb) for (float& Shape : Frame.ShapeStiffness) if (Shape > 0 && Shape < 1) Shape = std::nextafter(Shape, 1.f);
+			for (auto& Card : Frame.Groups) Card.SkinPositionRange = FVector2f(Card.ShapeStiffness, Card.ShapeStiffness);
+			const float Shapes[] = { Frame.Groups[0].ShapeStiffness, Frame.Groups[1].ShapeStiffness };
+			if (bPerturb) for (auto& Card : Frame.Groups) if (Card.ShapeStiffness > 0 && Card.ShapeStiffness < 1) Card.ShapeStiffness = std::nextafter(Card.ShapeStiffness, 1.f);
 			if (ConfigureFrame) ConfigureFrame(Tick, Frame, Dt);
 			AddChiffonSimulationPasses(GraphBuilder, ERHIFeatureLevel::SM6, State, Data, Targets, Output, bOutputTangents ? Tangents : nullptr, nullptr, Dt, Tick == 0, Frame);
-			Frame.ShapeStiffness = Shapes;
+			for (int32 G = 0; G < 2; ++G) Frame.Groups[G].ShapeStiffness = Shapes[G];
 			GraphBuilder.AddPass(RDG_EVENT_NAME("Optimization.End"), ERDGPassFlags::None, [End](FRHICommandList& Cmd) { Cmd.EndRenderQuery(End); });
 			if (bReadback)
 			{
@@ -448,7 +455,7 @@ bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
 	const FChiffonFrame Targets = Bindings.Capture(*Mesh, *Owner);
 	TestTrue(TEXT("Lightweight Mode keeps unsimulated parts and Collide With Groups, but no self collision without the opt-in"),
 		Targets.CollisionRules == TArray<uint32>({1,0,1,0, 1,1,0,0}));
-	TestTrue(TEXT("Lightweight targets use discrete contacts"), Targets.EdgeContacts == TArray<uint32>({0,0}) && Targets.ContinuousContacts == Targets.EdgeContacts);
+	TestTrue(TEXT("Lightweight targets use discrete contacts"), Targets.Groups.Num() == 2 && !Targets.Groups.ContainsByPredicate([](const auto& G) { return G.EdgeContacts != 0 || G.ContinuousContacts != 0; }));
 	// Self collision alone, without the other targets.
 	Owner->bAllowUnsimulatedMeshCollision = false;
 	Hair->CollisionGroups.Empty();
@@ -458,7 +465,7 @@ bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
 	const FChiffonFrame Light = Bindings.Capture(*Mesh, *Owner);
 	TestTrue(TEXT("One opt-in enables shared mesh passes"), Light.bTriangleCollision);
 	TestTrue(TEXT("Only jacket sees itself"), Light.CollisionRules == TArray<uint32>({0,0,0,0, 0,0,1,0}));
-	TestTrue(TEXT("No lightweight card runs edge contacts or CCD, including the opted-in jacket"), Light.EdgeContacts == TArray<uint32>({0,0}) && Light.ContinuousContacts == Light.EdgeContacts);
+	TestTrue(TEXT("No lightweight card runs edge contacts or CCD, including the opted-in jacket"), Light.Groups.Num() == 2 && !Light.Groups.ContainsByPredicate([](const auto& G) { return G.EdgeContacts != 0 || G.ContinuousContacts != 0; }));
 	TestFalse(TEXT("Lightweight Mode turns bend constraints off even when the deformer keeps them"), Light.bBendConstraints);
 	Jacket->bSelfCollision = false;
 	TestFalse(TEXT("Self Collision must also be enabled"), Bindings.Capture(*Mesh, *Owner).bTriangleCollision);
@@ -471,7 +478,7 @@ bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
 	Jacket->CollisionGroups.Add(0);
 	Owner->bLightweightMode = false;
 	const FChiffonFrame Standard = Bindings.Capture(*Mesh, *Owner);
-	TestTrue(TEXT("Standard mode restores per-card edge contacts and CCD"), Standard.EdgeContacts == TArray<uint32>({1,1}) && Standard.ContinuousContacts == Standard.EdgeContacts);
+	TestTrue(TEXT("Standard mode restores per-card edge contacts and CCD"), Standard.Groups.Num() == 2 && !Standard.Groups.ContainsByPredicate([](const auto& G) { return G.EdgeContacts != 1 || G.ContinuousContacts != 1; }));
 	TestTrue(TEXT("Standard mode restores body and other-card rules"), Standard.CollisionRules == TArray<uint32>({1,1,1,0, 1,1,1,0}));
 	TestTrue(TEXT("Standard mode solves bend constraints by default"), Standard.bBendConstraints);
 	Owner->bUseBendConstraints = false;
@@ -498,17 +505,24 @@ bool FChiffonCpuParallelTest::RunTest(const FString& Parameters)
 		}
 
 		FChiffonFrame Pose;
+		Pose.Groups.SetNum(2);
 		Pose.bBendConstraints = false;
 		Pose.Iterations = 3;
 		Pose.MaxStretchIterations = 1;
 		Pose.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
-		Pose.SolverGroups = {FVector4f(0,0,-980,.05f), FVector4f(.9f,0,30,2),
-			FVector4f(0,0,-980,.05f), FVector4f(.7f,0,30,1)};
-		Pose.MotionGroups = {FVector4f(1,0,0,1), FVector4f(1,0,1,1)};
+		Pose.Groups[0].Acceleration = FVector4f(0,0,-980,.05f);
+		Pose.Groups[0].Constraints = FVector4f(.9f,0,30,2);
+		Pose.Groups[1].Acceleration = FVector4f(0,0,-980,.05f);
+		Pose.Groups[1].Constraints = FVector4f(.7f,0,30,1);
+		Pose.Groups[0].Motion = FVector4f(1,0,0,1);
+		Pose.Groups[1].Motion = FVector4f(1,0,1,1);
 		Pose.Capsules = {FVector4f(2,0,-3,1), FVector4f(2,0,-4,0), FVector4f(102,0,-3,1), FVector4f(102,0,-4,0)};
-		Pose.ShapeStiffness = {.6f, .35f};
-		Pose.SkinPositionRanges = {FVector2f(.5f,.1f), FVector2f(.3f,.05f)};
-		Pose.TetherSlack = {.05f, -1.f};
+		Pose.Groups[0].ShapeStiffness = .6f;
+		Pose.Groups[1].ShapeStiffness = .35f;
+		Pose.Groups[0].SkinPositionRange = FVector2f(.5f,.1f);
+		Pose.Groups[1].SkinPositionRange = FVector2f(.3f,.05f);
+		Pose.Groups[0].TetherSlack = .05f;
+		Pose.Groups[1].TetherSlack = -1.f;
 		// Check both immovable anchors and the serial dependency on a partially pinned anchor.
 		for (int32 I = 2 * Side; I < Side * Side; ++I)
 			Data->Tethers[I] = FIntPoint(I % Side, FMath::AsUInt(.5f * (I / Side)));
@@ -585,13 +599,16 @@ bool FChiffonCpuPreviewGrabTest::RunTest(const FString& Parameters)
 		Skin.Influences.Add(65535);
 	}
 	FChiffonFrame Frame;
+	Frame.Groups.SetNum(2);
 	Frame.bBendConstraints = false;
 	Frame.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
-	Frame.SolverGroups = {FVector4f(0,0,0,0), FVector4f(1,0,4,2),
-		FVector4f(0,0,0,0), FVector4f(0,0,0,1)};
-	Frame.MotionGroups.Init(FVector4f(0,0,0,0), 2);
-	Frame.ShapeStiffness.Init(0.f, 2);
-	Frame.TetherSlack.Init(-1.f, 2);
+	Frame.Groups[0].Acceleration = FVector4f(0,0,0,0);
+	Frame.Groups[0].Constraints = FVector4f(1,0,4,2);
+	Frame.Groups[1].Acceleration = FVector4f(0,0,0,0);
+	Frame.Groups[1].Constraints = FVector4f(0,0,0,1);
+	for (auto& Card : Frame.Groups) Card.Motion = FVector4f(0,0,0,0);
+	for (auto& Card : Frame.Groups) Card.ShapeStiffness = 0.f;
+	for (auto& Card : Frame.Groups) Card.TetherSlack = -1.f;
 	TSharedPtr<const FChiffonCpuResult> History;
 	auto Step = [&](float Dt)
 	{
@@ -806,24 +823,24 @@ bool FChiffonWindTest::RunTest(const FString& Parameters)
 	Skirt->Gravity = Hair->Gravity = FVector(0, 0, -100);
 	Hair->WindResponse = 0.5f;
 	FChiffonFrameBindings Bindings;
-	const auto Calm = Bindings.Capture(*Mesh, *Owner).SolverGroups;
+	const auto Calm = Bindings.Capture(*Mesh, *Owner).Groups;
 	const FVector Wind(2, 0, 0);
 	Owner->WindMultiplier = 2.f;
-	const auto Groups = Bindings.Capture(*Mesh, *Owner, Wind).SolverGroups;
-	TestEqual(TEXT("Global and card responses multiply"), Groups[0].X, 400.f);
-	TestEqual(TEXT("Second card gets half the force"), Groups[2].X, 200.f);
-	TestEqual(TEXT("Gravity stays intact"), Groups[0].Z, Calm[0].Z);
-	TestEqual(TEXT("Damping stays intact"), Groups[0].W, Calm[0].W);
+	const auto Groups = Bindings.Capture(*Mesh, *Owner, Wind).Groups;
+	TestEqual(TEXT("Global and card responses multiply"), Groups[0].Acceleration.X, 400.f);
+	TestEqual(TEXT("Second card gets half the force"), Groups[1].Acceleration.X, 200.f);
+	TestEqual(TEXT("Gravity stays intact"), Groups[0].Acceleration.Z, Calm[0].Acceleration.Z);
+	TestEqual(TEXT("Damping stays intact"), Groups[0].Acceleration.W, Calm[0].Acceleration.W);
 	Owner->WindMultiplier = 0;
-	TestTrue(TEXT("Global zero restores still air for all cards"), Bindings.Capture(*Mesh, *Owner, Wind).SolverGroups == Calm);
+	TestTrue(TEXT("Global zero restores still air for all cards"), Bindings.Capture(*Mesh, *Owner, Wind).Groups == Calm);
 	Owner->WindMultiplier = 1;
 	Skirt->WindResponse = 0;
 	Mesh->SetWorldRotation(FRotator(0, 90, 0));
-	const auto Rotated = Bindings.Capture(*Mesh, *Owner, Wind).SolverGroups;
-	TestTrue(TEXT("Zero response ignores wind"), Rotated[0] == Calm[0]);
-	TestTrue(TEXT("World wind follows component axes"), FMath::IsNearlyEqual(Rotated[2].Y, -100.f, 0.001f));
+	const auto Rotated = Bindings.Capture(*Mesh, *Owner, Wind).Groups;
+	TestTrue(TEXT("Zero response ignores wind"), Rotated[0].Acceleration == Calm[0].Acceleration);
+	TestTrue(TEXT("World wind follows component axes"), FMath::IsNearlyEqual(Rotated[1].Acceleration.Y, -100.f, 0.001f));
 	Hair->bEnabled = false;
-	TestEqual(TEXT("Disabled cards receive no wind"), Bindings.Capture(*Mesh, *Owner, Wind).SolverGroups[2].Y, 0.f);
+	TestEqual(TEXT("Disabled cards receive no wind"), Bindings.Capture(*Mesh, *Owner, Wind).Groups[1].Acceleration.Y, 0.f);
 	return !HasAnyErrors();
 }
 
@@ -843,15 +860,28 @@ bool FChiffonInactiveCardsTest::RunTest(const FString& Parameters)
 	Ribbon->bSelfCollision = Ribbon->bEdgeCollision = true;
 	FChiffonFrameBindings Bindings;
 	const FChiffonFrame On = Bindings.Capture(*Mesh, *Owner);
-	TestEqual(TEXT("An enabled card uses its substeps"), On.SolverGroups[3].W, 16.f);
+	TestEqual(TEXT("An enabled card uses its substeps"), On.Groups[1].Constraints.W, 16.f);
 	TestTrue(TEXT("An enabled card collides"), On.bTriangleCollision);
 	Ribbon->bEnabled = false;
 	const FChiffonFrame Off = Bindings.Capture(*Mesh, *Owner);
-	TestEqual(TEXT("Groups keep their indices"), Off.MotionGroups.Num(), 2);
-	TestEqual(TEXT("A card that is off does not raise the substeps"), Off.SolverGroups[3].W, 1.f);
+	TestEqual(TEXT("Groups keep their indices"), Off.Groups.Num(), 2);
+	TestEqual(TEXT("A card that is off does not raise the substeps"), Off.Groups[1].Constraints.W, 1.f);
 	TestFalse(TEXT("A card that is off needs no contact passes, as receiver or as target"), Off.bTriangleCollision);
-	TestFalse(TEXT("A card that is off needs no edge contacts"), Off.EdgeContacts.Contains(1u) || Off.EdgeContacts.Contains(2u));
+	TestFalse(TEXT("A card that is off needs no edge contacts"), Off.HasEdgeContacts());
 	TestEqual(TEXT("Vertices of a card that is off follow the skin until the next cook"), Off.SkinStrength(1, 1.f), 1.f);
+	TestEqual(TEXT("Disabled card keeps tethers off"), Off.Groups[1].TetherSlack, -1.f);
+	TestEqual(TEXT("Disabled card keeps CCD off"), Off.Groups[1].ContinuousContacts, 0u);
+	TestTrue(TEXT("Disabled card has the fixed spring budget"), Off.Groups[1].SpringIterations == FIntPoint(0, 1));
+	FChiffonFrame Changed = Off;
+	TestTrue(TEXT("An unchanged frame can reuse solver results"), ChiffonSameSolverInputs(Off, Changed));
+	Changed.Groups[0].MotionLimits.CollisionFriction += .1f;
+	TestFalse(TEXT("Friction invalidates previous results"), ChiffonSameSolverInputs(Off, Changed));
+	Changed = Off;
+	Changed.Groups[0].TipVariation.X = .25f;
+	TestFalse(TEXT("Tip variation invalidates previous results"), ChiffonSameSolverInputs(Off, Changed));
+	Changed = Off;
+	Changed.Groups[0].SoftLump.X = .5f;
+	TestFalse(TEXT("Whole-body swing invalidates previous results"), ChiffonSameSolverInputs(Off, Changed));
 	Ribbon->bEnabled = true;
 	TestTrue(TEXT("Turning it back on restores its contacts"), Bindings.Capture(*Mesh, *Owner).CollisionRules == On.CollisionRules);
 	return !HasAnyErrors();
@@ -888,7 +918,7 @@ bool FChiffonRecordBenchmark::RunTest(const FString& Parameters)
 	TGuardConsoleVariable<int32> Solver(TEXT("chiffon.SolverMode"), -1, ECVF_SetByConsole);
 	TArray<FVector4f> Final[2][2][2];
 	const bool bPassBreakdown = FParse::Param(FCommandLine::Get(), TEXT("ChiffonPassBreakdown"));
-	// Cloth CCD defaults to on here (an empty list); -ChiffonBenchmarkCCD=0 measures the discrete contacts of the asset default.
+	// Cloth CCD defaults to on for test groups; -ChiffonBenchmarkCCD=0 measures the discrete contacts of the asset default.
 	uint32 CCD = 1;
 	FParse::Value(FCommandLine::Get(), TEXT("ChiffonBenchmarkCCD="), CCD);
 	static const TCHAR* PassNames[ChiffonPassCount] = {
@@ -910,13 +940,23 @@ bool FChiffonRecordBenchmark::RunTest(const FString& Parameters)
 		ENQUEUE_RENDER_COMMAND(ChiffonRecordBenchmark)([&](FRHICommandListImmediate& Cmd)
 		{
 			FChiffonFrame Frame;
+			Frame.Groups.SetNum(2);
 			Frame.Iterations = 4; Frame.bColored = bColored;
-			Frame.SolverGroups = { FVector4f(0, 0, -980, 0.05f), FVector4f(0.9f, 0.2f, 30, 2), FVector4f(0, 0, -980, 0.05f), FVector4f(0.7f, 0, 30, 2) };
-			Frame.MotionGroups = { FVector4f(1, 0, 0, 1), FVector4f(1, 0, 1, 1) };
-			Frame.ShapeStiffness = { 0.6f, 0.35f }; Frame.TetherSlack = { 0.05f, -1.f };
-			Frame.SkinPositionRanges = { FVector2f(0.6f, 0.6f), FVector2f(0.35f, 0.35f) };
-			Frame.Thickness = { 0.2f, 0.2f }; Frame.EdgeContacts = { 0, 0 };
-			if (CCD == 0) Frame.ContinuousContacts = { 0, 0 };
+			Frame.Groups[0].Acceleration = FVector4f(0, 0, -980, 0.05f);
+			Frame.Groups[0].Constraints = FVector4f(0.9f, 0.2f, 30, 2);
+			Frame.Groups[1].Acceleration = FVector4f(0, 0, -980, 0.05f);
+			Frame.Groups[1].Constraints = FVector4f(0.7f, 0, 30, 2);
+			Frame.Groups[0].Motion = FVector4f(1, 0, 0, 1);
+			Frame.Groups[1].Motion = FVector4f(1, 0, 1, 1);
+			Frame.Groups[0].ShapeStiffness = 0.6f;
+			Frame.Groups[1].ShapeStiffness = 0.35f; Frame.Groups[0].TetherSlack = 0.05f;
+			Frame.Groups[1].TetherSlack = -1.f;
+			Frame.Groups[0].SkinPositionRange = FVector2f(0.6f, 0.6f);
+			Frame.Groups[1].SkinPositionRange = FVector2f(0.35f, 0.35f);
+			Frame.Groups[0].Thickness = 0.2f;
+			Frame.Groups[1].Thickness = 0.2f; Frame.Groups[0].EdgeContacts = 0;
+			Frame.Groups[1].EdgeContacts = 0;
+			if (CCD == 0) { Frame.Groups[0].ContinuousContacts = 0; Frame.Groups[1].ContinuousContacts = 0; }
 			Frame.CollisionRules.Init(0, 8);
 			Frame.CollisionRules[1] = bContacts; Frame.CollisionRules[6] = bContacts;
 			Frame.bTriangleCollision = bContacts;
@@ -1044,8 +1084,8 @@ bool FChiffonResetWarmupTest::RunTest(const FString& Parameters)
 			{
 				Frame.WarmupTicks = WarmupTicks; // Ignored until the serial changes.
 				Frame.ResetSerial = Tick >= ResetFrame ? 1u : 0u;
-				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(0, -980, 0, 0.05f);
-				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
+				for (int32 G = 0; G < 2; ++G) Frame.Groups[G].Acceleration = FVector4f(0, -980, 0, 0.05f);
+				for (auto& Card : Frame.Groups) Card.SkinPositionRange = FVector2f::ZeroVector;
 			});
 	};
 	const FOptimizationRun Plain = Run(0), Warm = Run(16);
@@ -1089,13 +1129,17 @@ bool FChiffonCpuResetWarmupTest::RunTest(const FString& Parameters)
 		Skin.Influences.Add(65535);
 	}
 	FChiffonFrame Frame;
+	Frame.Groups.SetNum(2);
 	Frame.bBendConstraints = false;
 	Frame.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
 	// Gravity across the hanging strips (-Y); along them (-Z) they could not move.
-	Frame.SolverGroups = {FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2), FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2)};
-	Frame.MotionGroups.Init(FVector4f(1,0,0,0), 2);
-	Frame.ShapeStiffness.Init(0.f, 2);
-	Frame.TetherSlack.Init(-1.f, 2);
+	Frame.Groups[0].Acceleration = FVector4f(0,-980,0,0.05f);
+	Frame.Groups[0].Constraints = FVector4f(1,0,4,2);
+	Frame.Groups[1].Acceleration = FVector4f(0,-980,0,0.05f);
+	Frame.Groups[1].Constraints = FVector4f(1,0,4,2);
+	for (auto& Card : Frame.Groups) Card.Motion = FVector4f(1,0,0,0);
+	for (auto& Card : Frame.Groups) Card.ShapeStiffness = 0.f;
+	for (auto& Card : Frame.Groups) Card.TetherSlack = -1.f;
 	constexpr float Dt = 1.f / 60.f;
 	constexpr int32 Tip = 7, Pinned = 1;
 	TSharedPtr<const FChiffonCpuResult> History;
@@ -1139,8 +1183,8 @@ bool FChiffonSimulationBlendTest::RunTest(const FString& Parameters)
 			[Blend](int32 Tick, FChiffonFrame& Frame, float&)
 			{
 				Frame.SimulationBlend = Blend(Tick);
-				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(0, -980, 0, 0.05f);
-				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
+				for (int32 G = 0; G < 2; ++G) Frame.Groups[G].Acceleration = FVector4f(0, -980, 0, 0.05f);
+				for (auto& Card : Frame.Groups) Card.SkinPositionRange = FVector2f::ZeroVector;
 			});
 	};
 	const FOptimizationRun Full = Run([](int32) { return 1.f; });
@@ -1188,12 +1232,16 @@ bool FChiffonCpuSimulationBlendTest::RunTest(const FString& Parameters)
 		Skin.Influences.Add(65535);
 	}
 	FChiffonFrame Frame;
+	Frame.Groups.SetNum(2);
 	Frame.bBendConstraints = false;
 	Frame.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
-	Frame.SolverGroups = {FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2), FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2)};
-	Frame.MotionGroups.Init(FVector4f(1,0,0,0), 2);
-	Frame.ShapeStiffness.Init(0.f, 2);
-	Frame.TetherSlack.Init(-1.f, 2);
+	Frame.Groups[0].Acceleration = FVector4f(0,-980,0,0.05f);
+	Frame.Groups[0].Constraints = FVector4f(1,0,4,2);
+	Frame.Groups[1].Acceleration = FVector4f(0,-980,0,0.05f);
+	Frame.Groups[1].Constraints = FVector4f(1,0,4,2);
+	for (auto& Card : Frame.Groups) Card.Motion = FVector4f(1,0,0,0);
+	for (auto& Card : Frame.Groups) Card.ShapeStiffness = 0.f;
+	for (auto& Card : Frame.Groups) Card.TetherSlack = -1.f;
 	constexpr float Dt = 1.f / 60.f;
 	constexpr int32 Tip = 7;
 	TSharedPtr<const FChiffonCpuResult> History;
@@ -1247,12 +1295,16 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> WithSkinNormals(const TS
 FChiffonFrame MakeCpuTestFrame()
 {
 	FChiffonFrame Frame;
+	Frame.Groups.SetNum(2);
 	Frame.bBendConstraints = false;
 	Frame.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
-	Frame.SolverGroups = {FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2), FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2)};
-	Frame.MotionGroups.Init(FVector4f(1,0,0,0), 2);
-	Frame.ShapeStiffness.Init(0.f, 2);
-	Frame.TetherSlack.Init(-1.f, 2);
+	Frame.Groups[0].Acceleration = FVector4f(0,-980,0,0.05f);
+	Frame.Groups[0].Constraints = FVector4f(1,0,4,2);
+	Frame.Groups[1].Acceleration = FVector4f(0,-980,0,0.05f);
+	Frame.Groups[1].Constraints = FVector4f(1,0,4,2);
+	for (auto& Card : Frame.Groups) Card.Motion = FVector4f(1,0,0,0);
+	for (auto& Card : Frame.Groups) Card.ShapeStiffness = 0.f;
+	for (auto& Card : Frame.Groups) Card.TetherSlack = -1.f;
 	return Frame;
 }
 
@@ -1287,7 +1339,7 @@ bool FChiffonRotationInertiaTest::RunTest(const FString& Parameters)
 				const float Angle = bTurn ? Step * FMath::Max(0, Tick - TurnFrom + 1) : 0.f;
 				Frame.Transform = FTransform(FQuat(FVector::UpVector, Angle));
 				Frame.TeleportAngle = TeleportAngle;
-				Frame.GroupMotionLimits.Init(FChiffonGroupMotionLimits{.AngularInertia = Inertia, .MaxAngularSpeedRadPerSec = MaxSpeed}, 2);
+				for (auto& Card : Frame.Groups) Card.MotionLimits = FChiffonGroupMotionLimits{.AngularInertia = Inertia, .MaxAngularSpeedRadPerSec = MaxSpeed};
 			});
 	};
 	const FOptimizationRun Still = Run(1.f, 0.f, 0.f, false), Follow = Run(0.f, 0.f, 0.f, true), Lag = Run(1.f, 0.f, 0.f, true);
@@ -1321,10 +1373,10 @@ bool FChiffonBackstopTest::RunTest(const FString& Parameters)
 		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
 			[=](int32, FChiffonFrame& Frame, float&)
 			{
-				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(0, -980, 0, 0.05f);
-				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
-				Frame.GroupMotionLimits = { FChiffonGroupMotionLimits{.BackstopClearanceCm = Clearance0},
-					FChiffonGroupMotionLimits{.BackstopClearanceCm = Clearance1} };
+				for (int32 G = 0; G < 2; ++G) Frame.Groups[G].Acceleration = FVector4f(0, -980, 0, 0.05f);
+				for (auto& Card : Frame.Groups) Card.SkinPositionRange = FVector2f::ZeroVector;
+				Frame.Groups[0].MotionLimits = FChiffonGroupMotionLimits{.BackstopClearanceCm = Clearance0};
+				Frame.Groups[1].MotionLimits = FChiffonGroupMotionLimits{.BackstopClearanceCm = Clearance1};
 			}, false); // The harness tangent buffer is not a real vertex buffer; the corners would turn the tangent pass on.
 	};
 	const FOptimizationRun Free = Run(-1.f, -1.f), Limited = Run(0.f, 0.f), Mixed = Run(-1.f, 0.f);
@@ -1360,9 +1412,9 @@ bool FChiffonBackstopTest::RunTest(const FString& Parameters)
 		{
 			Dt = 1.f / 120.f;
 			Frame.SimulationBlend = Tick < 4 ? 0.f : 1.f;
-			for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(0, -980, 0, 0.05f);
-			Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
-			Frame.GroupMotionLimits.Init(FChiffonGroupMotionLimits{.BackstopClearanceCm = 0.f}, 2);
+			for (int32 G = 0; G < 2; ++G) Frame.Groups[G].Acceleration = FVector4f(0, -980, 0, 0.05f);
+			for (auto& Card : Frame.Groups) Card.SkinPositionRange = FVector2f::ZeroVector;
+			for (auto& Card : Frame.Groups) Card.MotionLimits = FChiffonGroupMotionLimits{.BackstopClearanceCm = 0.f};
 		}, false);
 	TestTrue(TEXT("Paused and sub-tick frames complete cleanly with backstop and collision"), SubTick.bOK && SubTick.Particles.Num() == 16);
 	return !HasAnyErrors();
@@ -1380,11 +1432,11 @@ bool FChiffonCapsuleFrictionTest::RunTest(const FString& Parameters)
 		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
 			[=](int32, FChiffonFrame& Frame, float&)
 			{
-				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(-400, -980, 0, 0.02f);
-				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
+				for (int32 G = 0; G < 2; ++G) Frame.Groups[G].Acceleration = FVector4f(-400, -980, 0, 0.02f);
+				for (auto& Card : Frame.Groups) Card.SkinPositionRange = FVector2f::ZeroVector;
 				Frame.Capsules = { FVector4f(1, -30, -1, 30), FVector4f(1, -30, -1, 0), FVector4f(101, -30, -1, 30), FVector4f(101, -30, -1, 0) };
-				Frame.GroupMotionLimits.Reset();
-				if (bExtras) Frame.GroupMotionLimits.Init(FChiffonGroupMotionLimits{.CollisionFriction = Friction}, 2);
+				for (auto& Card : Frame.Groups) Card.MotionLimits = {};
+				if (bExtras) for (auto& Card : Frame.Groups) Card.MotionLimits = FChiffonGroupMotionLimits{.CollisionFriction = Friction};
 			});
 	};
 	const FOptimizationRun Plain = Run(0.f, false), Zero = Run(0.f, true), Sticky = Run(1.f, true);
@@ -1427,19 +1479,17 @@ bool FChiffonCpuPhaseATest::RunTest(const FString& Parameters)
 	};
 	auto Extras = [](float Inertia, float MaxSpeed, float Friction, float Clearance, float Radius)
 	{
-		TArray<FChiffonGroupMotionLimits> Out;
-		Out.Init(FChiffonGroupMotionLimits{.AngularInertia = Inertia, .MaxAngularSpeedRadPerSec = MaxSpeed,
-			.CollisionFriction = Friction, .BackstopClearanceCm = Clearance, .BackstopRadiusCm = Radius}, 2);
-		return Out;
+		return FChiffonGroupMotionLimits{.AngularInertia = Inertia, .MaxAngularSpeedRadPerSec = MaxSpeed,
+			.CollisionFriction = Friction, .BackstopClearanceCm = Clearance, .BackstopRadiusCm = Radius};
 	};
 
 	// Backstop: gravity into the surface (-Y). Plane keeps the tip above the skin; a sphere of radius 2 keeps it outside that sphere.
 	{
 		FChiffonFrame Frame = MakeCpuTestFrame();
 		const auto Free = Settle(Frame, 10);
-		Frame.GroupMotionLimits = Extras(0, 0, 0, 0, 0);
+		for (auto& Card : Frame.Groups) Card.MotionLimits = Extras(0, 0, 0, 0, 0);
 		const auto Plane = Settle(Frame, 10);
-		Frame.GroupMotionLimits = Extras(0, 0, 0, 0, 2);
+		for (auto& Card : Frame.Groups) Card.MotionLimits = Extras(0, 0, 0, 0, 2);
 		const auto Sphere = Settle(Frame, 10);
 		if (!TestTrue(TEXT("Valid CPU backstop results"), Free && Plane && Sphere)) return false;
 		const FVector3f Target = Data->RestPositions[Tip];
@@ -1472,12 +1522,13 @@ bool FChiffonCpuPhaseATest::RunTest(const FString& Parameters)
 	// Friction: a big sphere under the strips, gravity into it and to the side (-X).
 	{
 		FChiffonFrame Frame = MakeCpuTestFrame();
-		Frame.SolverGroups[0] = Frame.SolverGroups[2] = FVector4f(-400, -980, 0, 0.02f);
+		Frame.Groups[0].Acceleration = Frame.Groups[1].Acceleration = FVector4f(-400, -980, 0, 0.02f);
 		Frame.Capsules = { FVector4f(0.5f, -100, -1, 100), FVector4f(0.5f, -100, -1, 0), FVector4f(100.5f, -100, -1, 100), FVector4f(100.5f, -100, -1, 0) };
-		Frame.MotionGroups = { FVector4f(1, 0, 0, 1), FVector4f(1, 0, 1, 1) };
+		Frame.Groups[0].Motion = FVector4f(1, 0, 0, 1);
+		Frame.Groups[1].Motion = FVector4f(1, 0, 1, 1);
 		Frame.CapsulePushOutIterations = 2;
 		const auto Slide = Settle(Frame, 20);
-		Frame.GroupMotionLimits = Extras(0, 0, 1, -1, 0);
+		for (auto& Card : Frame.Groups) Card.MotionLimits = Extras(0, 0, 1, -1, 0);
 		const auto Stick = Settle(Frame, 20);
 		if (!TestTrue(TEXT("Valid CPU friction results"), Slide && Stick)) return false;
 		const float SlideX = Data->RestPositions[Tip].X - Slide->Positions[Tip].X, StickX = Data->RestPositions[Tip].X - Stick->Positions[Tip].X;
@@ -1489,10 +1540,10 @@ bool FChiffonCpuPhaseATest::RunTest(const FString& Parameters)
 	// beyond Teleport Angle the solver resets.
 	{
 		FChiffonFrame Frame = MakeCpuTestFrame();
-		Frame.SolverGroups[0] = Frame.SolverGroups[2] = FVector4f(0, 0, 0, 0.05f);
+		Frame.Groups[0].Acceleration = Frame.Groups[1].Acceleration = FVector4f(0, 0, 0, 0.05f);
 		auto Turned = [&](float Inertia, float TeleportAngle)
 		{
-			Frame.GroupMotionLimits = Extras(Inertia, 0, 0, -1, 0);
+			for (auto& Card : Frame.Groups) Card.MotionLimits = Extras(Inertia, 0, 0, -1, 0);
 			Frame.TeleportAngle = TeleportAngle;
 			return Settle(Frame, 4, [&](int32 I) { Frame.Transform = FTransform(FQuat(FVector::UpVector, I == 3 ? 0.02 : 0.0)); });
 		};

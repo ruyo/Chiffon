@@ -1,0 +1,114 @@
+#if CJ_PASS == CJ_PASS_Output // Welded particles -> every render vertex. Unselected vertices retain LBS.
+void WriteOutput(uint I)
+{
+	if (I >= NumVertices) return;
+	int P = Mapping[I]; if (P < 0) return;
+	float3 MorphOffset = HasDisplayMorph ? DisplaySkin[I].xyz - SkinPositions[I].xyz : 0;
+	float RenderStrength = RenderSkinStrength(P, I);
+	if (RenderStrength >= 1)
+	{
+		// Use this render vertex, not its welded representative: even split skin weights match.
+		float3 Skin = SkinPositions[I].xyz + MorphOffset;
+		OutputPositions[I * 3] = Skin.x; OutputPositions[I * 3 + 1] = Skin.y; OutputPositions[I * 3 + 2] = Skin.z;
+		return;
+	}
+	if (HasRenderBindings != 0)
+	{
+		uint3 B=BindingParticles[I].xyz; float4 W=BindingWeights[I];
+		float3 Offset=0, Moves[3];
+		[unroll] for (uint K=0; K<3; ++K)
+		{
+			Moves[K] = lerp(PreviousOffsets[B[K]].xyz,Positions[B[K]].xyz-LastTargets[B[K]].xyz,InterpolationAlpha);
+			Offset += W[K]*Moves[K];
+		}
+		// Remesh: the vertex's detail (its offset from the bound point) turns as its triangle turns away from the skin.
+		float3 Detail = HasBindingOffsets != 0 ? BindingOffsets[I].xyz : 0;
+		if (any(Detail != 0))
+		{
+			float3 SA=LastTargets[B.x].xyz, SB=LastTargets[B.y].xyz, SC=LastTargets[B.z].xyz;
+			float3x3 SkinFrame, SimFrame;
+			if (TriangleFrame(SA,SB,SC,SkinFrame) && TriangleFrame(SA+Moves[0],SB+Moves[1],SC+Moves[2],SimFrame))
+				Offset += mul(Detail, SimFrame) - mul(Detail, SkinFrame);
+		}
+		float3 Center=SkinPositions[I].xyz;
+		float Limit=W.w*GroupParams(P).z;
+		Offset*=min(1.,Limit/max(length(Offset),1.e-8));
+		float3 X=Center+Offset;
+		if (ResetState==0 && Limit>0)
+		{
+			float3 Contact=PushCapsules(P,X,Center,1.0);
+			float Compliance=PoseCompliance(RenderStrength), Dt=FrameStep/GroupParams(P).w;
+			X=lerp(X,Contact,Compliance/(Compliance+Dt*Dt));
+			float3 D=X-Center; X=Center+D*min(1.,Limit/max(length(D),1.e-8));
+		}
+		X = lerp(Center, X, SimulationBlend);
+		X += MorphOffset;
+		OutputPositions[I*3]=X.x; OutputPositions[I*3+1]=X.y; OutputPositions[I*3+2]=X.z;
+		return;
+	}
+	// Split render vertices approach their own skin target continuously as the skin spring approaches 1.
+	float3 Center = lerp(Targets[P].xyz, SkinPositions[I].xyz, RenderStrength);
+	// Interpolate the offset from the skin between the previous and latest fixed ticks, then
+	// apply it to this frame's skin so pinned regions track the animation at render rate.
+	float3 Offset = lerp(PreviousOffsets[P].xyz, Positions[P].xyz - LastTargets[P].xyz, InterpolationAlpha);
+	float3 X = ClampToPin(P, Center + Offset, Center);
+	if (ResetState == 0 && InvMass(P) > 0)
+	{
+		float3 Contact = ClampToPin(P, PushCapsules(P, X, Center, 1.0), Center);
+		// Match the solver's pose spring response: render-only capsule projection must
+		// not undo a near-rigid pose constraint and create a discontinuity at skin strength 1.
+		float Compliance = PoseCompliance(RenderStrength);
+		float Dt = FrameStep / GroupParams(P).w;
+		X = lerp(X, Contact, Compliance / (Compliance + Dt * Dt));
+	}
+	X = lerp(SkinPositions[I].xyz, X, SimulationBlend);
+	X += MorphOffset;
+	OutputPositions[I * 3] = X.x; OutputPositions[I * 3 + 1] = X.y; OutputPositions[I * 3 + 2] = X.z;
+}
+#endif
+
+#if CJ_PASS == CJ_PASS_Tangents // Normals gather over welded vertices (smooth across UV seams); tangents stay per render vertex (UV-dependent).
+void RebuildTangents(uint I)
+{
+	if (I >= NumVertices || Mapping[I] < 0) return;
+	if (RenderSkinStrength(Mapping[I], I) >= 1) return; // Keep the original skinned normals and tangents too.
+	float3 X = RenderPosition(I), N = 0, T = 0;
+	float4 OldN = SourceTangents[2*I+1], OldT = SourceTangents[2*I];
+	int2 Welded = MemberRanges[NormalMapping[I]];
+	for (int M=0; M<Welded.y; ++M)
+	{
+		uint V = Members[Welded.x+M];
+		float3 MemberN = SourceTangents[2*V+1].xyz;
+		// Welded vertices whose skinned normals disagree are a hard edge in the source mesh: keep them split.
+		if (V != I && dot(MemberN, OldN.xyz) < CHIFFON_NORMAL_MERGE_COSINE) continue;
+		float3 XV = RenderPosition(V);
+		int2 Range = CornerRanges[V];
+		for (int K=0; K<Range.y; ++K)
+		{
+			int2 Pair = Corners[Range.x+K];
+			float3 E1=RenderPosition(Pair.x)-XV, E2=RenderPosition(Pair.y)-XV;
+			float3 RestN=cross(SkinPositions[Pair.x].xyz-SkinPositions[V].xyz,SkinPositions[Pair.y].xyz-SkinPositions[V].xyz);
+			N += cross(E1,E2) * (dot(RestN, MemberN)<0 ? -1 : 1);
+			if (V != I) continue;
+			float2 D1=UV[Pair.x]-UV[I], D2=UV[Pair.y]-UV[I];
+			float Det=D1.x*D2.y-D2.x*D1.y;
+			if(abs(Det)>1.e-10) T += (E1*D2.y-E2*D1.y)/Det;
+		}
+	}
+	N=dot(N,N)>1.e-12 ? normalize(N) : OldN.xyz;
+	T-=N*dot(N,T);
+	if(dot(T,T)<1.e-12) T=OldT.xyz-N*dot(N,OldT.xyz);
+	if(dot(T,T)<1.e-12) T=cross(N,abs(N.z)<0.9 ? float3(0,0,1) : float3(1,0,0));
+	if (SimulationBlend < 1)
+	{
+		// Partly simulated: turn from the mesh's own skinned frame, so a blend of 0 keeps its authored normals exactly.
+		float3 BlendN = lerp(OldN.xyz, N, SimulationBlend);
+		N = dot(BlendN,BlendN)>1.e-12 ? normalize(BlendN) : OldN.xyz;
+		T = lerp(OldT.xyz, normalize(T), SimulationBlend);
+		T -= N*dot(N,T);
+		if(dot(T,T)<1.e-12) T=cross(N,abs(N.z)<0.9 ? float3(0,0,1) : float3(1,0,0));
+	}
+	OutputTangents[2*I]=float4(normalize(T),OldT.w);
+	OutputTangents[2*I+1]=float4(N,OldN.w);
+}
+#endif

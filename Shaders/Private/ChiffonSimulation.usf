@@ -81,12 +81,10 @@ RWStructuredBuffer<float4> CandidateQueries;
 RWStructuredBuffer<uint> ContactTotals;
 float MaxThickness;
 float HashPad;
-StructuredBuffer<float> Thickness;
-StructuredBuffer<uint> EdgeContacts;
+#include "/Plugin/Chiffon/Private/ChiffonGroups.ush"
 StructuredBuffer<uint> EdgeQueryFlags;
 // Edge contacts of group G: 1 every edge queries, 2 only border and fold edges (Flagged).
-bool EdgeQueries(uint G, bool Flagged) { return EdgeContacts[G]==1 || (EdgeContacts[G]==2 && Flagged); }
-StructuredBuffer<uint> ContinuousContacts;
+bool EdgeQueries(uint G, bool Flagged) { return GroupData[G].EdgeContacts==1 || (GroupData[G].EdgeContacts==2 && Flagged); }
 StructuredBuffer<uint> CollisionRules;
 StructuredBuffer<uint4> Faces;
 StructuredBuffer<uint> FaceEdges;
@@ -120,27 +118,19 @@ uint HasSoftContacts;
 uint UseGroupBounds;
 StructuredBuffer<uint> GroupBoundsIn;
 RWStructuredBuffer<uint> GroupBoundsOut;
-StructuredBuffer<float> CapsuleMargins;
-StructuredBuffer<float> TetherSlack;
-StructuredBuffer<float4> Springs; // local edge stiffness, skin spring at mask 0 and 1, packed iteration counts
 float FrameStep;
 float FirstVelocityScale;
 float3 ComponentDelta;
-// Part of this frame's component turn applied by this tick (InertiaShift); GroupExtras holds each group's whole-frame turn.
+// Part of this frame's component turn applied by this tick (InertiaShift); TurnFriction.xyz holds each group's whole-frame turn.
 float RotationFraction;
-// Two per group: (frame turn as a rotation vector in component space, already scaled by Rotation Inertia; friction),
-// (backstop clearance at mask 1, negative = off; backstop sphere radius, 0 = plane; unused; unused).
-StructuredBuffer<float4> GroupExtras;
 // Per render vertex: +1 or -1, so the sum of its triangles' cross products points along the mesh normal.
 StructuredBuffer<float> NormalSigns;
 StructuredBuffer<float4> Capsules;
 StructuredBuffer<float4> PreviousCapsules;
 RWStructuredBuffer<float4> FrameSkin;
-StructuredBuffer<float4> MotionGroups;
 StructuredBuffer<uint4> Meta;
 StructuredBuffer<int> Mapping;
 StructuredBuffer<FConstraint> Constraints;
-StructuredBuffer<float4> Groups;
 StructuredBuffer<uint2> ShapeRanges;
 StructuredBuffer<uint4> Ranges;
 StructuredBuffer<uint> Adjacency;
@@ -158,7 +148,7 @@ RWStructuredBuffer<float4> ShapeLambdas;
 RWStructuredBuffer<float4> Corrections;
 RWBuffer<float> OutputPositions;
 
-float4 GroupParams(uint P) { return Groups[Meta[P].y * 2 + 1]; }
+float4 GroupParams(uint P) { return GroupData[Meta[P].y].Constraints; }
 // A particle's skin target. A remeshed particle lies on a source triangle and blends its three render vertices.
 float4 ParticleSkin(uint P)
 {
@@ -194,13 +184,12 @@ float3 ParticleSkinNormal(uint P)
 	return SafeUnit(N);
 }
 uint HasTipVariation;
-StructuredBuffer<float4> VariationGroups;
 RWStructuredBuffer<float> OutTipStrength;
 StructuredBuffer<float> TipStrength;
 
 float SkinStrengthAtMask(uint P, float Weight)
 {
-	float2 Range = Springs[Meta[P].y].yz;
+	float2 Range = GroupData[Meta[P].y].Springs.yz;
 	if (HasTipVariation != 0) Range.y = TipStrength[P];
 	return lerp(Range.x, Range.y, saturate(Weight));
 }
@@ -211,27 +200,14 @@ float RenderSkinStrength(uint P, uint V)
 }
 bool SolveSkinSpring(uint P)
 {
-	return SpringIteration < ((uint)Springs[Meta[P].y].w >> 8) && SkinStrength(P) > 0;
+	return SpringIteration < ((uint)GroupData[Meta[P].y].Springs.w >> 8) && SkinStrength(P) > 0;
 }
 bool FollowsSkin(uint P) { return SkinStrength(P) >= 1; }
 float PinRadius(uint P) { return Mask(P) * GroupParams(P).z; }
 float InvMass(uint P) { return Mask(P) > 0 && GroupParams(P).z > 0 && !FollowsSkin(P) ? 1 : 0; }
 bool Active(uint P) { return Substep < (uint)GroupParams(P).w; }
-// Reserve most of the control range for flexible motion. Recover full stiffness
-// smoothly near 1, without changing damping, motion limits or the exact endpoint.
-float ShapeStiffnessScale(float Shape)
-{
-	float Shape2 = Shape * Shape;
-	float Shape4 = Shape2 * Shape2;
-	float Shape8 = Shape4 * Shape4;
-	return 0.0625 + 0.9375 * Shape8 * Shape8;
-}
-float PoseCompliance(float Shape)
-{
-	float Shape2 = Shape * Shape;
-	float Shape4 = Shape2 * Shape2;
-	return (1 - Shape) * (1 - Shape) / max(1000.0 * Shape4 * Shape4 * ShapeStiffnessScale(Shape), 1.e-12);
-}
+#include "/Plugin/Chiffon/Private/ChiffonSolverMath.ush"
+
 // Skin pose at the start of the current tick: the last tick's end pose, or a point inside this frame.
 float3 TickStartTarget(uint P)
 {
@@ -250,7 +226,6 @@ float3 SkinAnchorAt(uint P, float SubFrac)
 //  4: region center one substep earlier (xyz), that substep's length (w)
 #define SOFT_LUMP_STRIDE 5
 uint HasSoftLump;
-StructuredBuffer<float4> SoftLumps;
 StructuredBuffer<uint> SoftGroupParticles;
 StructuredBuffer<uint2> SoftGroupRanges;
 RWStructuredBuffer<float4> SoftLumpState;
@@ -279,11 +254,11 @@ float3 ClampToPin(uint P, float3 X, float3 Center)
 	float Length = length(Delta);
 	return Center + Delta * min(1.0, Radius / max(Length, 1.e-8));
 }
-// Two float4 elements per group, packed by FChiffonSolverRecorder::BindFrame.
-float3 GroupTurn(uint G) { return GroupExtras[2 * G].xyz * RotationFraction; }
-float GroupFriction(uint G) { return GroupExtras[2 * G].w; }
-float GroupBackstopClearance(uint G) { return GroupExtras[2 * G + 1].x; }
-float GroupBackstopRadius(uint G) { return GroupExtras[2 * G + 1].y; }
+// Rotation, friction and backstop values come from the frame upload in UploadGroups.
+float3 GroupTurn(uint G) { return GroupData[G].TurnFriction.xyz * RotationFraction; }
+float GroupFriction(uint G) { return GroupData[G].TurnFriction.w; }
+float GroupBackstopClearance(uint G) { return GroupData[G].Backstop.x; }
+float GroupBackstopRadius(uint G) { return GroupData[G].Backstop.y; }
 // Pack a unit skin normal into Targets[].w using two 14-bit octahedral coordinates under a fixed 0x20000000
 // tag so the bit pattern is always a normal finite float (never NaN, Inf or denormal) and 0 means "no normal".
 float PackSkinNormal(float3 N)
@@ -316,25 +291,12 @@ float3 ProjectBackstop(uint P, float3 X, float3 Center)
 	float3 N;
 	if (!UnpackSkinNormal(Targets[P].w, N)) return X;
 	float Clearance = Mask(P) * BackstopClearance;
-	if (BackstopRadius <= 0) return X + max(0, -Clearance - dot(X - Center, N)) * N;
-	float3 SphereCenter = Center - (BackstopRadius + Clearance) * N;
-	float3 D = X - SphereCenter;
-	float L = length(D);
-	return L < BackstopRadius ? SphereCenter + BackstopRadius * (L > 1.e-6 ? D / L : N) : X;
+	return BackstopPosition(X, Center, N, Clearance, BackstopRadius);
 }
 // The solver's limits around the skin target: the backstop, then Max Swing Distance.
 float3 ProjectPin(uint P, float3 X, float3 Center)
 {
 	return ClampToPin(P, ProjectBackstop(P, X, Center), Center);
-}
-// Coulomb friction at position level: remove up to Mu x Depth of the tangential move since the substep began,
-// measured against the surface's own move (Carried). Depth is how far the contact pushed out along N.
-float3 ApplyFriction(float3 X, float3 Start, float3 Carried, float3 N, float Depth, float Mu)
-{
-	float3 Relative = (X - Start) - Carried;
-	float3 Tangent = Relative - dot(Relative, N) * N;
-	float L = length(Tangent);
-	return L > 1.e-8 ? X - Tangent * min(1.0, Mu * Depth / L) : X;
 }
 float SubstepStartTime(uint P) { return lerp(TickStartFrac, TickEndFrac, float(Substep) / GroupParams(P).w); }
 // Rodrigues: V turned by the rotation vector R (axis x angle in radians).
@@ -371,7 +333,7 @@ float3 FusedInput(uint P)
 #endif
 float3 ApplyTether(uint P, float3 X)
 {
-	float Slack = TetherSlack[Meta[P].y];
+	float Slack = GroupData[Meta[P].y].Backstop.w;
 	int2 Tether = Tethers[P];
 	if (Slack < 0 || Tether.x < 0) return X;
 	uint A = uint(Tether.x);
@@ -388,15 +350,15 @@ float3 ApplyTether(uint P, float3 X)
 }
 
 // Time = 0 previous frame, 1 this frame: capsules are interpolated to the substep being solved.
-float ContactMargin(uint P) { return min(CapsuleMargins[Meta[P].y],0.25*PinDistances[P]); }
+float ContactMargin(uint P) { return min(GroupData[Meta[P].y].Backstop.z,0.25*PinDistances[P]); }
 float3 ProjectCapsules(uint P, float3 X, float3 AnchorPosition, float Time)
 {
-	float4 Motion = MotionGroups[Meta[P].y];
+	float4 Motion = GroupData[Meta[P].y].Motion;
 	for (uint J = 0; J < uint(Motion.w); ++J)
 	{
 		uint Index = (uint(Motion.z) + J) * 2;
 		float4 A = lerp(PreviousCapsules[Index], Capsules[Index], Time);
-		A.w=max(0,A.w-CapsuleMargins[Meta[P].y]+ContactMargin(P));
+		A.w=max(0,A.w-GroupData[Meta[P].y].Backstop.z+ContactMargin(P));
 		float3 Axis = lerp(PreviousCapsules[Index + 1].xyz, Capsules[Index + 1].xyz, Time) - A.xyz;
 		float T = saturate(dot(X - A.xyz, Axis) / max(dot(Axis, Axis), 1.e-10));
 		float3 Delta = X - (A.xyz + T * Axis);
@@ -543,133 +505,8 @@ float3 GatherStrainPosition(uint Particle, float3 Source, float3 Sum, float Coun
 }
 #endif
 
-#if CJ_PASS == CJ_PASS_TriangleContact || (CJ_PASS == CJ_PASS_ParticleFinish && CJ_FUSE_CONTACTS)
-// Particle against skinned triangles, and cloth triangles while chiffon.ClothContacts is 0 (cloth contacts
-// otherwise use the XPBD contact passes). Reads only this particle and the hashed faces.
-float3 TriangleContactPosition(uint I, float3 InputX)
-{
-	uint G=Meta[I].y;
-	float Radius=Thickness[G], Best=0;
-	uint Source=0, BestFace=0;
-	float3 X=InputX, Correction=0;
-	uint Levels = ~Heads[HashMask+1];
-#if CJ_CANDIDATE_CACHE
-	// Keep a conservative neighborhood, not just currently touching faces.
-	// Faces stay at their hashed positions for the whole substep (the cache runs only
-	// without cloth contacts, so RefreshFaces never moves them); the query may move half
-	// the margin before it rebuilds.
-	bool SameCells = ContactIteration != 0;
-	uint CachedCount = 0;
-	if (SameCells)
-	{
-		float4 Query = CandidateQueries[I];
-		CachedCount = asuint(Query.w);
-		SameCells = all(abs(X - Query.xyz) <= CandidateMargin * 0.5);
-		for (uint CheckLevels = Levels; CheckLevels != 0; CheckLevels &= CheckLevels - 1)
-		{
-			float CellSize = 1. * (1u << firstbitlow(CheckLevels));
-			SameCells = SameCells && all(int3(floor(X / CellSize)) == int3(floor(Query.xyz / CellSize)));
-		}
-	}
-	bool ReadCache = SameCells && CachedCount <= CandidateCapacity;
-	bool WriteCache = !SameCells;
-	uint CacheCursor = 0, Written = 0;
-	if (CountContacts)
-	{
-		if (ReadCache) InterlockedAdd(ContactTotals[4], 1);
-		else if (WriteCache) InterlockedAdd(ContactTotals[5], 1);
-		else InterlockedAdd(ContactTotals[6], 1);
-		if (!SameCells && ContactIteration != 0) InterlockedAdd(ContactTotals[9], 1);
-		if (SameCells && CachedCount > CandidateCapacity) InterlockedAdd(ContactTotals[10], 1);
-	}
-#endif
-	uint Node = 0xffffffffu;
-	while (true)
-	{
-		uint Face;
-#if CJ_CANDIDATE_CACHE
-		if (ReadCache)
-		{
-			if (CacheCursor >= CachedCount) break;
-			Face = CandidateFaces[(CacheCursor++) * NumParticles + I];
-		}
-		else
-#endif
-		{
-			while (Node == 0xffffffffu && Levels != 0)
-			{
-				uint L = firstbitlow(Levels); Levels &= Levels - 1;
-				Node = Heads[CellHash(int3(floor(X / (1. * (1u << L)))), L)];
-			}
-			if (Node == 0xffffffffu) break;
-#if CJ_PASS == CJ_PASS_ParticleFinish || CJ_CANDIDATE_CACHE
-			// Both run only without stable cloth contacts, so the hash always has the 2x2x2 layout (and the UAV budget is full).
-			Face = Node >> 3;
-#else
-			Face = HashNodeFace(Node, HashSlotShift == 3 ? int4(0,0,0,0) : HashCells[Node]);
-#endif
-			Node = Links[Node];
-#if CJ_CANDIDATE_CACHE
-			if (CountContacts) InterlockedAdd(ContactTotals[7], 1);
-#endif
-		}
-		uint4 F = Faces[Face];
-		if (StableContacts != 0 && ClothFace(F)) continue;
-#if CJ_CANDIDATE_CACHE
-		if (!ReadCache)
-#endif
-		{
-			if (!CollisionRules[G*(GroupCount+2)+F.w] || (F.x<NumVertices && (Mapping[F.x]==int(I) || Mapping[F.y]==int(I) || Mapping[F.z]==int(I)))) continue;
-#if CJ_CANDIDATE_CACHE
-			if (WriteCache)
-			{
-				// The reference face box stays fixed for this substep. Faces and the
-				// query may each move half the margin; anything farther cannot contact.
-				float Reach = Radius + CandidateMargin;
-				bool Near = all(X >= CandidateBounds[2 * Face].xyz - Reach) && all(X <= CandidateBounds[2 * Face + 1].xyz + Reach);
-				if (Near)
-				{
-					if (Written < CandidateCapacity) CandidateFaces[Written * NumParticles + I] = Face;
-					++Written; // Preserve duplicates and traversal order; never truncate on overflow.
-				}
-			}
-#endif
-		}
-		float3 A=FacePositions[3*Face].xyz,B=FacePositions[3*Face+1].xyz,C=FacePositions[3*Face+2].xyz;
-		if(any(X < min(A,min(B,C))-Radius) || any(X > max(A,max(B,C))+Radius)) continue;
-		float3 Q=ClosestTriangle(X,A,B,C);
-		float3 Delta=X-Q;
-		float D=length(Delta);
-		if(D>=Radius || Radius-D<=Best) continue;
-		float3 Ref=ParticleSkin(I).xyz;
-		float3 RestOffset=F.x>=NumVertices ? Ref-ClosestTriangle(Ref,A,B,C) : Ref-ClosestTriangle(Ref,SkinPositions[F.x].xyz,SkinPositions[F.y].xyz,SkinPositions[F.z].xyz);
-		if (F.w==G+1)
-		{
-			float3 Rest=RestPositions[I];
-			float3 Sep=Rest-ClosestTriangle(Rest,RestPositions[Mapping[F.x]],RestPositions[Mapping[F.y]],RestPositions[Mapping[F.z]]);
-			if(dot(Sep,Sep)<Radius*Radius) continue;
-		}
-		float3 Dir=D>1.e-6 ? Delta/D : RestOffset/max(length(RestOffset),1.e-6);
-		if(dot(Dir,RestOffset)<0) Dir=-Dir;
-		Source=F.x>=NumVertices ? 3 : (F.w==0 ? 0 : (F.w==G+1 ? 2 : 1));
-		Best=Radius-D; Correction=(Q+Dir*Radius)-X; BestFace=Face;
-	}
-#if CJ_CANDIDATE_CACHE
-	if (WriteCache) CandidateQueries[I] = float4(X, asfloat(min(Written, CandidateCapacity + 1)));
-#endif
-	if(CountContacts && Best>0) InterlockedAdd(ContactTotals[Source],1);
-	float Mu=GroupFriction(G), Depth=length(Correction);
-	if (Best>0 && Mu>0 && Depth>1.e-6)
-	{
-		// Skinned faces stay put within a tick; cloth faces (without stable contacts) move with their particles.
-		float3 Carried=0;
-		[unroll] for (uint K=0; K<3; ++K) Carried+=FacePositions[3*BestFace+K].xyz-FacePrevious[3*BestFace+K].xyz;
-		return ProjectPin(I,ApplyFriction(X+Correction,PreviousPositions[I].xyz,Carried/3,Correction/Depth,Depth,Mu),Anchor(I));
-	}
-	return ProjectPin(I,X+Correction,Anchor(I));
-}
-#endif
-
+#include "/Plugin/Chiffon/Private/ChiffonTriangleContacts.ush"
+#include "/Plugin/Chiffon/Private/ChiffonOutput.ush"
 #include "/Plugin/Chiffon/Private/ChiffonSoftBody.ush"
 
 #if CJ_PASS == CJ_PASS_SoftLump
@@ -780,7 +617,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	uint P = SoftParticles[I];
 	if (!Active(P)) return;
 	// Sweep zero projects the interior pin even for cards with volume correction disabled.
-	if (LocalVolumeIteration > 0 && LocalVolumeIteration >= (uint)SoftMaterials[2 * Meta[P].y + 1].y) return;
+	if (LocalVolumeIteration > 0 && LocalVolumeIteration >= (uint)GroupData[Meta[P].y].SoftVolume.y) return;
 	float Fraction = asfloat(SoftSafeFraction[P]);
 	float3 Base = Anchor(P);
 	float3 Mid = Base + BackingOffset(P) * .5;
@@ -795,7 +632,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (I >= RangeCount) return;
 	uint P = SoftParticles[I];
 	if (InvMass(P) == 0) return;
-	float3 Shift = ComponentDelta * MotionGroups[Meta[P].y].x;
+	float3 Shift = ComponentDelta * GroupData[Meta[P].y].Motion.x;
 	float3 Turn = GroupTurn(Meta[P].y);
 	SoftInterior[P].xyz = RotateByVector(SoftInterior[P].xyz, Turn) - Shift;
 	SoftPrevious[P].xyz = RotateByVector(SoftPrevious[P].xyz, Turn) - Shift;
@@ -810,7 +647,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (I >= RangeCount) return;
 	uint LumpGroup = I / CHIFFON_THREAD_GROUP_SIZE;
 	uint2 LumpRange = SoftGroupRanges[LumpGroup];
-	if (LumpRange.y == 0 || Substep >= (uint)Groups[LumpGroup * 2 + 1].w) return;
+	if (LumpRange.y == 0 || Substep >= (uint)GroupData[LumpGroup].Constraints.w) return;
 	float4 CenterSum = 0;
 	float3 Deviation = 0;
 	for (uint K = GroupIndex; K < LumpRange.y; K += CHIFFON_THREAD_GROUP_SIZE)
@@ -841,21 +678,20 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (I >= RangeCount) return;
 	uint Base = SOFT_LUMP_STRIDE * I;
 	if (SoftLumpState[Base + 2].w == 0) return;
-	float3 Shift = ComponentDelta * MotionGroups[I].x;
+	float3 Shift = ComponentDelta * GroupData[I].Motion.x;
 	float3 Turn = GroupTurn(I);
 	SoftLumpState[Base].xyz = RotateByVector(SoftLumpState[Base].xyz, Turn) - Shift;
 	SoftLumpState[Base + 1].xyz = RotateByVector(SoftLumpState[Base + 1].xyz, Turn) - Shift;
 #elif CJ_PASS == CJ_PASS_TipVariation // Sample the free-tip skin spring in reference-mesh space.
 	if (I >= NumParticles) return;
 	uint Group = Meta[I].y;
-	float4 V = VariationGroups[Group];
-	float2 Range = Springs[Group].yz;
+	float4 V = GroupData[Group].TipVariation;
+	float2 Range = GroupData[Group].Springs.yz;
 	float Tip = Range.y;
 	if (V.x > 0)
 	{
 		float3 P = RestPositions[I] * V.y;
-		float Wave = .6 * sin(6.2831853 * (dot(P, float3(.8,.48,.36)) + V.z))
-			+ .4 * sin(6.2831853 * (dot(P, float3(-.36,.8,-.48)) + V.w + .23));
+		float Wave = TipVariationWave(P, V.zw);
 		Tip = clamp(Tip + V.x * Wave, 0, Range.x);
 	}
 	OutTipStrength[I] = Tip;
@@ -876,13 +712,13 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 #endif
 	if (I >= NumParticles || !Active(I)) return;
 	ShapeLambdas[NumConstraints + I] = 0; // Pose spring multiplier, reset once per substep.
-	float4 G = Groups[Meta[I].y * 2];
+	float4 G = GroupData[Meta[I].y].Acceleration;
 	float Dt = FrameStep / GroupParams(I).w;
 	float3 X = Positions[I].xyz;
 	float VelocityScale = TickIndex == 0 && Substep == 0 ? FirstVelocityScale : 1.0;
 	float3 Next = InvMass(I) == 0 ? Anchor(I) : X + (X - PreviousPositions[I].xyz) * VelocityScale * pow(saturate(1 - G.w), Dt * 60) + G.xyz * Dt * Dt;
 	// Shape is solved between neighboring particles below; free tips keep their inertia.
-	float Limit = MotionGroups[Meta[I].y].y * Dt;
+	float Limit = GroupData[Meta[I].y].Motion.y * Dt;
 	if (InvMass(I) > 0 && Limit > 0)
 	{
 		float3 Step = Next - X;
@@ -961,7 +797,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	FConstraint C = Constraints[CI];
 	if (C.Rest.y > 0 || !Active(C.Indices.x)) return;
 	uint A = C.Indices.x, B = C.Indices.y;
-	float4 Spring = Springs[Meta[A].y];
+	float4 Spring = GroupData[Meta[A].y].Springs;
 	if (SpringIteration >= ((uint)Spring.w & 255u)) return;
 	float Shape = Spring.x;
 	float WA = InvMass(A), WB = InvMass(B);
@@ -974,10 +810,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	// piece may translate within its pin radius even with fully stiff local edges.
 	TargetEdge *= C.Rest.x / TargetLength;
 	float Dt = FrameStep / GroupParams(A).w;
-	float Shape2 = Shape * Shape;
-	float Shape4 = Shape2 * Shape2;
-	// Keep the soft/middle response, then harden smoothly toward a rigid edge vector.
-	float Compliance = (1 - Shape4 * Shape4) / max(100000.0 * Shape2 * ShapeStiffnessScale(Shape), 1.e-8);
+	float Compliance = ShapeCompliance(Shape);
 	float Alpha = Compliance / (Dt * Dt);
 	float3 Value = Positions[A].xyz - Positions[B].xyz - TargetEdge;
 	float3 DLambda = (-Value - Alpha * ShapeLambdas[CI].xyz) / (WA + WB + Alpha);
@@ -1009,7 +842,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	uint4 R = Ranges[RangeStart + I];
 	float3 Sum = 0;
 	float TotalWeight = 0;
-	float W = InvMass(I), Slack = TetherSlack[Meta[I].y];
+	float W = InvMass(I), Slack = GroupData[Meta[I].y].Backstop.w;
 	if (Active(I) && W > 0 && Slack >= 0)
 	for (uint K = 0; K < R.w; ++K)
 	{
@@ -1057,7 +890,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		uint Pair = Adjacency[R.z + K * 2];
 		uint Other = Pair / 2, Corner = Pair % 2;
 		uint A = Corner == 0 ? I : Other;
-		float Slack = TetherSlack[Meta[A].y];
+		float Slack = GroupData[Meta[A].y].Backstop.w;
 		if (!Active(A) || Slack < 0) continue;
 		float3 Edge = Corner == 0 ? Source.xyz - StrainPositions[Other].xyz : StrainPositions[Other].xyz - Source.xyz;
 		float3 Delta;
@@ -1122,70 +955,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (InvMass(I) > 0) X = TriangleContactPosition(I, X);
 #endif
 	Positions[I] = float4(X, 1);
-#elif CJ_PASS == CJ_PASS_Output // Welded particles -> every render vertex. Unselected vertices retain LBS.
-	if (I >= NumVertices) return;
-	int P = Mapping[I]; if (P < 0) return;
-	float3 MorphOffset = HasDisplayMorph ? DisplaySkin[I].xyz - SkinPositions[I].xyz : 0;
-	float RenderStrength = RenderSkinStrength(P, I);
-	if (RenderStrength >= 1)
-	{
-		// Use this render vertex, not its welded representative: even split skin weights match.
-		float3 Skin = SkinPositions[I].xyz + MorphOffset;
-		OutputPositions[I * 3] = Skin.x; OutputPositions[I * 3 + 1] = Skin.y; OutputPositions[I * 3 + 2] = Skin.z;
-		return;
-	}
-	if (HasRenderBindings != 0)
-	{
-		uint3 B=BindingParticles[I].xyz; float4 W=BindingWeights[I];
-		float3 Offset=0, Moves[3];
-		[unroll] for (uint K=0; K<3; ++K)
-		{
-			Moves[K] = lerp(PreviousOffsets[B[K]].xyz,Positions[B[K]].xyz-LastTargets[B[K]].xyz,InterpolationAlpha);
-			Offset += W[K]*Moves[K];
-		}
-		// Remesh: the vertex's detail (its offset from the bound point) turns as its triangle turns away from the skin.
-		float3 Detail = HasBindingOffsets != 0 ? BindingOffsets[I].xyz : 0;
-		if (any(Detail != 0))
-		{
-			float3 SA=LastTargets[B.x].xyz, SB=LastTargets[B.y].xyz, SC=LastTargets[B.z].xyz;
-			float3x3 SkinFrame, SimFrame;
-			if (TriangleFrame(SA,SB,SC,SkinFrame) && TriangleFrame(SA+Moves[0],SB+Moves[1],SC+Moves[2],SimFrame))
-				Offset += mul(Detail, SimFrame) - mul(Detail, SkinFrame);
-		}
-		float3 Center=SkinPositions[I].xyz;
-		float Limit=W.w*GroupParams(P).z;
-		Offset*=min(1.,Limit/max(length(Offset),1.e-8));
-		float3 X=Center+Offset;
-		if (ResetState==0 && Limit>0)
-		{
-			float3 Contact=PushCapsules(P,X,Center,1.0);
-			float Compliance=PoseCompliance(RenderStrength), Dt=FrameStep/GroupParams(P).w;
-			X=lerp(X,Contact,Compliance/(Compliance+Dt*Dt));
-			float3 D=X-Center; X=Center+D*min(1.,Limit/max(length(D),1.e-8));
-		}
-		X = lerp(Center, X, SimulationBlend);
-		X += MorphOffset;
-		OutputPositions[I*3]=X.x; OutputPositions[I*3+1]=X.y; OutputPositions[I*3+2]=X.z;
-		return;
-	}
-	// Split render vertices approach their own skin target continuously as the skin spring approaches 1.
-	float3 Center = lerp(Targets[P].xyz, SkinPositions[I].xyz, RenderStrength);
-	// Interpolate the offset from the skin between the previous and latest fixed ticks, then
-	// apply it to this frame's skin so pinned regions track the animation at render rate.
-	float3 Offset = lerp(PreviousOffsets[P].xyz, Positions[P].xyz - LastTargets[P].xyz, InterpolationAlpha);
-	float3 X = ClampToPin(P, Center + Offset, Center);
-	if (ResetState == 0 && InvMass(P) > 0)
-	{
-		float3 Contact = ClampToPin(P, PushCapsules(P, X, Center, 1.0), Center);
-		// Match the solver's pose spring response: render-only capsule projection must
-		// not undo a near-rigid pose constraint and create a discontinuity at skin strength 1.
-		float Compliance = PoseCompliance(RenderStrength);
-		float Dt = FrameStep / GroupParams(P).w;
-		X = lerp(X, Contact, Compliance / (Compliance + Dt * Dt));
-	}
-	X = lerp(SkinPositions[I].xyz, X, SimulationBlend);
-	X += MorphOffset;
-	OutputPositions[I * 3] = X.x; OutputPositions[I * 3 + 1] = X.y; OutputPositions[I * 3 + 2] = X.z;
+#elif CJ_PASS == CJ_PASS_Output
+	WriteOutput(I);
 #elif CJ_PASS == CJ_PASS_StoreTargets
 	if (I >= NumParticles) return;
 	// Pose at the end of the latest tick, so render offsets compare positions and skin of the same instant.
@@ -1194,117 +965,10 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (I >= NumConstraints) return;
 	Lambdas[I] = 0;
 	ShapeLambdas[I] = 0;
-#elif CJ_PASS == CJ_PASS_Tangents // Normals gather over welded vertices (smooth across UV seams); tangents stay per render vertex (UV-dependent).
-	if (I >= NumVertices || Mapping[I] < 0) return;
-	if (RenderSkinStrength(Mapping[I], I) >= 1) return; // Keep the original skinned normals and tangents too.
-	float3 X = RenderPosition(I), N = 0, T = 0;
-	float4 OldN = SourceTangents[2*I+1], OldT = SourceTangents[2*I];
-	int2 Welded = MemberRanges[NormalMapping[I]];
-	for (int M=0; M<Welded.y; ++M)
-	{
-		uint V = Members[Welded.x+M];
-		float3 MemberN = SourceTangents[2*V+1].xyz;
-		// Welded vertices whose skinned normals disagree are a hard edge in the source mesh: keep them split.
-		if (V != I && dot(MemberN, OldN.xyz) < CHIFFON_NORMAL_MERGE_COSINE) continue;
-		float3 XV = RenderPosition(V);
-		int2 Range = CornerRanges[V];
-		for (int K=0; K<Range.y; ++K)
-		{
-			int2 Pair = Corners[Range.x+K];
-			float3 E1=RenderPosition(Pair.x)-XV, E2=RenderPosition(Pair.y)-XV;
-			float3 RestN=cross(SkinPositions[Pair.x].xyz-SkinPositions[V].xyz,SkinPositions[Pair.y].xyz-SkinPositions[V].xyz);
-			N += cross(E1,E2) * (dot(RestN, MemberN)<0 ? -1 : 1);
-			if (V != I) continue;
-			float2 D1=UV[Pair.x]-UV[I], D2=UV[Pair.y]-UV[I];
-			float Det=D1.x*D2.y-D2.x*D1.y;
-			if(abs(Det)>1.e-10) T += (E1*D2.y-E2*D1.y)/Det;
-		}
-	}
-	N=dot(N,N)>1.e-12 ? normalize(N) : OldN.xyz;
-	T-=N*dot(N,T);
-	if(dot(T,T)<1.e-12) T=OldT.xyz-N*dot(N,OldT.xyz);
-	if(dot(T,T)<1.e-12) T=cross(N,abs(N.z)<0.9 ? float3(0,0,1) : float3(1,0,0));
-	if (SimulationBlend < 1)
-	{
-		// Partly simulated: turn from the mesh's own skinned frame, so a blend of 0 keeps its authored normals exactly.
-		float3 BlendN = lerp(OldN.xyz, N, SimulationBlend);
-		N = dot(BlendN,BlendN)>1.e-12 ? normalize(BlendN) : OldN.xyz;
-		T = lerp(OldT.xyz, normalize(T), SimulationBlend);
-		T -= N*dot(N,T);
-		if(dot(T,T)<1.e-12) T=cross(N,abs(N.z)<0.9 ? float3(0,0,1) : float3(1,0,0));
-	}
-	OutputTangents[2*I]=float4(normalize(T),OldT.w);
-	OutputTangents[2*I+1]=float4(N,OldN.w);
-#elif CJ_PASS == CJ_PASS_Hash // Up to eight cells per triangle at its chosen grid level.
-	uint4 F=Faces[I];
-#if !CJ_COMPACT_COLLISION
-	bool Needed=false;
-	for(uint G=0; G<GroupCount; ++G) Needed |= CollisionRules[G*(GroupCount+2)+F.w]!=0;
-	if(!Needed) return;
-#endif
-	float3 A=SimPosition(F.x), B=SimPosition(F.y), C=SimPosition(F.z);
-#if CJ_CANDIDATE_CACHE
-	CandidateBounds[2 * I] = float4(min(A, min(B, C)), 0);
-	CandidateBounds[2 * I + 1] = float4(max(A, max(B, C)), 0);
-#endif
-	float3 Lo=min(A,min(B,C))-HashPad, Hi=max(A,max(B,C))+HashPad;
-	if (StableContacts && ClothFace(F))
-	{
-		float3 OA=SimPreviousPosition(F.x),OB=SimPreviousPosition(F.y),OC=SimPreviousPosition(F.z);
-		Lo=min(Lo,min(OA,min(OB,OC))-HashPad); Hi=max(Hi,max(OA,max(OB,OC))+HashPad);
-	}
-	if (UseGroupBounds != 0 && ClothFace(F))
-	{
-		bool OverlapsReceiver = false;
-		for (uint G = 0; G < GroupCount; ++G)
-			if (CollisionRules[G * (GroupCount + 2) + F.w] != 0 && GroupOverlapsBox(G, Lo, Hi))
-			{
-				OverlapsReceiver = true;
-				break;
-			}
-		if (!OverlapsReceiver) return;
-	}
-	float3 Extent=Hi-Lo;
-	uint Level=(uint)clamp(ceil(log2(max(1.,max(Extent.x,max(Extent.y,Extent.z))/1.))),0.,15.);
-	if (HashSlotShift == 3) InterlockedAnd(Heads[HashMask+1], ~(1u<<Level));
-	float CellSize=1.*(1u<<Level);
-	int3 Low=int3(floor(Lo/CellSize)), High=int3(floor(Hi/CellSize));
-	if (HashSlotShift != 3)
-	{
-		// Same padded box, finer cells: the box still lists itself in every cell it touches.
-		Level=(uint)clamp(ceil(log2(max(1.,max(Extent.x,max(Extent.y,Extent.z))*0.5))),0.,15.);
-		CellSize=1.*(1u<<Level); Low=int3(floor(Lo/CellSize)); High=int3(floor(Hi/CellSize));
-		if (any(High-Low>2) && Level < 31) { ++Level; CellSize*=2; Low=int3(floor(Lo/CellSize)); High=int3(floor(Hi/CellSize)); }
-		InterlockedAnd(Heads[HashMask+1], ~(1u<<Level));
-	}
-	FacePositions[3*I]=float4(A,0); FacePositions[3*I+1]=float4(B,0); FacePositions[3*I+2]=float4(C,0);
-	FacePrevious[3*I]=float4(SimPreviousPosition(F.x),0); FacePrevious[3*I+1]=float4(SimPreviousPosition(F.y),0); FacePrevious[3*I+2]=float4(SimPreviousPosition(F.z),0);
-	if (HashSlotShift != 3)
-	{
-		uint Slot;
-		InterlockedAdd(Heads[HashMask+2], 1u, Slot);
-		Slot += 1; // The counter starts at ~0 with the cleared heads.
-		if (Slot >= HashSlotCapacity) return; // Capacity counts every face that reaches this point.
-		for(uint K=0; K<27; ++K)
-		{
-			int3 Cell=Low+int3(K%3,(K/3)%3,K/9);
-			if(any(Cell>High)) continue;
-			uint Node=(Slot<<HashSlotShift)+K, Prev;
-			InterlockedExchange(Heads[CellHash(Cell,Level)],Node,Prev);
-			Links[Node]=Prev;
-			HashCells[Node] = int4(Cell, asint(Level | (I << 5)));
-		}
-		return;
-	}
-	for(uint K=0; K<8; ++K)
-	{
-		int3 Cell=Low+int3(K&1,(K>>1)&1,(K>>2)&1);
-		if(any(Cell>High)) continue;
-		uint Node=I*8+K, Prev;
-		InterlockedExchange(Heads[CellHash(Cell,Level)],Node,Prev);
-		Links[Node]=Prev;
-		HashCells[Node] = int4(Cell, Level);
-	}
+#elif CJ_PASS == CJ_PASS_Tangents
+	RebuildTangents(I);
+#elif CJ_PASS == CJ_PASS_Hash
+	HashTriangle(I);
 #elif CJ_PASS == CJ_PASS_TriangleContact
 	if(I>=NumParticles || !Active(I) || InvMass(I)==0) return;
 	Positions[I]=float4(TriangleContactPosition(I,Positions[I].xyz),1);
@@ -1340,7 +1004,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	FrameTargets[I] = float4(Targets[I].xyz, 1);
 #elif CJ_PASS == CJ_PASS_InertiaShift // Inertia: keep free particles where they were in the world while the component moves (ComponentDelta = this part of the move).
 	if (I >= NumParticles || ResetState != 0 || InvMass(I) == 0) return;
-	float3 Shift = ComponentDelta * MotionGroups[Meta[I].y].x;
+	float3 Shift = ComponentDelta * GroupData[Meta[I].y].Motion.x;
 	float3 Turn = GroupTurn(Meta[I].y);
 	if (all(Turn == 0))
 	{
@@ -1365,7 +1029,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (C.Rest.y!=0) return;
 	uint A = C.Indices.x, B = C.Indices.y;
 	if (!Active(A)) return;
-	float Slack = TetherSlack[Meta[A].y];
+	float Slack = GroupData[Meta[A].y].Backstop.w;
 	float WA = InvMass(A), WB = InvMass(B);
 	if (Slack < 0 || WA + WB <= 0) return;
 	float3 XA = Positions[A].xyz, XB = Positions[B].xyz;
@@ -1375,12 +1039,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(A).w);
 	if (WA > 0) { float3 Center = Anchor(A); Positions[A] = float4(ProjectPin(A, PushCapsules(A, XA - WA * Delta, Center, Time), Center), 1); }
 	if (WB > 0) { float3 Center = Anchor(B); Positions[B] = float4(ProjectPin(B, PushCapsules(B, XB + WB * Delta, Center, Time), Center), 1); }
-#elif CJ_PASS == CJ_PASS_RefreshFaces // Cloth triangles follow their particles between iterations. The hash cells of the substep stay; they are padded.
-	uint4 F = Faces[I];
-	if (!ClothFace(F)) return;
-	FacePositions[3*I] = float4(Positions[Mapping[F.x]].xyz, 0);
-	FacePositions[3*I+1] = float4(Positions[Mapping[F.y]].xyz, 0);
-	FacePositions[3*I+2] = float4(Positions[Mapping[F.z]].xyz, 0);
+#elif CJ_PASS == CJ_PASS_RefreshFaces
+	RefreshTriangle(I);
 #elif CJ_PASS == CJ_PASS_EdgeJacobi // Discrete edge contacts, snapshot Jacobi; Gather applies them.
 	// Particles against triangles miss two edges that cross away from their ends; coarse meshes pass through there.
 	if (I >= NumConstraints) return;
@@ -1393,7 +1053,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	float WA = InvMass(PA), WB = InvMass(PB);
 	uint G = Meta[PA].y;
 	if (WA + WB <= 0 || Meta[PB].y != G || !EdgeQueries(G, EdgeQueryFlags[CI] != 0)) return;
-	float Radius = Thickness[G];
+	float Radius = GroupData[G].Backstop.z;
 	float3 XA = Positions[PA].xyz, XB = Positions[PB].xyz, D1 = XB - XA;
 	float3 Middle = 0.5 * (XA + XB), Sum = 0;
 	float3 Lo = min(XA, XB) - Radius, Hi = max(XA, XB) + Radius;

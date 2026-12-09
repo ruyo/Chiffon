@@ -109,7 +109,7 @@ bool RunChiffonSoftBodyFixture(const UChiffonDeformer& Asset, const USkinnedMesh
 				// The fixed backing follows the same mask-weighted spring target as the GPU Anchor().
 				const auto& Particle = Data->Particles[P];
 				const float Mask = FMath::AsFloat(Particle.Z);
-				if (Read.SwingOffsets.IsValidIndex(Particle.Y) && Mask > 0.f && Frame.SolverGroups[2 * Particle.Y + 1].Z > 0.f
+				if (Read.SwingOffsets.IsValidIndex(Particle.Y) && Mask > 0.f && Frame.Groups[Particle.Y].Constraints.Z > 0.f
 					&& Frame.ParticleSkinStrength(Particle.Y, Mask, Data->RestPositions[P]) < 1.f)
 					Offset += Read.SwingOffsets[Particle.Y] * Mask;
 				if (!Data->ParticleSkinVertices.IsEmpty())

@@ -1,0 +1,47 @@
+// Reserve most of the control range for flexible motion. Recover full stiffness
+// smoothly near 1, without changing damping, motion limits or the exact endpoint.
+float ShapeStiffnessScale(float Shape)
+{
+	float Shape2 = Shape * Shape;
+	float Shape4 = Shape2 * Shape2;
+	float Shape8 = Shape4 * Shape4;
+	return 0.0625 + 0.9375 * Shape8 * Shape8;
+}
+float PoseCompliance(float Shape)
+{
+	float Shape2 = Shape * Shape;
+	float Shape4 = Shape2 * Shape2;
+	return (1 - Shape) * (1 - Shape) / max(1000.0 * Shape4 * Shape4 * ShapeStiffnessScale(Shape), 1.e-12);
+}
+
+float ShapeCompliance(float Shape)
+{
+	float Shape2 = Shape * Shape;
+	float Shape4 = Shape2 * Shape2;
+	return (1 - Shape4 * Shape4) / max(100000.0 * Shape2 * ShapeStiffnessScale(Shape), 1.e-8);
+}
+
+float TipVariationWave(float3 P, float2 Phase)
+{
+	return .6 * sin(6.2831853 * (dot(P, float3(.8,.48,.36)) + Phase.x))
+		+ .4 * sin(6.2831853 * (dot(P, float3(-.36,.8,-.48)) + Phase.y + .23));
+}
+
+float3 BackstopPosition(float3 X, float3 Center, float3 N, float Clearance, float BackstopRadius)
+{
+	if (BackstopRadius <= 0) return X + max(0, -Clearance - dot(X - Center, N)) * N;
+	float3 SphereCenter = Center - (BackstopRadius + Clearance) * N;
+	float3 D = X - SphereCenter;
+	float L = length(D);
+	return L < BackstopRadius ? SphereCenter + BackstopRadius * (L > 1.e-6 ? D / L : N) : X;
+}
+
+// Coulomb friction at position level: remove up to Mu x Depth of the tangential move since the substep began,
+// measured against the surface's own move (Carried). Depth is how far the contact pushed out along N.
+float3 ApplyFriction(float3 X, float3 Start, float3 Carried, float3 N, float Depth, float Mu)
+{
+	float3 Relative = (X - Start) - Carried;
+	float3 Tangent = Relative - dot(Relative, N) * N;
+	float L = length(Tangent);
+	return L > 1.e-8 ? X - Tangent * min(1.0, Mu * Depth / L) : X;
+}

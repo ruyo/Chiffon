@@ -2,16 +2,16 @@
 
 bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiffonFrame& Frame, FChiffonCollisionWork& Work)
 {
-	const int32 Groups = Frame.MotionGroups.Num();
+	const int32 Groups = Frame.Groups.Num();
 	check(Frame.CollisionRules.Num() == Groups * (Groups + 2));
 	// Only changes that affect membership invalidate the cache. Animating stiffness,
 	// thickness, the pose or substeps does not rebuild/upload the lists every frame.
 	TArray<uint32, TInlineAllocator<16>> GroupModes;
 	for (int32 G = 0; G < Groups; ++G)
 	{
-		const bool bMoves = Frame.SolverGroups[2 * G + 1].Z > 0 &&
+		const bool bMoves = Frame.Groups[G].Constraints.Z > 0 &&
 			(Frame.SkinStrength(G, 0.f) < 1 || Frame.MinimumTipStrength(G) < 1);
-		const uint32 EdgeMode = Frame.EdgeContacts.IsValidIndex(G) ? Frame.EdgeContacts[G] : 0;
+		const uint32 EdgeMode = Frame.Groups[G].EdgeContacts;
 		GroupModes.Add((EdgeMode << 1) | uint32(bMoves));
 	}
 	if (Work.bValid && Work.Rules == Frame.CollisionRules && Work.GroupModes == GroupModes) return false;

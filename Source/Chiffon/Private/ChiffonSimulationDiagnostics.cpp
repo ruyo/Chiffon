@@ -73,10 +73,10 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 			const float Offset = (Position - FVector3f(Skin[V])).Size(); MaxOffset = FMath::Max(MaxOffset,Offset);
 			const uint32 Group = ReadData.Particles[P].Y;
 			const float RenderMask=ReadData.BindingWeights.IsEmpty()?FMath::AsFloat(ReadData.Particles[P].Z):ReadData.BindingWeights[V].W;
-			const float Radius = RenderMask * Sample.SolverGroups[Group * 2 + 1].Z;
+			const float Radius = RenderMask * Sample.Groups[Group].Constraints.Z;
 			if (Radius > 0 && Sample.ParticleSkinStrength(Group, RenderMask, ReadData.RestPositions[P])<1)
 			{
-				const auto& Motion = Sample.MotionGroups[Group];
+				const auto& Motion = Sample.Groups[Group].Motion;
 				float Depth = 0, SolidDepth = 0;
 				for (int32 C=int32(Motion.Z); C<int32(Motion.Z+Motion.W); ++C)
 				{
@@ -84,9 +84,9 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 					const FVector3f Axis = B-A;
 					const float H = FMath::Clamp(FVector3f::DotProduct(Position-A,Axis)/FMath::Max(Axis.SizeSquared(),1.e-8f),0.f,1.f);
 					const float FullDepth=Sample.Capsules[2*C].W-(Position-A-H*Axis).Size();
-					const float Margin=FMath::Min(Sample.Thickness[Group],ReadData.PinDistances.IsEmpty()?1.e20f:ReadData.PinDistances[P]*0.25f);
-					Depth=FMath::Max(Depth,FullDepth-Sample.Thickness[Group]+Margin);
-					SolidDepth=FMath::Max(SolidDepth,FullDepth-Sample.Thickness[Group]);
+					const float Margin=FMath::Min(Sample.Groups[Group].Thickness,ReadData.PinDistances.IsEmpty()?1.e20f:ReadData.PinDistances[P]*0.25f);
+					Depth=FMath::Max(Depth,FullDepth-Sample.Groups[Group].Thickness+Margin);
+					SolidDepth=FMath::Max(SolidDepth,FullDepth-Sample.Groups[Group].Thickness);
 				}
 				InsideCapsule += Depth > 0.01f;
 				WorstPenetration = FMath::Max(WorstPenetration,Depth);
@@ -96,7 +96,7 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 			MaxPinError = FMath::Max(MaxPinError, FMath::Max(0.0f, Offset - Radius));
 		}
 		const auto* Totals=static_cast<const uint32*>(State.ContactReadback->Lock(52));
-		if (Sample.EdgeContacts.ContainsByPredicate([](uint32 Mode) { return Mode != 0; })) UE_LOG(LogChiffonSolver,Display,TEXT("Edge manifold request=%d constraints=%u swept=%u conservative=%u overflowEdges=%u"),State.Request,Totals[10],Totals[11],Totals[9],Totals[12]);
+		if (Sample.HasEdgeContacts()) UE_LOG(LogChiffonSolver,Display,TEXT("Edge manifold request=%d constraints=%u swept=%u conservative=%u overflowEdges=%u"),State.Request,Totals[10],Totals[11],Totals[9],Totals[12]);
 		const auto* Tangents=static_cast<const int16*>(State.TangentReadback->Lock(ReadData.RenderToParticle.Num()*16));
 		float NormalError=0, OrthogonalError=0;
 		for(int32 V=0; V<ReadData.RenderToParticle.Num(); ++V)
@@ -144,9 +144,9 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 					Ends.Add(Transform.TransformPosition(FVector(FVector3f(X[Indices.Y]))));
 				}
 			}
-			if ((Debug & 8) && Sample.bTriangleCollision && !Sample.Thickness.IsEmpty())
+			if ((Debug & 8) && Sample.bTriangleCollision && !Sample.Groups.IsEmpty())
 			{
-				const float Pad = *Algo::MaxElement(Sample.Thickness);
+				const float Pad = Sample.MaxThickness();
 				for (int32 I=0; I<ReadData.Faces.Num(); I+=FMath::Max(1,ReadData.Faces.Num()/120))
 				{
 					const auto& F=ReadData.Faces[I];
@@ -233,7 +233,7 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 			TArray<FIntVector> ClothTriangles;
 			for (const auto& Face : ReadData.Faces)
 			{
-				if (Face.W < 1 || int32(Face.W) > Sample.Thickness.Num() || !ReadData.RenderToParticle.IsValidIndex(Face.X)) continue;
+				if (Face.W < 1 || int32(Face.W) > Sample.Groups.Num() || !ReadData.RenderToParticle.IsValidIndex(Face.X)) continue;
 				ClothTriangles.Emplace(ReadData.RenderToParticle[Face.X], ReadData.RenderToParticle[Face.Y], ReadData.RenderToParticle[Face.Z]);
 			}
 			TArray<int32> Edges;
@@ -311,7 +311,7 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 			for (int32 I=0; I<ReadData.Faces.Num(); ++I)
 			{
 				const auto& F=ReadData.Faces[I];
-				if (F.W>=1 && F.W<=uint32(Sample.MotionGroups.Num())) CSV+=FString::Printf(TEXT("F,%d,%d,%d,%d\n"),I,ReadData.RenderToParticle[F.X],ReadData.RenderToParticle[F.Y],ReadData.RenderToParticle[F.Z]);
+				if (F.W>=1 && F.W<=uint32(Sample.Groups.Num())) CSV+=FString::Printf(TEXT("F,%d,%d,%d,%d\n"),I,ReadData.RenderToParticle[F.X],ReadData.RenderToParticle[F.Y],ReadData.RenderToParticle[F.Z]);
 			}
 			for (int32 I=0; I<Sample.Capsules.Num(); I+=2)
 			{

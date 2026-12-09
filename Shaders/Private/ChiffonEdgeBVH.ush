@@ -32,7 +32,7 @@ void BuildEdgeBVHCandidates(uint I)
 	if (Edge.Rest.y!=0) return;
 	uint A=Edge.Indices.x,B=Edge.Indices.y,G=Meta[A].y;
 	if (!EdgeQueries(G,EdgeQueryFlags[ConstraintIndex]!=0) || ContactMass(A)+ContactMass(B)<=0) return;
-	bool CCD=ContinuousContacts[G]!=0;
+	bool CCD=GroupData[G].ContinuousContacts!=0;
 	float3 A1=Positions[A].xyz,B1=Positions[B].xyz;
 	float3 A0=CCD?PreviousPositions[A].xyz:A1,B0=CCD?PreviousPositions[B].xyz:B1;
 	float3 Low=min(min(A0,B0),min(A1,B1)),High=max(max(A0,B0),max(A1,B1));
@@ -55,7 +55,7 @@ void BuildEdgeBVHCandidates(uint I)
 		if (CollisionRules[G*(GroupCount+2)+TG+1]!=0 && all(E.xyz!=A) && all(E.xyz!=B))
 		{
 			bool OtherQueries=EdgeQueries(TG,(E.w>>31)!=0) && ContactMass(C)+ContactMass(D)>0 && CollisionRules[TG*(GroupCount+2)+G+1]!=0;
-			bool OtherCCD=ContinuousContacts[TG]!=0;
+			bool OtherCCD=GroupData[TG].ContinuousContacts!=0;
 			uint2 TargetKey=uint2(min(C,D),max(C,D));
 			bool Owned=!OtherQueries || !((!CCD && OtherCCD) || (CCD==OtherCCD && (SourceKey.x>TargetKey.x || (SourceKey.x==TargetKey.x && SourceKey.y>TargetKey.y))));
 			float Radius=max(max(ContactMargin(A),ContactMargin(B)),max(ContactMargin(C),ContactMargin(D)));

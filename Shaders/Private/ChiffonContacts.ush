@@ -247,7 +247,7 @@ void BuildClothContacts(uint I)
 	[unroll] for (uint K=0; K<CHIFFON_CONTACT_SLOTS; ++K) { Chosen[K]=0xffffffffu; Scores[K]=1.e30; }
 	uint G=Meta[I].y;
 	float Radius=ContactMargin(I);
-	bool CCD=ContinuousContacts[G]!=0;
+	bool CCD=GroupData[G].ContinuousContacts!=0;
 	float3 X=Positions[I].xyz, X0=CCD?PreviousPositions[I].xyz:X;
 	bool HasTargetOverlap = true;
 	if (UseGroupBounds != 0)
