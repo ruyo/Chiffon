@@ -156,6 +156,7 @@ private:
 	friend class FChiffonAnimationScrubTest;
 	friend class FChiffonPreviewDragTest;
 	friend class FChiffonPreviewWindTest;
+	friend class FChiffonPreviewMorphTest;
 	friend class FChiffonMaskEditingPreviewTest;
 	friend class FChiffonPaintDabTest;
 	friend class FChiffonCompareDeformerTest;
@@ -245,6 +246,16 @@ private:
 	void NotifySettingEdited();
 	TSharedRef<SWidget> BuildTemplateMenu();
 	FReply FillPaint();
+
+	TSharedRef<SDockTab> SpawnMorphTab(const FSpawnTabArgs& Args);
+	TSharedRef<SWidget> BuildMorphPanel();
+	void RefreshMorphList();
+	float GetPreviewMorph(FName Name) const;
+	void SetPreviewMorph(FName Name, TOptional<float> Weight);
+	void ResetPreviewMorphs();
+	FString MorphFilter;
+	TArray<TSharedPtr<FName>> MorphItems;
+	TSharedPtr<SListView<TSharedPtr<FName>>> MorphList;
 
 	TSharedRef<SDockTab> SpawnControlsTab(const FSpawnTabArgs& Args);
 	TSharedRef<SDockTab> SpawnViewportTab(const FSpawnTabArgs& Args);

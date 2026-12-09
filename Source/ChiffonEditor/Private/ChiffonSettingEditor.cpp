@@ -7,6 +7,7 @@
 namespace
 {
 const FName ViewportTabId(TEXT("ChiffonSettingEditor_Viewport"));
+const FName MorphTabId(TEXT("ChiffonSettingEditor_Morph"));
 const FName ControlsTabId(TEXT("ChiffonSettingEditor_PreviewControls"));
 const FName InspectorTabId(TEXT("ChiffonSettingEditor_Inspector"));
 const FName SwingsTabId(TEXT("ChiffonSettingEditor_Swings"));
@@ -97,12 +98,14 @@ void FChiffonSettingEditor::Init(EToolkitMode::Type Mode, const TSharedPtr<ITool
 	PropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(this, &FChiffonSettingEditor::OnObjectPropertyChanged);
 	RebuildPreviewCache();
 
-	const TSharedRef<FTabManager::FLayout> Layout = FTabManager::NewLayout(TEXT("ChiffonEditor_Layout_v2_1"))
+	const TSharedRef<FTabManager::FLayout> Layout = FTabManager::NewLayout(TEXT("ChiffonEditor_Layout_v2_2"))
 		->AddArea(FTabManager::NewPrimaryArea()->SetOrientation(Orient_Horizontal)
 			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.245f)->SetHideTabWell(true)->AddTab(SwingsTabId, ETabState::OpenedTab))
 			->Split(FTabManager::NewSplitter()->SetOrientation(Orient_Vertical)->SetSizeCoefficient(0.48f)
 				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.64f)->SetHideTabWell(true)->AddTab(ViewportTabId, ETabState::OpenedTab))
-				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.36f)->AddTab(ControlsTabId, ETabState::OpenedTab)))
+				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.36f)
+					->AddTab(ControlsTabId, ETabState::OpenedTab)->AddTab(MorphTabId, ETabState::OpenedTab)
+					->SetForegroundTab(ControlsTabId)))
 			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.275f)->SetHideTabWell(true)->AddTab(InspectorTabId, ETabState::OpenedTab)));
 	InitAssetEditor(Mode, InToolkitHost, TEXT("ChiffonEditorApp"), Layout, true, true, Deformer);
 }
@@ -171,6 +174,9 @@ void FChiffonSettingEditor::RegisterTabSpawners(const TSharedRef<FTabManager>& I
 	InTabManager->RegisterTabSpawner(ControlsTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnControlsTab))
 		.SetDisplayName(LOCTEXT("ControlsTab", "Preview Controls"))
 		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
+	InTabManager->RegisterTabSpawner(MorphTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnMorphTab))
+		.SetDisplayName(LOCTEXT("MorphTab", "Morph"))
+		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
 	InTabManager->RegisterTabSpawner(SwingsTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnSwingsTab))
 		.SetDisplayName(LOCTEXT("SwingsTab", "Swings"))
 		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
@@ -184,6 +190,7 @@ void FChiffonSettingEditor::UnregisterTabSpawners(const TSharedRef<FTabManager>&
 	FAssetEditorToolkit::UnregisterTabSpawners(InTabManager);
 	InTabManager->UnregisterTabSpawner(ViewportTabId);
 	InTabManager->UnregisterTabSpawner(ControlsTabId);
+	InTabManager->UnregisterTabSpawner(MorphTabId);
 	InTabManager->UnregisterTabSpawner(InspectorTabId);
 	InTabManager->UnregisterTabSpawner(SwingsTabId);
 }
@@ -263,6 +270,7 @@ void FChiffonSettingEditor::LoadMesh()
 	ClearHover();
 	PreviewComponent->SetSkeletalMeshAsset(Mesh);
 	CompareComponent->SetSkeletalMeshAsset(Mesh);
+	if (MorphList) RefreshMorphList();
 	if (PreviewAnimation && (!Mesh || !Mesh->GetSkeleton() || !Mesh->GetSkeleton()->IsCompatibleForEditor(PreviewAnimation->GetSkeleton())))
 	{
 		PreviewAnimation = nullptr;
