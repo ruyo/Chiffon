@@ -4,6 +4,7 @@
 #include "ChiffonDeformer.h"
 #include "ChiffonFrameBindings.h"
 #include "ChiffonSimulation.h"
+#include "ChiffonRender.h"
 #include "ChiffonQueue.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "RenderGraphBuilder.h"
@@ -44,6 +45,15 @@ bool RunChiffonSoftBodyFixture(const UChiffonDeformer& Asset, const USkinnedMesh
 			Graph.AddPass(RDG_EVENT_NAME("SoftTest.Begin"), ERDGPassFlags::None, [&](FRHICommandList& List){ List.EndRenderQuery(Start.GetQuery()); });
 			State.LastFrame = MAX_uint64;
 			AddChiffonSimulationPasses(Graph, ERHIFeatureLevel::SM6, State, Data, Skin, Render, nullptr, nullptr, Step.DeltaSeconds, I==0 || Step.bReset, Frame);
+			if (!Data->Followers.IsEmpty())
+			{
+				// Match the final surface pass in ChiffonRender, after the soft solver has written the driver.
+				auto* Tangents = Graph.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(8, 2 * Step.Skin.Num()), TEXT("SoftTest.FollowTangents"));
+				AddClearUAVPass(Graph, Graph.CreateUAV(Tangents, PF_R32_UINT), 0u);
+				auto Buffers = GetChiffonStaticBuffers(Graph, Data);
+				AddChiffonFollowPass(Graph, ERHIFeatureLevel::SM6, ERDGPassFlags::Compute, Data->Followers.Num(),
+					Graph.RegisterExternalBuffer(Buffers->Followers), Skin, Render, Tangents);
+			}
 			Graph.AddPass(RDG_EVENT_NAME("SoftTest.End"), ERDGPassFlags::None, [&](FRHICommandList& List){ List.EndRenderQuery(End.GetQuery()); });
 			FRHIGPUBufferReadback Visible(TEXT("SoftTest.Visible")), Outer(TEXT("SoftTest.Outer")), Interior(TEXT("SoftTest.Interior"));
 			AddEnqueueCopyPass(Graph,&Visible,Render,Step.Skin.Num()*sizeof(FVector3f));

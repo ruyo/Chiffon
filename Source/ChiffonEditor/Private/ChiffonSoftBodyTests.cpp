@@ -4,6 +4,7 @@
 #include "Misc/AutomationTest.h"
 #include "ChiffonDeformer.h"
 #include "ChiffonSoftBodyTest.h"
+#include "ChiffonPreviewGrab.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Misc/CommandLine.h"
@@ -248,6 +249,94 @@ bool FChiffonWholeBodySwingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Independent card reproduces its baseline"), ControlError < .001f);
 	TestTrue(TEXT("Reset clears the previous swing at a stationary pose"), ResetError < .001f);
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonFollowPickTest, "Chiffon.Follow.PressThroughGarment",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonFollowPickTest::RunTest(const FString& Parameters)
+{
+	FChiffonCookMesh Mesh;
+	AddPatch(Mesh, TEXT("Skin"), 0, 1);
+	AddPatch(Mesh, TEXT("Garment"), .3f, 1);
+	AddPatch(Mesh, TEXT("Outer"), .5f, 1);
+	AddPatch(Mesh, TEXT("Blocker"), .1f, 1);
+	auto* Asset = NewObject<UChiffonDeformer>();
+	auto* Skin = AddCard(*Asset, TEXT("Skin"), EChiffonCardMode::SoftBody);
+	AddCard(*Asset, TEXT("Garment"), EChiffonCardMode::Follow)->FollowTarget = 0;
+	AddCard(*Asset, TEXT("Outer"), EChiffonCardMode::Follow)->FollowTarget = 0;
+	FString Error;
+	if (!BakeFixture(*Asset, Mesh, Error)) { AddError(Error); return false; }
+	const auto& Data = Asset->CookCaches[0]->Data;
+	TArray<FVector3f> Positions;
+	for (const auto& V : Mesh.Vertices) Positions.Add(V.Position);
+	const FRay3d Ray(FVector(.7, .2, 5), FVector(0, 0, -1));
+	FVector Point;
+	auto Pick = [&](bool bPress)
+	{
+		return PickChiffonGrabParticle(*Asset, Data, Mesh.Triangles, Positions, Ray, bPress, Point);
+	};
+	TestEqual(TEXT("Plain mesh between skin and garment blocks the press"), Pick(true), INDEX_NONE);
+	for (int32 I = 27; I < 36; ++I) Positions[I].X += 10;
+	TestEqual(TEXT("Pull mode cannot reach through Follow"), Pick(false), INDEX_NONE);
+	const int32 Through = Pick(true);
+	if (!TestTrue(TEXT("Press reaches the bound skin through both layers"), Data.Particles.IsValidIndex(Through))) return false;
+	TestTrue(TEXT("Sphere starts at skin depth"), Point.Equals(FVector(.7, .2, 0), 1.e-5));
+	Skin->Mode = EChiffonCardMode::Simulate;
+	TestEqual(TEXT("Ordinary cloth is not a press target"), Pick(true), INDEX_NONE);
+	Skin->Mode = EChiffonCardMode::SoftBody;
+	for (int32 I = 9; I < 27; ++I) Positions[I].X += 10;
+	TestEqual(TEXT("Direct press selects the same particle"), Pick(true), Through);
+	TestTrue(TEXT("Direct press has the same contact point"), Point.Equals(FVector(.7, .2, 0), 1.e-5));
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSoftFollowPressTest, "Chiffon.Follow.SoftPress",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FChiffonSoftFollowPressTest::RunTest(const FString& Parameters)
+{
+	FChiffonCookMesh Mesh;
+	AddPatch(Mesh, TEXT("Skin"), 0, 1);
+	AddPatch(Mesh, TEXT("Garment"), .02f, 1);
+	auto* Asset = NewObject<UChiffonDeformer>();
+	AddCard(*Asset, TEXT("Skin"), EChiffonCardMode::SoftBody)->CollisionThickness = .03f;
+	auto* Garment = AddCard(*Asset, TEXT("Garment"), EChiffonCardMode::Follow);
+	Garment->FollowTarget = 0;
+	Garment->MinimumFollowClearance = .2f;
+	auto Steps = StepsAtRest(Mesh, 20);
+	for (int32 I = 3; I < 10; ++I)
+	{
+		Steps[I].PressGroup = 0;
+		Steps[I].Sphere = FVector4f(0, 0, .8f, 1.2f);
+	}
+	for (bool bAnimated : {false, true})
+	{
+		Garment->bFollowAnimatedFit = bAnimated;
+		FString Error;
+		if (!BakeFixture(*Asset, Mesh, Error)) { AddError(Error); return false; }
+		const auto& Bindings = Asset->CookCaches[0]->Data.Followers;
+		if (!TestEqual(TEXT("All garment vertices have bindings"), Bindings.Num(), 9)) return false;
+		TArray<FChiffonSoftTestReadback> Frames;
+		if (!RunChiffonSoftBodyFixture(*Asset, *NewObject<USkeletalMeshComponent>(), Steps, Frames)) return false;
+		TestTrue(TEXT("Press indents the driver"), Frames[9].Surface[4].Z < -.05f);
+		float MinGap = FLT_MAX;
+		for (const auto& Frame : Frames)
+		{
+			for (const auto& B : Bindings)
+			{
+				const auto& V = B.Vertices;
+				if (!TestTrue(TEXT("Follow target is bound"), V.Y != INDEX_NONE)) return false;
+				const auto& P = Frame.Surface;
+				FVector3f N = FVector3f::CrossProduct(P[V.Z] - P[V.Y], P[V.W] - P[V.Y]).GetSafeNormal();
+				if (N.Z < 0) N = -N;
+				const float Gap = FVector3f::DotProduct(P[V.X] - P[V.Y], N);
+				if (!TestTrue(TEXT("Finite signed distance"), FMath::IsFinite(Gap))) return false;
+				MinGap = FMath::Min(MinGap, Gap);
+			}
+		}
+		AddInfo(FString::Printf(TEXT("Animated fit %d: minimum gap during press and release %.5f cm"), bAnimated, MinGap));
+		TestTrue(TEXT("The garment keeps its clearance throughout the press and release"), MinGap >= Garment->MinimumFollowClearance - .0001f);
+	}
+	return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSoftPressTest, "Chiffon.SoftBody.PressRelease",

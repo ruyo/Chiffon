@@ -212,7 +212,14 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 		}
 	}
 	for (const auto& Binding : Cook.Followers)
-		if (Binding.Vertices.Y != INDEX_NONE) Out->Followers.Add(Binding);
+	{
+		if (Binding.Vertices.Y == INDEX_NONE) continue;
+		// ValidateFollowers checked that all three source vertices belong to the same group.
+		const int32 Group = Cook.Particles[Cook.RenderToParticle[Binding.Vertices.Y]].Group;
+		if (!Deformer.Settings.IsValidIndex(Group) || !Deformer.Settings[Group]) return nullptr;
+		auto& Follower = Out->Followers.Add_GetRef(Binding);
+		Follower.bSoftBodyTarget = Deformer.Settings[Group]->Mode == EChiffonCardMode::SoftBody;
+	}
 	Out->BindingWeights = Cook.RenderBindingWeights;
 	for (const auto& B : Cook.RenderBindingParticles) Out->BindingParticles.Add({uint32(B.X),uint32(B.Y),uint32(B.Z),0});
 	if (!Out->BindingParticles.IsEmpty() && (Out->BindingParticles.Num()!=Out->RenderToParticle.Num() || Out->BindingWeights.Num()!=Out->RenderToParticle.Num())) return nullptr;

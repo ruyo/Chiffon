@@ -1,4 +1,5 @@
 #include "ChiffonSettingEditorPrivate.h"
+#include "ChiffonPreviewGrab.h"
 #include "Intersection/IntrRay3Triangle3.h"
 #include "Misc/ConfigCacheIni.h"
 
@@ -79,6 +80,91 @@ void FChiffonSettingEditor::UpdateGrabSource()
 	if (Instance) Instance->SetPreviewGrabPickingEnabled(true);
 }
 
+int32 PickChiffonGrabParticle(const UChiffonDeformer& Asset, const FChiffonCookedData& Data,
+	const TArray<FIntVector>& Triangles, const TArray<FVector3f>& Positions, const FRay3d& Ray,
+	bool bPressSoftBodies, FVector& OutPoint)
+{
+	struct FSurfaceHit
+	{
+		FIntVector Face;
+		FVector Barycentric;
+		double Distance;
+	};
+	TArray<FSurfaceHit, TInlineAllocator<8>> Hits;
+	for (const FIntVector& T : Triangles)
+	{
+		const UE::Geometry::FTriangle3d Triangle{FVector(Positions[T.X]), FVector(Positions[T.Y]), FVector(Positions[T.Z])};
+		UE::Geometry::FIntrRay3Triangle3d Hit(Ray, Triangle);
+		if (Hit.Find()) Hits.Add(FSurfaceHit{T, Hit.TriangleBaryCoords, Hit.RayParameter});
+	}
+	Hits.StableSort([](const FSurfaceHit& A, const FSurfaceHit& B) { return A.Distance < B.Distance; });
+
+	// Only pass through fully bound layers sharing a soft driver. Stop at the first
+	// other surface, even when pinned, so a click cannot reach an unrelated body.
+	int32 Target = INDEX_NONE;
+	const FSurfaceHit* Surface = nullptr;
+	for (const FSurfaceHit& Hit : Hits)
+	{
+		const FIntVector& T = Hit.Face;
+		if (!bPressSoftBodies || Data.Followers.IsEmpty() || Data.RenderToParticle[T.X] != INDEX_NONE ||
+			Data.RenderToParticle[T.Y] != INDEX_NONE || Data.RenderToParticle[T.Z] != INDEX_NONE)
+		{
+			Surface = &Hit;
+			break;
+		}
+		for (int32 K = 0; K < 3; ++K)
+		{
+			const auto* Binding = Data.Followers.FindByPredicate([&](const FChiffonFollowBinding& B) { return B.Vertices.X == T[K]; });
+			if (!Binding || !Data.RenderToParticle.IsValidIndex(Binding->Vertices.Y)) return INDEX_NONE;
+			const int32 Driver = Data.RenderToParticle[Binding->Vertices.Y];
+			if (!Data.Particles.IsValidIndex(Driver)) return INDEX_NONE;
+			const int32 Group = Data.Particles[Driver].Group;
+			if (Target != INDEX_NONE && Target != Group) return INDEX_NONE;
+			if (!Asset.Settings.IsValidIndex(Group) || !Asset.Settings[Group] ||
+				Asset.Settings[Group]->Mode != EChiffonCardMode::SoftBody) return INDEX_NONE;
+			Target = Group;
+		}
+	}
+	if (!Surface) return INDEX_NONE;
+
+	// A reduced render triangle can be driven by up to nine solver particles.
+	// Combine their contributions at the clicked point, including shared particles at welded corners.
+	TMap<int32, double> Contributions;
+	for (int32 Corner = 0; Corner < 3; ++Corner)
+	{
+		const int32 V = Surface->Face[Corner];
+		if (Data.RenderToParticle[V] == INDEX_NONE) continue;
+		if (Data.RenderBindingParticles.IsValidIndex(V) && Data.RenderBindingWeights.IsValidIndex(V))
+		{
+			const FVector4f& W = Data.RenderBindingWeights[V];
+			if (W.W <= 0) continue;
+			for (int32 K = 0; K < 3; ++K)
+			{
+				Contributions.FindOrAdd(Data.RenderBindingParticles[V][K]) += Surface->Barycentric[Corner] * W[K];
+			}
+		}
+		else
+		{
+			Contributions.FindOrAdd(Data.RenderToParticle[V]) += Surface->Barycentric[Corner];
+		}
+	}
+	double BestWeight = UE_KINDA_SMALL_NUMBER;
+	int32 BestParticle = INDEX_NONE;
+	for (const auto& Entry : Contributions)
+	{
+		if (Entry.Value <= BestWeight || !Data.Particles.IsValidIndex(Entry.Key)) continue;
+		const FChiffonParticle& P = Data.Particles[Entry.Key];
+		if (Target != INDEX_NONE && P.Group != Target) continue;
+		const UChiffonSetting* Swing = Asset.Settings.IsValidIndex(P.Group) ? Asset.Settings[P.Group].Get() : nullptr;
+		if (!Swing || !Swing->IsSimulated() || Swing->MaxDistance <= 0 || P.Mask <= 0 || !Positions.IsValidIndex(P.RenderVertex)) continue;
+		if (!CanPullMask(P.Mask, *Swing, Asset.ResolveSolverCounts(*Swing).SkinPositionIterations)) continue;
+		BestWeight = Entry.Value;
+		BestParticle = Entry.Key;
+	}
+	if (BestParticle != INDEX_NONE) OutPoint = Ray.PointAt(Surface->Distance);
+	return BestParticle;
+}
+
 bool FChiffonSettingEditor::BeginClothGrab(const FVector& Origin, const FVector& Direction, const FVector& ViewNormal)
 {
 	UpdateGrabSource();
@@ -90,59 +176,11 @@ bool FChiffonSettingEditor::BeginClothGrab(const FVector& Origin, const FVector&
 
 	const FTransform Transform = PreviewComponent->GetComponentTransform();
 	const FRay3d Ray(Transform.InverseTransformPosition(Origin), Transform.InverseTransformVector(Direction).GetSafeNormal());
-	double Nearest = TNumericLimits<double>::Max();
-	const FIntVector* HitTriangle = nullptr;
-	FVector Barycentric = FVector::ZeroVector;
-	// Only on mouse-down. Include plain-skinned faces so a body in front of the cloth occludes the pick.
-	for (const FIntVector& T : CookMesh.Triangles)
-	{
-		const UE::Geometry::FTriangle3d Triangle{FVector(Positions[T.X]), FVector(Positions[T.Y]), FVector(Positions[T.Z])};
-		UE::Geometry::FIntrRay3Triangle3d Hit(Ray, Triangle);
-		if (Hit.Find() && Hit.RayParameter < Nearest)
-		{
-			Nearest = Hit.RayParameter;
-			HitTriangle = &T;
-			Barycentric = Hit.TriangleBaryCoords;
-		}
-	}
-	if (!HitTriangle) return false;
-
-	// A reduced render triangle can be driven by up to nine solver particles.
-	// Combine their contributions at the clicked point, including shared particles at welded corners.
-	TMap<int32, double> Contributions;
-	for (int32 Corner = 0; Corner < 3; ++Corner)
-	{
-		const int32 V = (*HitTriangle)[Corner];
-		if (Data.RenderToParticle[V] == INDEX_NONE) continue;
-		if (Data.RenderBindingParticles.IsValidIndex(V) && Data.RenderBindingWeights.IsValidIndex(V))
-		{
-			const FVector4f& W = Data.RenderBindingWeights[V];
-			if (W.W <= 0) continue;
-			for (int32 K = 0; K < 3; ++K)
-			{
-				Contributions.FindOrAdd(Data.RenderBindingParticles[V][K]) += Barycentric[Corner] * W[K];
-			}
-		}
-		else
-		{
-			Contributions.FindOrAdd(Data.RenderToParticle[V]) += Barycentric[Corner];
-		}
-	}
-	double BestWeight = UE_KINDA_SMALL_NUMBER;
-	int32 BestParticle = INDEX_NONE;
-	for (const auto& Entry : Contributions)
-	{
-		if (Entry.Value <= BestWeight || !Data.Particles.IsValidIndex(Entry.Key)) continue;
-		const FChiffonParticle& P = Data.Particles[Entry.Key];
-		const UChiffonSetting* Swing = Deformer->Settings.IsValidIndex(P.Group) ? Deformer->Settings[P.Group].Get() : nullptr;
-		if (!Swing || !Swing->IsSimulated() || Swing->MaxDistance <= 0 || P.Mask <= 0 || !Positions.IsValidIndex(P.RenderVertex)) continue;
-		if (!CanPullMask(P.Mask, *Swing, Deformer->ResolveSolverCounts(*Swing).SkinPositionIterations)) continue;
-		BestWeight = Entry.Value;
-		BestParticle = Entry.Key;
-	}
+	FVector Contact;
+	const int32 BestParticle = PickChiffonGrabParticle(*Deformer, Data, CookMesh.Triangles, Positions, Ray, bPressSoftBodies, Contact);
 	if (BestParticle == INDEX_NONE) return false;
 	const FVector3f Start = DisplayedParticle(Data, BestParticle, Positions);
-	GrabPlaneOrigin = Transform.TransformPosition(Ray.PointAt(Nearest));
+	GrabPlaneOrigin = Transform.TransformPosition(Contact);
 	GrabPlaneNormal = ViewNormal;
 	GrabWorldTarget = Transform.TransformPosition(FVector(Start));
 	const int32 Group = Data.Particles[BestParticle].Group;

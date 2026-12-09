@@ -7,7 +7,7 @@ struct FFollowBinding
 	float NormalOffset;
 	float AnimatedOutwardSign;
 	float AnimatedClearance;
-	float Padding;
+	uint SoftBodyTarget;
 };
 StructuredBuffer<FFollowBinding> Followers;
 StructuredBuffer<float4> Skin;
@@ -38,26 +38,39 @@ void MainCS(uint3 Id : SV_DispatchThreadID)
 	float3 SkinAB = Skin[V.z].xyz - Skin[V.y].xyz, SkinAC = Skin[V.w].xyz - Skin[V.y].xyz;
 	float3 SkinN = cross(SkinAB, SkinAC);
 	float3 Position = Skin[V.x].xyz + A - Skin[V.y].xyz;
-	if (dot(N, N) > 1.e-12)
+	// Only a soft driver should stay on the skinned side. Cloth can legitimately turn over.
+	float3 Anchor = A + AB * Binding.Coordinates.x + AC * Binding.Coordinates.y;
+	float AreaSq = dot(N, N);
+	float SkinAreaSq = dot(SkinN, SkinN);
+	bool HasSkinFrame = SkinAreaSq > 1.e-12;
+	bool Protect = Binding.SoftBodyTarget != 0 && HasSkinFrame;
+	// Keep the solved anchor even when the triangle collapses and loses its local frame.
+	bool UseSkinFrame = Protect && AreaSq <= max(1.e-12, SkinAreaSq * 1.e-8);
+	if (UseSkinFrame || AreaSq > 1.e-12)
 	{
-		N = normalize(N);
-		float3 X = normalize(AB);
-		Position = A + AB * Binding.Coordinates.x + AC * Binding.Coordinates.y
-			+ X * Binding.Coordinates.z + cross(N, X) * Binding.Coordinates.w + N * Binding.NormalOffset;
-		if (dot(SkinN, SkinN) > 1.e-12)
+		N = normalize(UseSkinFrame ? SkinN : N);
+		float3 X = normalize(UseSkinFrame ? SkinAB : AB);
+		if (Protect && dot(N, SkinN) < 0)
+		{
+			N = -N;
+			// An inversion can also reverse the first edge. Keep shading and offsets in the same frame.
+			if (dot(X, SkinAB) < 0) X = -X;
+		}
+		// The cooked signed offset already includes the static fit's minimum outside clearance.
+		float3 Gap = X * Binding.Coordinates.z + cross(N, X) * Binding.Coordinates.w + N * Binding.NormalOffset;
+		if (HasSkinFrame)
 		{
 			float3 SkinX = normalize(SkinAB);
 			SkinN = normalize(SkinN);
 			if (Binding.AnimatedOutwardSign != 0)
 			{
 				float3 SkinPoint = Skin[V.y].xyz + SkinAB * Binding.Coordinates.x + SkinAC * Binding.Coordinates.y;
-				float3 Gap = Skin[V.x].xyz - SkinPoint;
+				Gap = RotateDirection(Skin[V.x].xyz - SkinPoint, SkinX, SkinN, X, N);
 				if (Binding.AnimatedClearance > 0)
 				{
-					float3 Outward = SkinN * Binding.AnimatedOutwardSign;
+					float3 Outward = N * Binding.AnimatedOutwardSign;
 					Gap += Outward * max(0, Binding.AnimatedClearance - dot(Gap, Outward));
 				}
-				Position = A + AB * Binding.Coordinates.x + AC * Binding.Coordinates.y + RotateDirection(Gap, SkinX, SkinN, X, N);
 			}
 			[unroll] for (uint K = 0; K < 2; ++K)
 			{
@@ -65,6 +78,7 @@ void MainCS(uint3 Id : SV_DispatchThreadID)
 				OutputTangents[2 * V.x + K] = float4(RotateDirection(T.xyz, SkinX, SkinN, X, N), T.w);
 			}
 		}
+		Position = Anchor + Gap;
 	}
 	OutputPositions[3 * V.x] = Position.x;
 	OutputPositions[3 * V.x + 1] = Position.y;

@@ -110,6 +110,8 @@ struct FChiffonFollowBinding
 	// Nonzero records the exterior normal direction for an animated-fit binding.
 	UPROPERTY() float AnimatedOutwardSign = 0;
 	UPROPERTY() float AnimatedClearance = 0;
+	// Runtime only. Use the last word of the GPU record without changing serialized bindings.
+	uint32 bSoftBodyTarget = 0;
 };
 
 /** Nodes index three layers of the same surface: skin, mobile interior, attached backing.

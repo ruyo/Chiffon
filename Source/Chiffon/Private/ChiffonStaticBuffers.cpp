@@ -143,7 +143,8 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 		Buffers->EdgeLeaves=Upload(EdgeLeaves,TEXT("Chiffon.EdgeLeaves"));
 		if (!Data->Followers.IsEmpty())
 		{
-			static_assert(sizeof(FChiffonFollowBinding) == 48 && STRUCT_OFFSET(FChiffonFollowBinding, Coordinates) == 16 && STRUCT_OFFSET(FChiffonFollowBinding, NormalOffset) == 32 && STRUCT_OFFSET(FChiffonFollowBinding, AnimatedClearance) == 40);
+			static_assert(sizeof(FChiffonFollowBinding) == 48 && STRUCT_OFFSET(FChiffonFollowBinding, Coordinates) == 16 && STRUCT_OFFSET(FChiffonFollowBinding, NormalOffset) == 32 && STRUCT_OFFSET(FChiffonFollowBinding, AnimatedClearance) == 40
+				&& STRUCT_OFFSET(FChiffonFollowBinding, bSoftBodyTarget) == 44);
 			Buffers->Followers = Upload(Data->Followers, TEXT("Chiffon.Followers"));
 		}
 		Buffers->UV = Upload(Data->UV, TEXT("Chiffon.UV"));
