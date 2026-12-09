@@ -36,6 +36,28 @@ class FSkeletalMeshLODRenderData;
 class FSkinWeightVertexBuffer;
 TSharedPtr<const FChiffonCpuSkinData> ReadChiffonSkinData(const FSkeletalMeshLODRenderData& LOD, const FSkinWeightVertexBuffer& Weights, const FChiffonSimulationData& Data);
 
+struct FChiffonContactEdge
+{
+	uint32 A, B, Group;
+	bool bQuery;
+	FVector3f Low, High;
+};
+
+struct FChiffonCpuScratch
+{
+	TArray<FVector3f> Surface;
+	TArray<FVector3f> MorphDeltas;
+	TArray<int32> ActiveVertices;
+	TArray<FVector3f> SkinNormals;
+	TArray<float> Mass, Radius, SkinStrengths;
+	TArray<float> Lambdas;
+	TArray<FVector3f> EdgeLambdas, PoseLambdas, Anchor, CoarseDisplacement;
+	TArray<FChiffonContactEdge> Edges;
+	TArray<FVector3f> Push;
+	TBitArray<> FromSkin;
+	TMultiMap<FIntVector, int32> Grid;
+};
+
 TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData& Data, const FChiffonCpuSkinData& Source,
 	const TArray<uint32>& Border, const FChiffonFrame& Frame, float Delta, const FChiffonCpuResult* Last,
-	bool bSimulate, bool bCollide, bool bAllowParallel);
+	bool bSimulate, bool bCollide, bool bAllowParallel, FChiffonCpuScratch* Scratch = nullptr);

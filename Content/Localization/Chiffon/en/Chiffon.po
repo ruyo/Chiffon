@@ -5509,85 +5509,92 @@ msgid "Auto Disable Heavy Cloth"
 msgstr "Auto Disable Heavy Cloth"
 
 #. Key:	IssueSummary
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3529)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3529)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(52)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(52)
 msgctxt "ChiffonSettingEditor,IssueSummary"
 msgid "{0} of {1} vertices simulated: {2} pinned, {3} in between, {4} free. Pieces: {5}."
 msgstr "{0} of {1} vertices simulated: {2} pinned, {3} in between, {4} free. Pieces: {5}."
 
 #. Key:	IssueNone
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3537)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3537)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(64)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(64)
 msgctxt "ChiffonSettingEditor,IssueNone"
 msgid "No problems"
 msgstr "No problems"
 
 #. Key:	ProxyParticleSummary
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3545)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3545)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(72)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(72)
 msgctxt "ChiffonSettingEditor,ProxyParticleSummary"
 msgid "Simulation particles: {0} / {1} ({2}% reduction)."
 msgstr "Simulation particles: {0} / {1} ({2}% reduction)."
 
 #. Key:	IssueNothingSelected
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3553)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3553)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(12)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(12)
 msgctxt "ChiffonSettingEditor,IssueNothingSelected"
 msgid "No vertex is simulated. Check the Range step."
 msgstr "No vertex is simulated. Check the Range step."
 
+#. Key:	IssueUnboundFollow
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(14)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(14)
+msgctxt "ChiffonSettingEditor,IssueUnboundFollow"
+msgid "{0} selected vertices have no surface binding. Check the follow target and range."
+msgstr "{0} selected vertices have no surface binding. Check the follow target and range."
+
 #. Key:	UnpinnedWarning
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3558)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3558)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(17)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(17)
 msgctxt "ChiffonSettingEditor,UnpinnedWarning"
 msgid "{0} of {1} pieces have no pinned vertex (mask 0). They hang only from Max Swing Distance, so they sink and stretch when it is large. They are red in the Simulated view."
 msgstr "{0} of {1} pieces have no pinned vertex (mask 0). They hang only from Max Swing Distance, so they sink and stretch when it is large. They are red in the Simulated view."
 
 #. Key:	FixUnpinned
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3562)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3562)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(19)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(19)
 msgctxt "ChiffonSettingEditor,FixUnpinned"
 msgid "Pin Each Piece At Its Root"
 msgstr "Pin Each Piece At Its Root"
 
 #. Key:	FixUnpinnedTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3563)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3563)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(20)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(20)
 msgctxt "ChiffonSettingEditor,FixUnpinnedTip"
 msgid "Adds a Distance From Piece Root layer (Minimum, pinned at 0 cm, free at 3 cm), or turns the existing one fully on. Choose how the root is found under the layer. Ctrl+Z undoes it."
 msgstr "Adds a Distance From Piece Root layer (Minimum, pinned at 0 cm, free at 3 cm), or turns the existing one fully on. Choose how the root is found under the layer. Ctrl+Z undoes it."
 
 #. Key:	IssueRebuild
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3566)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3566)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(23)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(23)
 msgctxt "ChiffonSettingEditor,IssueRebuild"
 msgid "Rebuild"
 msgstr "Rebuild"
 
 #. Key:	RebuildNowTip
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3566)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3566)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(23)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(23)
 msgctxt "ChiffonSettingEditor,RebuildNowTip"
 msgid "Rebuilds the cook cache used by the preview now."
 msgstr "Rebuilds the cook cache used by the preview now."
 
 #. Key:	IssueNoPhysicsAssetSet
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3571)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3571)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(26)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(26)
 msgctxt "ChiffonSettingEditor,IssueNoPhysicsAssetSet"
 msgid "The mesh has no physics asset, so the preview has no capsules to collide with. Set Physics Asset (Character, on the left), or the character's own is used in the level."
 msgstr "The mesh has no physics asset, so the preview has no capsules to collide with. Set Physics Asset (Character, on the left), or the character's own is used in the level."
 
 #. Key:	IssueParticles
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3576)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3576)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(28)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(28)
 msgctxt "ChiffonSettingEditor,IssueParticles"
 msgid "{0} particles are simulated on this mesh. The target is about 10,000."
 msgstr "{0} particles are simulated on this mesh. The target is about 10,000."
 
 #. Key:	IssueTopology
-#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3581)
-#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditor.cpp(3581)
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(30)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(30)
 msgctxt "ChiffonSettingEditor,IssueTopology"
 msgid "The simulated part has {0} non-manifold edges and {1} degenerate triangles. Bending is skipped there."
 msgstr "The simulated part has {0} non-manifold edges and {1} degenerate triangles. Bending is skipped there."

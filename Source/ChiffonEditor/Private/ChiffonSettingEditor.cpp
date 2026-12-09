@@ -352,6 +352,7 @@ void FChiffonSettingEditor::RefreshMask()
 			{
 				int32 Bound = 0;
 				for (const auto& Binding : Preview.FollowBindings) Bound += Binding.Vertices.Y != INDEX_NONE;
+				UnboundFollowVertices = Preview.FollowBindings.Num() - Bound;
 				Status = FText::Format(LOCTEXT("FollowSummary", "{0} of {1} selected vertices bound to the target."), Bound, SelectedCount);
 			}
 			else Status = FText::Format(LOCTEXT("Summary", "{0} of {1} vertices are simulated."), SelectedCount, Preview.Selected.Num());

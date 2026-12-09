@@ -1353,8 +1353,7 @@ bool FChiffonRotationInertiaTest::RunTest(const FString& Parameters)
 				const float Angle = bTurn ? Step * FMath::Max(0, Tick - TurnFrom + 1) : 0.f;
 				Frame.Transform = FTransform(FQuat(FVector::UpVector, Angle));
 				Frame.TeleportAngle = TeleportAngle;
-				Frame.ExtraGroups.Reset();
-				for (int32 G = 0; G < 2; ++G) { Frame.ExtraGroups.Emplace(Inertia, MaxSpeed, 0, 0); Frame.ExtraGroups.Emplace(-1, 0, 0, 0); }
+				Frame.GroupMotionLimits.Init(FChiffonGroupMotionLimits{.AngularInertia = Inertia, .MaxAngularSpeedRadPerSec = MaxSpeed}, 2);
 			});
 	};
 	const FOptimizationRun Still = Run(1.f, 0.f, 0.f, false), Follow = Run(0.f, 0.f, 0.f, true), Lag = Run(1.f, 0.f, 0.f, true);
@@ -1383,19 +1382,28 @@ bool FChiffonBackstopTest::RunTest(const FString& Parameters)
 	// particle above the skin surface; without it the tips sink well below.
 	const auto Data = WithSkinNormals(MakeOptimizationMesh(5));
 	constexpr int32 Frames = 12;
-	auto Run = [&](float Clearance)
+	auto Run = [&](float Clearance0, float Clearance1)
 	{
 		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
 			[=](int32, FChiffonFrame& Frame, float&)
 			{
 				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(0, -980, 0, 0.05f);
 				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
-				Frame.ExtraGroups.Reset();
-				for (int32 G = 0; G < 2; ++G) { Frame.ExtraGroups.Emplace(0, 0, 0, 0); Frame.ExtraGroups.Emplace(Clearance, 0, 0, 0); }
+				Frame.GroupMotionLimits = { FChiffonGroupMotionLimits{.BackstopClearanceCm = Clearance0},
+					FChiffonGroupMotionLimits{.BackstopClearanceCm = Clearance1} };
 			}, false); // The harness tangent buffer is not a real vertex buffer; the corners would turn the tangent pass on.
 	};
-	const FOptimizationRun Free = Run(-1.f), Limited = Run(0.f);
-	if (!TestTrue(TEXT("Readbacks complete"), Free.bOK && Limited.bOK && Free.Particles.Num() == Frames && Limited.Particles.Num() == Frames)) return false;
+	const FOptimizationRun Free = Run(-1.f, -1.f), Limited = Run(0.f, 0.f), Mixed = Run(-1.f, 0.f);
+	if (!TestTrue(TEXT("Readbacks complete"), Free.bOK && Limited.bOK && Mixed.bOK &&
+		Free.Particles.Num() == Frames && Limited.Particles.Num() == Frames && Mixed.Particles.Num() == Frames)) return false;
+	// The two disconnected strips have different group IDs. Check the GPU reads each group's own pair of float4s.
+	bool bGroupsMatch = true;
+	for (int32 P = 0; P < Data->Particles.Num(); ++P)
+	{
+		const auto& Reference = Data->Particles[P].Y == 0 ? Free : Limited;
+		bGroupsMatch &= Mixed.Particles.Last()[P].Equals(Reference.Particles.Last()[P], 1.e-4f);
+	}
+	TestTrue(TEXT("Each group matches its independently configured backstop"), bGroupsMatch);
 	auto Deepest = [&](const FOptimizationRun& Run)
 	{
 		// Depth below the skin along +Y; the skin bends slowly, so its normal stays near +Y.
@@ -1412,6 +1420,17 @@ bool FChiffonBackstopTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("Deepest particle below the skin: %.3f cm free, %.3f cm with the backstop"), FreeDepth, LimitedDepth));
 	TestTrue(TEXT("Without the backstop the tips sink below the skin"), FreeDepth < -0.5f);
 	TestTrue(TEXT("The backstop keeps the particles at the skin surface"), LimitedDepth > -0.1f);
+	// Sub-tick render frames (Ticks == 0) and SimulationBlend == 0 frames skip solver-only transient buffers while keeping backstop and collision intact.
+	const FOptimizationRun SubTick = RunOptimizationMesh(Data, 1, false, 0, 16, true, 0, false, false, {}, ELightweightTest::Standard,
+		[](int32 Tick, FChiffonFrame& Frame, float& Dt)
+		{
+			Dt = 1.f / 120.f;
+			Frame.SimulationBlend = Tick < 4 ? 0.f : 1.f;
+			for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(0, -980, 0, 0.05f);
+			Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
+			Frame.GroupMotionLimits.Init(FChiffonGroupMotionLimits{.BackstopClearanceCm = 0.f}, 2);
+		}, false);
+	TestTrue(TEXT("Paused and sub-tick frames complete cleanly with backstop and collision"), SubTick.bOK && SubTick.Particles.Num() == 16);
 	return !HasAnyErrors();
 }
 
@@ -1430,8 +1449,8 @@ bool FChiffonCapsuleFrictionTest::RunTest(const FString& Parameters)
 				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(-400, -980, 0, 0.02f);
 				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
 				Frame.Capsules = { FVector4f(1, -30, -1, 30), FVector4f(1, -30, -1, 0), FVector4f(101, -30, -1, 30), FVector4f(101, -30, -1, 0) };
-				Frame.ExtraGroups.Reset();
-				if (bExtras) for (int32 G = 0; G < 2; ++G) { Frame.ExtraGroups.Emplace(0, 0, Friction, 0); Frame.ExtraGroups.Emplace(-1, 0, 0, 0); }
+				Frame.GroupMotionLimits.Reset();
+				if (bExtras) Frame.GroupMotionLimits.Init(FChiffonGroupMotionLimits{.CollisionFriction = Friction}, 2);
 			});
 	};
 	const FOptimizationRun Plain = Run(0.f, false), Zero = Run(0.f, true), Sticky = Run(1.f, true);
@@ -1474,8 +1493,9 @@ bool FChiffonCpuPhaseATest::RunTest(const FString& Parameters)
 	};
 	auto Extras = [](float Inertia, float MaxSpeed, float Friction, float Clearance, float Radius)
 	{
-		TArray<FVector4f> Out;
-		for (int32 G = 0; G < 2; ++G) { Out.Emplace(Inertia, MaxSpeed, Friction, 0); Out.Emplace(Clearance, Radius, 0, 0); }
+		TArray<FChiffonGroupMotionLimits> Out;
+		Out.Init(FChiffonGroupMotionLimits{.AngularInertia = Inertia, .MaxAngularSpeedRadPerSec = MaxSpeed,
+			.CollisionFriction = Friction, .BackstopClearanceCm = Clearance, .BackstopRadiusCm = Radius}, 2);
 		return Out;
 	};
 
@@ -1483,9 +1503,9 @@ bool FChiffonCpuPhaseATest::RunTest(const FString& Parameters)
 	{
 		FChiffonFrame Frame = MakeCpuTestFrame();
 		const auto Free = Settle(Frame, 10);
-		Frame.ExtraGroups = Extras(0, 0, 0, 0, 0);
+		Frame.GroupMotionLimits = Extras(0, 0, 0, 0, 0);
 		const auto Plane = Settle(Frame, 10);
-		Frame.ExtraGroups = Extras(0, 0, 0, 0, 2);
+		Frame.GroupMotionLimits = Extras(0, 0, 0, 0, 2);
 		const auto Sphere = Settle(Frame, 10);
 		if (!TestTrue(TEXT("Valid CPU backstop results"), Free && Plane && Sphere)) return false;
 		const FVector3f Target = Data->RestPositions[Tip];
@@ -1495,6 +1515,25 @@ bool FChiffonCpuPhaseATest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("CPU: without the backstop the tip sinks"), FreeDepth < -0.5f);
 		TestTrue(TEXT("CPU: the plane backstop holds the tip at the surface"), PlaneDepth > -1.e-3f);
 		TestTrue(TEXT("CPU: the sphere backstop holds the tip outside the sphere"), SphereGap > -1.e-3f);
+
+		// Unsimulated body vertices outside the cloth 1-ring must not be skinned on CPU Async when only the backstop is enabled.
+		auto PartialData = MakeShared<FChiffonSimulationData, ESPMode::ThreadSafe>(*Data);
+		PartialData->RenderToParticle.Add(INDEX_NONE);
+		PartialData->CornerRanges.Emplace(PartialData->Corners.Num(), 0);
+		PartialData->NormalSigns.Add(1.f);
+		FChiffonCpuSkinData PartialSkin = Skin;
+		PartialSkin.Positions.Add(FVector3f::ZeroVector);
+		PartialSkin.Ranges.Emplace(PartialSkin.Influences.Num(), 1);
+		PartialSkin.Influences.Add((99u << 16) | 65535u); // Invalid bone index if touched.
+		FChiffonCpuScratch ReusedScratch;
+		TSharedPtr<const FChiffonCpuResult> Reused;
+		for (int32 I = 0; I < 10; ++I)
+		{
+			Reused = SolveChiffonCpu(*PartialData, PartialSkin, {}, Frame, Dt, Reused.Get(), true, true, false, &ReusedScratch);
+			if (!Reused) break;
+		}
+		TestTrue(TEXT("CPU: backstop skips unsimulated vertices outside the 1-ring and matches full skinning"),
+			Reused && Reused->Positions == Sphere->Positions);
 	}
 	// Friction: a big sphere under the strips, gravity into it and to the side (-X).
 	{
@@ -1504,7 +1543,7 @@ bool FChiffonCpuPhaseATest::RunTest(const FString& Parameters)
 		Frame.MotionGroups = { FVector4f(1, 0, 0, 1), FVector4f(1, 0, 1, 1) };
 		Frame.CapsulePushOutIterations = 2;
 		const auto Slide = Settle(Frame, 20);
-		Frame.ExtraGroups = Extras(0, 0, 1, -1, 0);
+		Frame.GroupMotionLimits = Extras(0, 0, 1, -1, 0);
 		const auto Stick = Settle(Frame, 20);
 		if (!TestTrue(TEXT("Valid CPU friction results"), Slide && Stick)) return false;
 		const float SlideX = Data->RestPositions[Tip].X - Slide->Positions[Tip].X, StickX = Data->RestPositions[Tip].X - Stick->Positions[Tip].X;
@@ -1519,7 +1558,7 @@ bool FChiffonCpuPhaseATest::RunTest(const FString& Parameters)
 		Frame.SolverGroups[0] = Frame.SolverGroups[2] = FVector4f(0, 0, 0, 0.05f);
 		auto Turned = [&](float Inertia, float TeleportAngle)
 		{
-			Frame.ExtraGroups = Extras(Inertia, 0, 0, -1, 0);
+			Frame.GroupMotionLimits = Extras(Inertia, 0, 0, -1, 0);
 			Frame.TeleportAngle = TeleportAngle;
 			return Settle(Frame, 4, [&](int32 I) { Frame.Transform = FTransform(FQuat(FVector::UpVector, I == 3 ? 0.02 : 0.0)); });
 		};

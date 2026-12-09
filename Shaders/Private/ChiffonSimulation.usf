@@ -279,22 +279,48 @@ float3 ClampToPin(uint P, float3 X, float3 Center)
 	float Length = length(Delta);
 	return Center + Delta * min(1.0, Radius / max(Length, 1.e-8));
 }
+// Two float4 elements per group, packed by FChiffonSolverRecorder::BindFrame.
+float3 GroupTurn(uint G) { return GroupExtras[2 * G].xyz * RotationFraction; }
 float GroupFriction(uint G) { return GroupExtras[2 * G].w; }
+float GroupBackstopClearance(uint G) { return GroupExtras[2 * G + 1].x; }
+float GroupBackstopRadius(uint G) { return GroupExtras[2 * G + 1].y; }
+// Pack a unit skin normal into Targets[].w using two 14-bit octahedral coordinates under a fixed 0x20000000
+// tag so the bit pattern is always a normal finite float (never NaN, Inf or denormal) and 0 means "no normal".
+float PackSkinNormal(float3 N)
+{
+	float L1 = abs(N.x) + abs(N.y) + abs(N.z);
+	if (L1 < 0.5) return 0;
+	float2 Oct = N.xy / L1;
+	if (N.z < 0) Oct = (1.0 - abs(Oct.yx)) * float2(Oct.x >= 0 ? 1.0 : -1.0, Oct.y >= 0 ? 1.0 : -1.0);
+	uint2 Q = uint2(round(saturate(Oct * 0.5 + 0.5) * 16383.0));
+	return asfloat(0x20000000u | (Q.y << 14) | Q.x);
+}
+bool UnpackSkinNormal(float Packed, out float3 N)
+{
+	uint Bits = asuint(Packed);
+	if ((Bits & 0xf0000000u) != 0x20000000u) { N = 0; return false; }
+	float2 Oct = float2(Bits & 16383u, (Bits >> 14) & 16383u) * (2.0 / 16383.0) - 1.0;
+	N = float3(Oct, 1.0 - abs(Oct.x) - abs(Oct.y));
+	if (N.z < 0) N.xy = (1.0 - abs(N.yx)) * float2(N.x >= 0 ? 1.0 : -1.0, N.y >= 0 ? 1.0 : -1.0);
+	N = SafeUnit(N);
+	return dot(N, N) >= 0.25;
+}
 // Backstop: keep the particle from going deeper than Mask x Clearance under the skin surface at its target.
 // A positive radius limits it by a sphere behind the surface instead of the tangent plane.
 float3 ProjectBackstop(uint P, float3 X, float3 Center)
 {
-	float2 Backstop = GroupExtras[2 * Meta[P].y + 1].xy;
-	if (Backstop.x < 0) return X;
-	// Computed here rather than stored: a stored normal would need one more UAV, and the fused passes are at the limit.
-	float3 N = ParticleSkinNormal(P);
-	if (dot(N, N) < 0.25) return X;
-	float Clearance = Mask(P) * Backstop.x;
-	if (Backstop.y <= 0) return X + max(0, -Clearance - dot(X - Center, N)) * N;
-	float3 SphereCenter = Center - (Backstop.y + Clearance) * N;
+	uint G = Meta[P].y;
+	float BackstopClearance = GroupBackstopClearance(G);
+	float BackstopRadius = GroupBackstopRadius(G);
+	if (BackstopClearance < 0) return X;
+	float3 N;
+	if (!UnpackSkinNormal(Targets[P].w, N)) return X;
+	float Clearance = Mask(P) * BackstopClearance;
+	if (BackstopRadius <= 0) return X + max(0, -Clearance - dot(X - Center, N)) * N;
+	float3 SphereCenter = Center - (BackstopRadius + Clearance) * N;
 	float3 D = X - SphereCenter;
 	float L = length(D);
-	return L < Backstop.y ? SphereCenter + Backstop.y * (L > 1.e-6 ? D / L : N) : X;
+	return L < BackstopRadius ? SphereCenter + BackstopRadius * (L > 1.e-6 ? D / L : N) : X;
 }
 // The solver's limits around the skin target: the backstop, then Max Swing Distance.
 float3 ProjectPin(uint P, float3 X, float3 Center)
@@ -320,7 +346,6 @@ float3 RotateByVector(float3 V, float3 R)
 	float C = cos(Angle), S = sin(Angle);
 	return V * C + cross(K, V) * S + K * dot(K, V) * (1 - C);
 }
-float3 GroupTurn(uint G) { return GroupExtras[2 * G].xyz * RotationFraction; }
 
 // Long range attachment: stay within the rest surface distance (plus slack) of the tether anchor's current
 // position. Measuring from the anchor's skin target instead would have to add the anchor's own swing range,
@@ -837,10 +862,14 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 #elif CJ_PASS == CJ_PASS_Targets // Gather representative skin targets. Initialize Verlet history once.
 	if (I >= NumParticles) return;
 	float4 Target = ParticleSkin(I);
-	Targets[I] = Target;
 	// Also runs on frames with no fixed tick: switching to 1 clears old motion immediately.
 	if (FollowsSkin(I)) { Positions[I] = Target; PreviousPositions[I] = Target; PreviousOffsets[I] = 0; LastTargets[I] = Target; }
 	if (ResetState != 0) { Positions[I] = Target; PreviousPositions[I] = Target; LastTargets[I] = Target; FrameTargets[I] = Target; PreviousOffsets[I] = 0; }
+	Target.w = RangeStart != 0 && GroupBackstopClearance(Meta[I].y) >= 0 ? PackSkinNormal(ParticleSkinNormal(I)) : 0;
+	Targets[I] = Target;
+#elif CJ_PASS == CJ_PASS_SkinNormals // Deferred backstop normal cache after GPU Early finishes non-particle render skinning.
+	if (I >= NumParticles || GroupBackstopClearance(Meta[I].y) < 0) return;
+	Targets[I].w = PackSkinNormal(ParticleSkinNormal(I));
 #elif CJ_PASS == CJ_PASS_Verlet || CJ_PASS == CJ_PASS_VerletReset // Verlet integration; 46 also clears the constraint multipliers (pass 8).
 #if CJ_PASS == CJ_PASS_VerletReset
 	if (I < NumConstraints) { Lambdas[I] = 0; ShapeLambdas[I] = 0; }
@@ -1160,7 +1189,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 #elif CJ_PASS == CJ_PASS_StoreTargets
 	if (I >= NumParticles) return;
 	// Pose at the end of the latest tick, so render offsets compare positions and skin of the same instant.
-	LastTargets[I] = lerp(FrameTargets[I], Targets[I], TickEndFrac);
+	LastTargets[I] = float4(lerp(FrameTargets[I].xyz, Targets[I].xyz, TickEndFrac), 1);
 #elif CJ_PASS == CJ_PASS_ResetLambda
 	if (I >= NumConstraints) return;
 	Lambdas[I] = 0;
@@ -1308,7 +1337,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	PreviousOffsets[I] = float4(Positions[I].xyz - TickStartTarget(I), 0);
 #elif CJ_PASS == CJ_PASS_StoreFrameTargets // This frame's skin targets become the next frame's interpolation start.
 	if (I >= NumParticles) return;
-	FrameTargets[I] = Targets[I];
+	FrameTargets[I] = float4(Targets[I].xyz, 1);
 #elif CJ_PASS == CJ_PASS_InertiaShift // Inertia: keep free particles where they were in the world while the component moves (ComponentDelta = this part of the move).
 	if (I >= NumParticles || ResetState != 0 || InvMass(I) == 0) return;
 	float3 Shift = ComponentDelta * MotionGroups[Meta[I].y].x;

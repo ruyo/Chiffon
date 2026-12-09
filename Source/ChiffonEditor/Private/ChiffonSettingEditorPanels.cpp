@@ -329,7 +329,6 @@ TSharedRef<SWidget> MakeBarSpin(const FText& Label, const FText& ToolTip, float 
 		];
 }
 
-const FLinearColor IssueColor(1.0f, 0.75f, 0.3f);
 }
 
 TSharedRef<SWidget> FChiffonSettingEditor::BuildPostProcessNotification()
@@ -679,124 +678,6 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 			.Visibility_Lambda([this]() { return PreviewGuardWarning.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
 			.Text_Lambda([this]() { return PreviewGuardWarning; })
 		]
-	];
-}
-
-FText FChiffonSettingEditor::GetCacheIssueText() const
-{
-	return bCacheProblem ? CacheStatus : FText::GetEmpty();
-}
-
-bool FChiffonSettingEditor::HasIssues() const
-{
-	if (!Mesh || !bMeshValid || !bPreviewValid || SelectedCount == 0 || !GetCacheIssueText().IsEmpty())
-	{
-		return true;
-	}
-	if (Setting && Setting->IsFollower()) return Preview.Unpinned.Contains(true);
-	if (Preview.UnpinnedPieces > 0 && Setting && Setting->MaxDistance > 0.0f)
-	{
-		return true;
-	}
-	if (Setting && Setting->bPhysicsAssetCollision && !GetEffectivePhysicsAsset())
-	{
-		return true;
-	}
-	return Cache && (Cache->Data.Particles.Num() > 10000 || Cache->Data.NonManifoldEdges > 0 || Cache->Data.DegenerateTriangles > 0);
-}
-
-TSharedRef<SWidget> FChiffonSettingEditor::BuildIssuesBar()
-{
-	// One line per problem; each is collapsed while its condition does not hold.
-	auto Row = [](TFunction<FText()> Text, const FText& FixLabel = FText::GetEmpty(), const FText& FixTip = FText::GetEmpty(), TFunction<void()> Fix = nullptr)
-	{
-		const TSharedRef<SHorizontalBox> Box = SNew(SHorizontalBox)
-			.Visibility_Lambda([Text]() { return Text().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
-			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-			[
-				SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(IssueColor).Text_Lambda([Text]() { return Text(); })
-			];
-		if (Fix)
-		{
-			Box->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0, 0, 0)
-			[
-				SNew(SButton).Text(FixLabel).ToolTipText(FixTip).OnClicked_Lambda([Fix]() { Fix(); return FReply::Handled(); })
-			];
-		}
-		return Box;
-	};
-	const FMargin Line(0, 2);
-	return SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder"))).Padding(FMargin(8, 4))
-	[
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-			[
-				SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
-				{
-					if (!bMeshValid || !bPreviewValid)
-					{
-						return FText::GetEmpty();
-					}
-					if (Setting && Setting->IsFollower()) return Status;
-					return FText::Format(LOCTEXT("IssueSummary", "{0} of {1} vertices simulated: {2} pinned, {3} in between, {4} free. Pieces: {5}."),
-						SelectedCount, Preview.Selected.Num(), PinnedCount, PartialCount, FreeCount, Preview.Pieces);
-				})
-			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0, 0, 0)
-			[
-				SNew(STextBlock).ColorAndOpacity(FLinearColor(0.35f, 0.8f, 0.4f))
-				.Visibility_Lambda([this]() { return HasIssues() ? EVisibility::Collapsed : EVisibility::Visible; })
-				.Text(LOCTEXT("IssueNone", "No problems"))
-			]
-		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)
-		[
-			SNew(STextBlock).Text_Lambda([this]()
-			{
-				if ((Setting && Setting->IsFollower()) || !Cache || Cache->Data.OriginalParticleCount<=0) return FText::GetEmpty();
-				return FText::Format(LOCTEXT("ProxyParticleSummary", "Simulation particles: {0} / {1} ({2}% reduction)."),
-					FText::AsNumber(Cache->Data.Particles.Num()), FText::AsNumber(Cache->Data.OriginalParticleCount),
-					FText::AsNumber(FMath::RoundToInt(100.f*(1.f-float(Cache->Data.Particles.Num())/Cache->Data.OriginalParticleCount))));
-			})
-		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]() { return !bMeshValid || !bPreviewValid ? Status : FText::GetEmpty(); })]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()
-		{
-			return bPreviewValid && SelectedCount == 0 ? LOCTEXT("IssueNothingSelected", "No vertex is simulated. Check the Range step.") : FText::GetEmpty();
-		})]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()
-			{
-				return bPreviewValid && Preview.UnpinnedPieces > 0 && Setting && Setting->MaxDistance > 0.0f
-					? FText::Format(LOCTEXT("UnpinnedWarning", "{0} of {1} pieces have no pinned vertex (mask 0). They hang only from Max Swing Distance, so they sink and stretch when it is large. They are red in the Simulated view."),
-						FText::AsNumber(Preview.UnpinnedPieces), FText::AsNumber(Preview.Pieces))
-					: FText::GetEmpty();
-			},
-			LOCTEXT("FixUnpinned", "Pin Each Piece At Its Root"),
-			LOCTEXT("FixUnpinnedTip", "Adds a Distance From Piece Root layer (Minimum, pinned at 0 cm, free at 3 cm), or turns the existing one fully on. Choose how the root is found under the layer. Ctrl+Z undoes it."),
-			[this]() { FixUnpinnedPieces(); })]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]() { return GetCacheIssueText(); },
-			LOCTEXT("IssueRebuild", "Rebuild"), LOCTEXT("RebuildNowTip", "Rebuilds the cook cache used by the preview now."),
-			[this]() { RebuildPreviewCache(); })]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()
-		{
-			return Mesh && Setting && !Setting->IsFollower() && Setting->bPhysicsAssetCollision && !GetEffectivePhysicsAsset()
-				? LOCTEXT("IssueNoPhysicsAssetSet", "The mesh has no physics asset, so the preview has no capsules to collide with. Set Physics Asset (Character, on the left), or the character's own is used in the level.") : FText::GetEmpty();
-		})]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()
-		{
-			return Cache && Cache->Data.Particles.Num() > 10000
-				? FText::Format(LOCTEXT("IssueParticles", "{0} particles are simulated on this mesh. The target is about 10,000."), FText::AsNumber(Cache->Data.Particles.Num())) : FText::GetEmpty();
-		})]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)[Row([this]()
-		{
-			return Cache && (Cache->Data.NonManifoldEdges > 0 || Cache->Data.DegenerateTriangles > 0)
-				? FText::Format(LOCTEXT("IssueTopology", "The simulated part has {0} non-manifold edges and {1} degenerate triangles. Bending is skipped there."),
-					FText::AsNumber(Cache->Data.NonManifoldEdges), FText::AsNumber(Cache->Data.DegenerateTriangles))
-				: FText::GetEmpty();
-		})]
 	];
 }
 

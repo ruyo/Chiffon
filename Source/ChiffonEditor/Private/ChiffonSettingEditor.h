@@ -152,6 +152,7 @@ private:
 	friend class UChiffonEditorTestLibrary;
 	friend class UChiffonAutomationLibrary;
 	friend class FChiffonPhysicsAssetTest;
+	friend class FChiffonEditorIssuesTest;
 	friend class FChiffonAnimationScrubTest;
 	friend class FChiffonPreviewDragTest;
 	friend class FChiffonPreviewWindTest;
@@ -324,8 +325,15 @@ private:
 	/** Under the playback bar: counts of the pin mask and one line per problem, with a fix button where there is one. */
 	TSharedRef<SWidget> BuildIssuesBar();
 	/** True when a problem line is shown (the summary then does not say "No problems"). */
-	bool HasIssues() const;
-	FText GetCacheIssueText() const;
+	struct FIssueRule
+	{
+		TFunction<bool()> IsActive;
+		TFunction<FText()> Message;
+		FText FixLabel;
+		FText FixTip;
+		TFunction<void()> Fix;
+	};
+	TArray<FIssueRule> BuildIssueRules();
 	FText GetTargetText() const;
 	FText GetStatusText() const { return Status; }
 	FText GetLegendText() const;
@@ -365,6 +373,7 @@ private:
 	FText Status;
 	/** Simulated render vertices by final mask: 0, between, 1. */
 	int32 SelectedCount = 0;
+	int32 UnboundFollowVertices = 0;
 	int32 PinnedCount = 0;
 	int32 PartialCount = 0;
 	int32 FreeCount = 0;

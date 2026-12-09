@@ -102,7 +102,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 };
 
 /** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
-constexpr int32 ChiffonPassCount = 55;
+constexpr int32 ChiffonPassCount = 56;
 /** float4 per group in FChiffonSimulationState::SoftLumpState; keep in sync with SOFT_LUMP_STRIDE in ChiffonSoftBody.ush. */
 constexpr int32 ChiffonSoftLumpStride = 5;
 
@@ -115,6 +115,24 @@ struct FChiffonPassTiming
 	TArray<int32> Types;
 };
 #endif
+
+/** Live inputs shared by the CPU and GPU solvers. Missing groups keep rotation, friction and backstop off. */
+struct FChiffonGroupMotionLimits
+{
+	float AngularInertia = 0.f;
+	float MaxAngularSpeedRadPerSec = 0.f; // Zero means unlimited.
+	float CollisionFriction = 0.f;
+	float BackstopClearanceCm = -1.f; // Negative means disabled.
+	float BackstopRadiusCm = 0.f;
+
+	float GetResistedAngle(float Angle, float DeltaSeconds) const
+	{
+		const float Capped = MaxAngularSpeedRadPerSec > 0.f ? FMath::Min(Angle, MaxAngularSpeedRadPerSec * DeltaSeconds) : Angle;
+		return Capped * FMath::Clamp(AngularInertia, 0.f, 1.f);
+	}
+
+	bool operator==(const FChiffonGroupMotionLimits&) const = default;
+};
 
 struct FChiffonFrame
 {
@@ -156,15 +174,11 @@ struct FChiffonFrame
 	float TeleportDistance = 0;
 	/** Radians. A larger turn of the component in one frame resets like a teleport. 0 = never. */
 	float TeleportAngle = 0;
-	/**
-	 * Two per group: (Rotation Inertia, Max Rotation Speed in rad/s with 0 = unlimited, Friction, 0) and
-	 * (backstop clearance in cm with a negative value = off, backstop sphere radius in cm, 0, 0). Empty = all off.
-	 */
-	TArray<FVector4f> ExtraGroups;
-	FVector4f GetExtraGroup(int32 Group, int32 Slot) const
+	TArray<FChiffonGroupMotionLimits> GroupMotionLimits;
+	const FChiffonGroupMotionLimits& GetGroupMotionLimits(int32 Group) const
 	{
-		const int32 Index = 2 * Group + Slot;
-		return ExtraGroups.IsValidIndex(2 * Group + 1) ? ExtraGroups[Index] : (Slot == 0 ? FVector4f::Zero() : FVector4f(-1, 0, 0, 0));
+		static const FChiffonGroupMotionLimits Disabled;
+		return GroupMotionLimits.IsValidIndex(Group) ? GroupMotionLimits[Group] : Disabled;
 	}
 	/** Bumped by UChiffonDeformerInstance::ResetSimulation. A solver whose history has another serial restarts at this pose. */
 	uint32 ResetSerial = 0;
