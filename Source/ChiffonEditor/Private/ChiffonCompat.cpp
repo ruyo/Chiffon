@@ -550,14 +550,57 @@ bool FChiffonCompatFormatTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const TArray<FString> Differences = Compare(FromJson(*Schema), GetSchema(), true);
+	FValues Expected = FromJson(*Schema);
+	// During development pin individually reviewed additions and version transitions to the latest
+	// released sample. A new sample automatically retires this file. The release commandlet always
+	// compares against the unmodified sample, so it still detects when a new fixture is needed.
+	const FString PendingFile = GetRoot() / (TEXT("pending-") + Versions.Last() + TEXT(".json"));
+	if (IFileManager::Get().FileExists(*PendingFile))
+	{
+		const TSharedPtr<FJsonObject> Pending = ReadJson(PendingFile);
+		const TSharedPtr<FJsonObject>* Added = nullptr;
+		const TSharedPtr<FJsonObject>* Transitions = nullptr;
+		if (!TestTrue(TEXT("Pending schema delta is readable"), Pending &&
+			Pending->TryGetObjectField(TEXT("added"), Added) && Pending->TryGetObjectField(TEXT("versions"), Transitions)))
+		{
+			return false;
+		}
+		for (const auto& Pair : FromJson(*Added))
+		{
+			if (!TestTrue(TEXT("Pending additions must be new fields or enum entries: ") + Pair.Key,
+				!Expected.Contains(Pair.Key) && (Pair.Key.StartsWith(TEXT("type.")) ||
+				Pair.Key.StartsWith(TEXT("default.")) || Pair.Key.StartsWith(TEXT("enum.")))))
+			{
+				return false;
+			}
+			Expected.Add(Pair.Key, Pair.Value);
+		}
+		for (const auto& Pair : (*Transitions)->Values)
+		{
+			const FString Key(*Pair.Key);
+			const TSharedPtr<FJsonObject>* Change = nullptr;
+			FString From, To;
+			FString* Previous = Expected.Find(Key);
+			if (!TestTrue(TEXT("Version transition must match the released version: ") + Key,
+				Key.StartsWith(TEXT("version.")) && Previous && Pair.Value->TryGetObject(Change) &&
+				(*Change)->TryGetStringField(TEXT("from"), From) && (*Change)->TryGetStringField(TEXT("to"), To) &&
+				Previous->Equals(From, ESearchCase::CaseSensitive) && !To.IsEmpty()))
+			{
+				return false;
+			}
+			*Previous = To;
+		}
+		AddInfo(FString::Printf(TEXT("Pending since %s: %d additions, %d version transitions. Generate the new sample before release."),
+			*Versions.Last(), (*Added)->Values.Num(), (*Transitions)->Values.Num()));
+	}
+	const TArray<FString> Differences = Compare(Expected, GetSchema(), true);
 	for (const FString& Difference : Differences)
 	{
-		AddError(FString::Printf(TEXT("Saved format differs from %s: %s"), *Versions.Last(), *Difference));
+		AddError(FString::Printf(TEXT("Unexpected saved format change since %s: %s"), *Versions.Last(), *Difference));
 	}
 	if (!Differences.IsEmpty())
 	{
-		AddError(TEXT("Revert the change, or convert old assets in Serialize and add a sample before the release (-run=ChiffonCompat)."));
+		AddError(TEXT("Review the change and migration. Record intended additions in the pending delta and generate the next sample before release (-run=ChiffonCompat)."));
 	}
 	return Differences.IsEmpty();
 }
@@ -601,6 +644,15 @@ bool FChiffonCompatLoadTest::RunTest(const FString& Parameters)
 					{
 						Expected.Add((*New)->GetStringField(TEXT("key")), (*New)->GetStringField(TEXT("value")));
 					}
+				}
+			}
+			// v0.0.1 omitted angular inertia. Version 7 must keep the old behavior even though new cards default to 0.5.
+			if (Version == TEXT("v0_0_1") && Name.StartsWith(TEXT("Character_")))
+			{
+				const int32 Count = FCString::Atoi(*Expected.FindRef(TEXT("Settings.Num")));
+				for (int32 Index = 0; Index < Count; ++Index)
+				{
+					Expected.Add(FString::Printf(TEXT("Settings[%d].AngularInertia"), Index), TEXT("0.000000"));
 				}
 			}
 			UObject* Asset = LoadObject<UObject>(nullptr, *FString::Printf(TEXT("/ChiffonCompat/%s/%s.%s"), *Version, *Name, *Name));
