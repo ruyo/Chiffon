@@ -197,6 +197,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 									Other->SoftLumpMaxDistance = Setting->SoftLumpMaxDistance;
 									Other->SoftLumpFeedback = Setting->SoftLumpFeedback;
 									Other->Damping = Setting->Damping;
+									Other->WindResponse = Setting->WindResponse;
 									Other->bLimitSoftRegion = true;
 									Other->SoftRegionRadii = Setting->SoftRegionRadii;
 									Other->SoftRegionCenter = Setting->SoftRegionCenter;

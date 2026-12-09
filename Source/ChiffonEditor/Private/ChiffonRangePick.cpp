@@ -145,8 +145,7 @@ void FChiffonSettingEditor::ConfirmRangePick()
 	if (!IsPickingRange() || !Pick.CanConfirm()) return;
 	const FScopedTransaction Transaction(LOCTEXT("CreatePickedSwing", "Create Swing from Selection"));
 	Deformer->Modify();
-	UChiffonSetting* Swing = NewObject<UChiffonSetting>(Deformer, NAME_None, RF_Transactional);
-	Swing->Mode = Pick.Mode;
+	UChiffonSetting* Swing = CreateSwingForMode(Pick.Mode);
 	Swing->SwingName = FText::Format(LOCTEXT("SwingUnnamed", "Swing {0}"), Deformer->Settings.Num() + 1).ToString();
 	if (!Pick.WholeSlots.IsEmpty())
 	{

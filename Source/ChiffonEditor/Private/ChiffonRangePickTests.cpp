@@ -101,6 +101,8 @@ bool FChiffonRangePickTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Cooked pin preview uses only the new front island"),
 		Editor.bPreviewValid && Editor.Preview.Selected.Num() == 9 && Editor.Preview.Selected[0] && !Editor.Preview.Selected[3] && !Editor.Preview.Selected[6]);
 	TestTrue(TEXT("Model selection creates a soft body"), Editor.Setting->Mode == EChiffonCardMode::SoftBody);
+	TestEqual(TEXT("Picked soft body starts at 20 percent wind response"), Editor.Setting->WindResponse, 0.2f);
+	TestEqual(TEXT("Cloth keeps its full wind response"), Old->WindResponse, 1.f);
 	Editor.SwingFilter = int32(EChiffonCardMode::Simulate);
 	Editor.RefreshSwingList();
 	TestTrue(TEXT("Cloth category selects original cloth using its actual priority index"),
@@ -111,6 +113,12 @@ bool FChiffonRangePickTest::RunTest(const FString& Parameters)
 	Editor.AddSwing(INDEX_NONE, EChiffonCardMode::SoftBody);
 	TestTrue(TEXT("Adding a soft body selects it in its own category"),
 		Editor.SwingItems.Num() == 2 && Editor.SelectedSwing == 2 && Editor.Setting && Editor.Setting->Mode == EChiffonCardMode::SoftBody);
+	if (!TestNotNull(TEXT("Empty soft body selected"), Editor.Setting.Get())) return false;
+	TestEqual(TEXT("Empty soft body starts at 20 percent wind response"), Editor.Setting->WindResponse, 0.2f);
+	Editor.Setting->WindResponse = 0.65f;
+	Editor.DuplicateSwing(Editor.Setting.Get());
+	if (!TestNotNull(TEXT("Copied soft body selected"), Editor.Setting.Get())) return false;
+	TestEqual(TEXT("Copy retains the authored wind response"), Editor.Setting->WindResponse, 0.65f);
 	return !HasAnyErrors();
 }
 #endif

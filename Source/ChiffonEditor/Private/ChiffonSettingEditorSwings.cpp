@@ -118,6 +118,18 @@ void FChiffonSettingEditor::SwingsChanged()
 	ScheduleCacheRebuild();
 }
 
+UChiffonSetting* FChiffonSettingEditor::CreateSwingForMode(EChiffonCardMode Mode)
+{
+	UChiffonSetting* Swing = NewObject<UChiffonSetting>(Deformer, NAME_None, RF_Transactional);
+	Swing->Mode = Mode;
+	// Set the starting value only at creation. Older assets can omit the shared class default of 1.
+	if (Mode == EChiffonCardMode::SoftBody)
+	{
+		Swing->WindResponse = 0.2f;
+	}
+	return Swing;
+}
+
 void FChiffonSettingEditor::AddSwing(int32 Template, EChiffonCardMode Mode)
 {
 	if (!Deformer)
@@ -126,8 +138,7 @@ void FChiffonSettingEditor::AddSwing(int32 Template, EChiffonCardMode Mode)
 	}
 	const FScopedTransaction Transaction(LOCTEXT("AddSwing", "Add Chiffon Swing"));
 	Deformer->Modify();
-	UChiffonSetting* Swing = NewObject<UChiffonSetting>(Deformer, NAME_None, RF_Transactional);
-	Swing->Mode = Mode;
+	UChiffonSetting* Swing = CreateSwingForMode(Mode);
 	if (Mode == EChiffonCardMode::SoftBody) Swing->Selection = EChiffonSelection::ManualVertices;
 	Swing->SwingName = FText::Format(LOCTEXT("SwingUnnamed", "Swing {0}"), Deformer->Settings.Num() + 1).ToString();
 	Deformer->Settings.Add(Swing);

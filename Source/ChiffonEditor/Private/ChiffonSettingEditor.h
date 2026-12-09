@@ -259,6 +259,7 @@ private:
 	/** Makes Setting the swing at Index (or none) and points every panel at it. */
 	void SelectSwing(int32 Index, bool bForce = false);
 	void RefreshSwingList();
+	UChiffonSetting* CreateSwingForMode(EChiffonCardMode Mode);
 	/** Template: an EChiffonMaskTemplate value, or INDEX_NONE for an empty swing. */
 	void AddSwing(int32 Template, EChiffonCardMode Mode = EChiffonCardMode::Simulate);
 	void DuplicateSwing(const UChiffonSetting* Source);
