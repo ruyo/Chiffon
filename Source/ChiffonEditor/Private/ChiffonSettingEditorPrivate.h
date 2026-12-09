@@ -568,6 +568,25 @@ inline TSharedRef<SWidget> MakeSpinRow(const FText& Label, const FText& ToolTip,
 		];
 }
 
+// Only the two-line font sample participates in layout. The live status can change
+// every draw, including while a slider below it has mouse capture.
+inline TSharedRef<SWidget> MakeChiffonExecutionStatus(const TAttribute<FText>& Status)
+{
+	return SNew(SOverlay)
+	+ SOverlay::Slot()
+	[
+		SNew(STextBlock).Visibility(EVisibility::Hidden).Text(FText::FromString(TEXT("M\nM")))
+	]
+	+ SOverlay::Slot()
+	[
+		SNew(SBox).WidthOverride(0).HeightOverride(0).Clipping(EWidgetClipping::ClipToBounds)
+		.ToolTipText(Status)
+		[
+			SNew(STextBlock).Text(Status).AutoWrapText(false).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+		]
+	];
+}
+
 inline TSharedRef<SWidget> MakePanel(const TSharedRef<SWidget>& Content)
 {
 	return SNew(SScrollBox) + SScrollBox::Slot().Padding(8.0f)[Content];

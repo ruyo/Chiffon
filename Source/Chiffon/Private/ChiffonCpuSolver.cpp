@@ -372,6 +372,8 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	const int32 N = Data.Particles.Num(), VCount = Data.RenderToParticle.Num(), Groups = Frame.MotionGroups.Num();
 	if (!N || !Groups || Frame.SolverGroups.Num()!=2*Groups || Source.Positions.Num()!=VCount ||
 		Source.Ranges.Num()!=VCount || Frame.BoneRows.IsEmpty()) return nullptr;
+	// A simulation blend of 0 pauses the solver as on the GPU: no ticks, the history held at the skin.
+	bSimulate = bSimulate && Frame.GetSimulationBlend() > 0.f;
 	auto Result = MakeShared<FChiffonCpuResult>();
 	auto& R = *Result;
 	const FVector Location = Frame.Transform.GetLocation();
@@ -800,11 +802,13 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	std::atomic<bool> bInvalidOffset{false};
 	// A reset frame shows its solved state whole (as on the GPU); before warmup existed it was at the skin either way.
 	const float InterpolationAlpha = R.bReset ? 1.f : Plan.InterpolationAlpha();
+	// Only the displayed offsets are blended toward the skin; the solver history stays whole.
+	const float SimulationBlend = Frame.GetSimulationBlend();
 	ForCpuItems(bParallel, N, [&](int32 I)
 	{
 		const FVector3f Offset=Mass[I] ? FMath::Lerp(R.PreviousOffsets[I],X[I]-R.Targets[I],InterpolationAlpha).GetClampedToMaxSize(Radius[I]) : FVector3f::ZeroVector;
 		if (Offset.ContainsNaN() || X[I].ContainsNaN()) bInvalidOffset.store(true, std::memory_order_relaxed);
-		R.ParticleOffsets[I] = FVector4f(Offset, Frame.SolverGroups[2*Data.Particles[I].Y+1].Z);
+		R.ParticleOffsets[I] = FVector4f(Offset * SimulationBlend, Frame.SolverGroups[2*Data.Particles[I].Y+1].Z);
 	});
 	if (bInvalidOffset.load(std::memory_order_relaxed)) return nullptr;
 #if WITH_EDITOR

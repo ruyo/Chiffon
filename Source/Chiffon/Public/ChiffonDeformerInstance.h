@@ -81,6 +81,21 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Chiffon", meta=(DisplayName="Reset Chiffon Simulation", UIMin="0", UIMax="32", ClampMin="0", ClampMax="32"))
 	static bool ResetChiffonSimulation(USkinnedMeshComponent* Component, int32 WarmupTicks = 0);
 
+	/**
+	 * Blend the displayed cloth between the skinned pose (0) and the simulation (1), over Blend Time in world
+	 * seconds from the current value. At 0 the solver pauses; raising the blend again restarts it at the current pose.
+	 */
+	UFUNCTION(BlueprintCallable, Category="Chiffon", meta=(UIMin="0", UIMax="1", ClampMin="0", ClampMax="1"))
+	void SetSimulationBlend(float Alpha, float BlendTimeSeconds = 0.f);
+
+	/** The blend shown this frame: 0 the skinned pose, 1 the simulated cloth. New instances start at 1. */
+	UFUNCTION(BlueprintPure, Category="Chiffon")
+	float GetSimulationBlend() const;
+
+	/** Set Simulation Blend on every Chiffon instance of the component. Returns false when it has none. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon", meta=(DisplayName="Set Chiffon Simulation Blend", UIMin="0", UIMax="1", ClampMin="0", ClampMax="1"))
+	static bool SetChiffonSimulationBlend(USkinnedMeshComponent* Component, float Alpha, float BlendTimeSeconds = 0.f);
+
 #if WITH_EDITOR
 	/** Opt in to asynchronous snapshots of the displayed vertices for viewport hit testing. */
 	void SetPreviewPress(int32 Group, const FVector4f& Sphere);
@@ -149,7 +164,12 @@ private:
 	/** Bumped by ResetSimulation and copied into every captured frame; the solvers restart when it changes. */
 	uint32 ResetSerial = 0;
 	int32 ResetWarmupTicks = 0;
-	void StampReset(struct FChiffonFrame& Frame) const;
+	/** Simulation blend ramp: from BlendFrom at BlendStartTime to BlendTo after BlendDuration (world seconds). */
+	float BlendFrom = 1.f, BlendTo = 1.f, BlendDuration = 0.f;
+	double BlendStartTime = 0.0;
+	double GetBlendClock() const;
+	/** Copies the game's reset and blend requests into a captured frame. */
+	void StampControls(struct FChiffonFrame& Frame) const;
 	FPrimitiveComponentId ComponentId;
 	TWeakObjectPtr<USkinnedMeshComponent> SourceComponent;
 	TWeakObjectPtr<UChiffonDeformer> SourceDeformer;

@@ -111,6 +111,8 @@ StructuredBuffer<uint> Members;
 StructuredBuffer<int2> MemberRanges;
 RWStructuredBuffer<float4> PreviousOffsets;
 float InterpolationAlpha;
+// 0 = the skinned pose, 1 = the simulated cloth (UChiffonDeformerInstance::SetSimulationBlend).
+float SimulationBlend;
 StructuredBuffer<int2> Tethers;
 StructuredBuffer<float> PinDistances;
 StructuredBuffer<float> SoftInvMass;
@@ -1033,6 +1035,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 			X=lerp(X,Contact,Compliance/(Compliance+Dt*Dt));
 			float3 D=X-Center; X=Center+D*min(1.,Limit/max(length(D),1.e-8));
 		}
+		X = lerp(Center, X, SimulationBlend);
 		X += MorphOffset;
 		OutputPositions[I*3]=X.x; OutputPositions[I*3+1]=X.y; OutputPositions[I*3+2]=X.z;
 		return;
@@ -1052,6 +1055,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		float Dt = FrameStep / GroupParams(P).w;
 		X = lerp(X, Contact, Compliance / (Compliance + Dt * Dt));
 	}
+	X = lerp(SkinPositions[I].xyz, X, SimulationBlend);
 	X += MorphOffset;
 	OutputPositions[I * 3] = X.x; OutputPositions[I * 3 + 1] = X.y; OutputPositions[I * 3 + 2] = X.z;
 #elif CJ_PASS == CJ_PASS_StoreTargets
@@ -1092,6 +1096,15 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	T-=N*dot(N,T);
 	if(dot(T,T)<1.e-12) T=OldT.xyz-N*dot(N,OldT.xyz);
 	if(dot(T,T)<1.e-12) T=cross(N,abs(N.z)<0.9 ? float3(0,0,1) : float3(1,0,0));
+	if (SimulationBlend < 1)
+	{
+		// Partly simulated: turn from the mesh's own skinned frame, so a blend of 0 keeps its authored normals exactly.
+		float3 BlendN = lerp(OldN.xyz, N, SimulationBlend);
+		N = dot(BlendN,BlendN)>1.e-12 ? normalize(BlendN) : OldN.xyz;
+		T = lerp(OldT.xyz, normalize(T), SimulationBlend);
+		T -= N*dot(N,T);
+		if(dot(T,T)<1.e-12) T=cross(N,abs(N.z)<0.9 ? float3(0,0,1) : float3(1,0,0));
+	}
 	OutputTangents[2*I]=float4(normalize(T),OldT.w);
 	OutputTangents[2*I+1]=float4(N,OldN.w);
 #elif CJ_PASS == CJ_PASS_Hash // Up to eight cells per triangle at its chosen grid level.

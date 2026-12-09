@@ -123,6 +123,7 @@ struct FChiffonFrame
 	uint64 ComparisonRun = 0;
 	int32 ComparisonStep = INDEX_NONE;
 	bool bCollectPreviewPerformance = false;
+	bool bEditorPreviewWorld = false;
 	bool bValidateEarly = false;
 	bool bValidateExecution = false;
 	uint64 NotificationQpc = 0;
@@ -151,6 +152,9 @@ struct FChiffonFrame
 	uint32 ResetSerial = 0;
 	/** Fixed 60 Hz ticks solved at the current pose right after a requested reset, before the frame is displayed. */
 	int32 WarmupTicks = 0;
+	/** UChiffonDeformerInstance::GetSimulationBlend: 0 shows the skinned pose and pauses the solver, 1 the simulated cloth. */
+	float SimulationBlend = 1.f;
+	float GetSimulationBlend() const { return FMath::IsNaN(SimulationBlend) ? 1.f : FMath::Clamp(SimulationBlend, 0.f, 1.f); }
 	int32 MaxUpdatesPerFrame = 1;
 	TSharedPtr<FChiffonFrameUpdateBudget> UpdateBudget;
 	FChiffonStepPlan AdvanceClock(FChiffonStepClock& Clock, float Delta) const

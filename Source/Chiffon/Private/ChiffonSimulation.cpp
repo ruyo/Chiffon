@@ -193,6 +193,7 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int2>, MemberRanges)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, PreviousOffsets)
 		SHADER_PARAMETER(float, InterpolationAlpha)
+		SHADER_PARAMETER(float, SimulationBlend)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int2>, Tethers)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, PinDistances)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, CapsuleMargins)
@@ -368,6 +369,7 @@ void AddChiffonPublishedTangents(FRDGBuilder& Graph, ERHIFeatureLevel::Type Feat
 	P->UV = Read(Buffers.UV);
 	P->HasRenderBindings = !State.Data->BindingParticles.IsEmpty();
 	P->BindingWeights = Read(Buffers.BindingWeights);
+	P->SimulationBlend = Frame.GetSimulationBlend();
 	P->Springs = UploadSprings(Graph, Frame, Frame.Iterations);
 	BindTipVariation(Graph, State, Frame, *P);
 	if (P->HasTipVariation)
@@ -560,7 +562,9 @@ void FChiffonSolverRecorder::PrepareHistory(bool& bReset)
 
 void FChiffonSolverRecorder::AdvanceClock(float DeltaSeconds)
 {
-	bEnabled = CVarSimulate.GetValueOnRenderThread() != 0;
+	// A simulation blend of 0 pauses the solver like chiffon.Simulate 0: no ticks, the history held at the skin,
+	// so raising the blend again starts from the current pose instead of a stale one.
+	bEnabled = CVarSimulate.GetValueOnRenderThread() != 0 && Frame.GetSimulationBlend() > 0.f;
 	const uint64 SimulationFrame = Frame.bUseMorphTargets || Frame.PoseFrame == MAX_uint64 ? uint64(GFrameCounterRenderThread) : Frame.PoseFrame;
 	const bool bNewFrame = State.LastFrame != SimulationFrame;
 	State.LastFrame = SimulationFrame;
@@ -747,6 +751,7 @@ void FChiffonSolverRecorder::BindFrame(FRDGBufferRef SkinPositions, FRDGBufferRe
 		BindTipVariation(GraphBuilder, State, Frame, Common);
 	}
 	Common.InterpolationAlpha = Common.ResetState ? 1.0f : Plan.InterpolationAlpha();
+	Common.SimulationBlend = Frame.GetSimulationBlend();
 	Totals = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,18),TEXT("Chiffon.ContactTotals"));
 	Common.ContactTotals=GraphBuilder.CreateUAV(Totals);
 #if !UE_BUILD_SHIPPING

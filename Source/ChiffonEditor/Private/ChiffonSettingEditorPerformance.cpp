@@ -201,7 +201,8 @@ double FChiffonSettingEditor::DrawPerformanceGraph(FCanvas& Canvas, double Y, co
 	const bool bHasCpu = PerformanceHistory.ContainsByPredicate([](const auto& P){ return P.CpuMs >= 0; });
 	const int32 NumSeries = bShowWaits ? (bHasCpu ? 7 : 5) : 3;
 	const int32 Columns = Width >= 338 ? 3 : Width >= 232 ? 2 : 1;
-	const int32 Rows = FMath::DivideAndRoundUp(NumSeries, Columns);
+	// Late GPU/CPU samples must not move the graph or the HUD beneath it.
+	const int32 Rows = FMath::DivideAndRoundUp(bShowWaits ? int32(UE_ARRAY_COUNT(Series)) : 3, Columns);
 	const double Left = 56, Right = Width, Top = Y + 6 + Rows * 17, Bottom = Top + 90;
 	const double Height = Bottom - Y + 24;
 	const FLinearColor AxisColor(0.55f, 0.6f, 0.65f), TargetColor(0.9f, 0.85f, 0.35f);
@@ -319,8 +320,11 @@ FText FChiffonSettingEditor::GetPerformanceText() const
 		Text += FString::Printf(TEXT("\nWhole GPU %s  |  Cloth GPU %s"), *Time(GPU >= 0 ? PerformanceHistory[GPU].GpuMs : -1),
 			*Time(Index >= 0 ? PerformanceHistory[Index].ClothMs : -1));
 	}
-	if (!Text.IsEmpty()) Text += TEXT("\n");
-	Text += bCloth ? Instance->GetExecutionStatus() : TEXT("No active cloth instance");
+	if (Text.IsEmpty()) Text = TEXT("Waiting for preview frames\nWhole GPU —  |  Cloth GPU —");
+	const FString Execution = bCloth ? Instance->GetExecutionStatus() : TEXT("No active cloth instance");
+	Text += TEXT("\n") + Execution;
+	// The graph always starts below two timing rows and two execution rows.
+	if (!Execution.Contains(TEXT("\n"))) Text += TEXT("\n ");
 	if (Comparison.Active())
 		Text += FString::Printf(TEXT("\nSolver ON/OFF 比較   %s   %d / %d"), Comparison.Step < Comparison.Count ? TEXT("ON") :
 			Comparison.Step < Comparison.End ? TEXT("OFF replay") : TEXT("Collecting"), FMath::Min(Comparison.Step+1,Comparison.End),Comparison.End);

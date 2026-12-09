@@ -13,6 +13,25 @@
 #include "ProceduralMeshComponent.h"
 #include "Misc/AutomationTest.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonExecutionLayoutTest, "Chiffon.Editor.ExecutionStatusLayout", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonExecutionLayoutTest::RunTest(const FString& Parameters)
+{
+	FText Status = FText::FromString(TEXT("Waiting for simulation"));
+	const auto Row = MakeChiffonExecutionStatus(TAttribute<FText>::CreateLambda([&Status]() { return Status; }));
+	Row->SlatePrepass(1.f);
+	const FVector2D Size = Row->GetDesiredSize();
+	TestTrue(TEXT("Two status rows reserve visible space"), Size.Y > 0);
+	for (const TCHAR* Value : {TEXT("Solver: GPU Auto -> GPU Early\nAsync Compute: Auto -> ON"),
+		TEXT("Solver: GPU Auto -> GPU Normal (Waiting for current LOD skin streams)\nAsync Compute: Auto -> OFF (Graphics)"),
+		TEXT("No active cloth instance")})
+	{
+		Status = FText::FromString(Value);
+		Row->SlatePrepass(1.f);
+		TestTrue(TEXT("Changing the live status preserves panel dimensions"), Size.Equals(FVector2D(Row->GetDesiredSize())));
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonAnimationScrubTest, "Chiffon.Editor.AnimationScrub", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonAnimationScrubTest::RunTest(const FString& Parameters)
 {

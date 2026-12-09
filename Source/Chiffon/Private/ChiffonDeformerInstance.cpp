@@ -61,10 +61,51 @@ bool UChiffonDeformerInstance::ResetChiffonSimulation(USkinnedMeshComponent* Com
 	return bFound;
 }
 
-void UChiffonDeformerInstance::StampReset(FChiffonFrame& Frame) const
+void UChiffonDeformerInstance::StampControls(FChiffonFrame& Frame) const
 {
 	Frame.ResetSerial = ResetSerial;
 	Frame.WarmupTicks = ResetWarmupTicks;
+	Frame.SimulationBlend = GetSimulationBlend();
+}
+
+double UChiffonDeformerInstance::GetBlendClock() const
+{
+	const USkinnedMeshComponent* Component = SourceComponent.Get();
+	const UWorld* World = Component ? Component->GetWorld() : nullptr;
+	return World ? World->GetTimeSeconds() : 0.0;
+}
+
+void UChiffonDeformerInstance::SetSimulationBlend(float Alpha, float BlendTimeSeconds)
+{
+	check(IsInGameThread());
+	BlendFrom = GetSimulationBlend();
+	BlendTo = FMath::IsNaN(Alpha) ? 1.f : FMath::Clamp(Alpha, 0.f, 1.f);
+	BlendDuration = FMath::IsNaN(BlendTimeSeconds) ? 0.f : FMath::Max(0.f, BlendTimeSeconds);
+	BlendStartTime = GetBlendClock();
+}
+
+float UChiffonDeformerInstance::GetSimulationBlend() const
+{
+	if (BlendDuration <= 0.f) return BlendTo;
+	const double Fraction = (GetBlendClock() - BlendStartTime) / BlendDuration;
+	return FMath::Lerp(BlendFrom, BlendTo, float(FMath::Clamp(Fraction, 0.0, 1.0)));
+}
+
+bool UChiffonDeformerInstance::SetChiffonSimulationBlend(USkinnedMeshComponent* Component, float Alpha, float BlendTimeSeconds)
+{
+	bool bFound = false;
+	if (Component)
+	{
+		for (UMeshDeformerInstance* Instance : Component->GetMeshDeformerInstances().DeformerInstances)
+		{
+			if (auto* Chiffon = Cast<UChiffonDeformerInstance>(Instance ? Instance->GetInstanceForSourceDeformer() : nullptr))
+			{
+				Chiffon->SetSimulationBlend(Alpha, BlendTimeSeconds);
+				bFound = true;
+			}
+		}
+	}
+	return bFound;
 }
 
 void UChiffonDeformerInstance::SetWindVelocity(FVector WorldVelocityMetersPerSecond)
@@ -136,11 +177,13 @@ void UChiffonDeformerInstance::OnBonesFinalized()
 	if (ResolveChiffonSolver(Deformer->SolverMode, Deformer->bUseMorphTargetsForSimulation) == EChiffonSolverMode::GPUNormal) return;
 	FChiffonFrame Frame = FrameBindings->Capture(*Component, *Deformer, GetWindVelocity());
 	if (Frame.SolverMode == EChiffonSolverMode::GPUNormal) return;
-	StampReset(Frame);
+	StampControls(Frame);
 	Frame.PoseFrame = GFrameCounter;
 	Frame.PoseSerial = ++EarlyPoseSerial;
 #if WITH_EDITOR
 	CapturePreviewGrab(Frame);
+	const UWorld* World = Component->GetWorld();
+	Frame.bEditorPreviewWorld = World && World->WorldType == EWorldType::EditorPreview;
 	Frame.NotificationQpc = ValidationPoseQpc;
 	Frame.bCollectPreviewPerformance = bCollectPreviewPerformance;
 #endif
@@ -161,7 +204,7 @@ void UChiffonDeformerInstance::OnProbeBonesFinalized()
 		const uint64 NotificationTime = FPlatformTime::Cycles64();
 		FChiffonFrame Frame;
 		if (ChiffonProbeNeedsPose()) Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), GetWindVelocity());
-		StampReset(Frame);
+		StampControls(Frame);
 		Frame.ProbeSerial = ++ProbePoseSerial;
 		CaptureChiffonFrameProbe(*Component, RenderState, MoveTemp(Frame), NotificationTime, ProbeSkinCache);
 	}
@@ -320,7 +363,7 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 		{
 			Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), GetWindVelocity());
 		}
-		StampReset(Frame);
+		StampControls(Frame);
 #if WITH_EDITOR
 		CapturePreviewGrab(Frame);
 		if (ComparisonFrame == GFrameCounter)

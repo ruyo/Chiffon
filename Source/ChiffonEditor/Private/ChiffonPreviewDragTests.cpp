@@ -162,7 +162,7 @@ IMPLEMENT_COMPLEX_AUTOMATION_TEST(FChiffonPreviewDragTest, "Chiffon.Editor.Previ
 
 void FChiffonPreviewDragTest::GetTests(TArray<FString>& OutNames, TArray<FString>& OutCommands) const
 {
-	OutNames = { TEXT("GPUAuto"), TEXT("GPUNormal"), TEXT("CPUAsync") };
+	OutNames = { TEXT("GPUAuto"), TEXT("GPUEarlySkippedFrames"), TEXT("GPUNormal"), TEXT("CPUAsync") };
 	OutCommands = OutNames;
 }
 
@@ -176,6 +176,7 @@ bool FChiffonPreviewDragTest::RunTest(const FString& Parameters)
 	GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->NotifyAssetOpened(Editor->Deformer, &Editor.Get());
 	Editor->Deformer->Mesh = Mesh;
 	if (Parameters == TEXT("CPUAsync")) Editor->Deformer->SolverMode = EChiffonSolverMode::CPUAsync;
+	else if (Parameters == TEXT("GPUEarlySkippedFrames")) Editor->Deformer->SolverMode = EChiffonSolverMode::GPUEarly;
 	else if (Parameters == TEXT("GPUNormal")) Editor->Deformer->SolverMode = EChiffonSolverMode::GPUNormal;
 	Editor->Setting = NewObject<UChiffonSetting>(Editor->Deformer);
 	Editor->Setting->bEnableReduction = false;
@@ -216,7 +217,10 @@ bool FChiffonPreviewDragTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("Grab Cloth is enabled when the preview opens"), Editor->bGrabToolEnabled)) return false;
 	auto Advance = [this, Scene, Editor, Camera, Run, Parameters]()
 	{
-		constexpr float Dt = 1.f / 60.f;
+		// Reproduce a viewport drawing every other engine frame throughout the drag.
+		const bool bSkipFrames = Parameters == TEXT("GPUEarlySkippedFrames");
+		if (bSkipFrames && (GFrameCounter & 1)) return false;
+		const float Dt = bSkipFrames ? 1.f / 30.f : 1.f / 60.f;
 		Editor->TickPreview(Dt);
 		Scene->GetWorld()->Tick(LEVELTICK_All, Dt);
 		Scene->GetWorld()->SendAllEndOfFrameUpdates();
@@ -260,6 +264,11 @@ bool FChiffonPreviewDragTest::RunTest(const FString& Parameters)
 			for (int32 V = 0; V < Points.Num(); ++V)
 			{
 				if (Editor->Cache->Data.RenderToParticle[V] == Editor->GrabParticle || Points[V].Equals(Run->Rest[V], 0.02f)) continue;
+				if (bSkipFrames)
+				{
+					const FString Route = Instance->GetExecutionStatus();
+					TestTrue(FString::Printf(TEXT("Held cloth uses Early across skipped frames (%s)"), *Route), Route.Contains(TEXT("-> GPU Early")));
+				}
 				TestTrue(TEXT("Solver moved a neighbor before release"), Editor->IsGrabbingCloth());
 				Editor->EndClothGrab();
 				TestEqual(TEXT("Release clears cursor feedback"), Editor->GrabRadiusUntil, 0.0);

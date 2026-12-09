@@ -1192,4 +1192,97 @@ bool FChiffonCpuResetWarmupTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSimulationBlendTest, "Chiffon.Solver.SimulationBlend", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonSimulationBlendTest::RunTest(const FString& Parameters)
+{
+	// A partial blend shows the point between the skin and the simulated cloth and leaves the solver alone;
+	// a blend of 0 shows the skin and holds the history there, so the cloth restarts at the pose when raised.
+	const auto Data = MakeOptimizationMesh(5);
+	constexpr int32 Frames = 10, BlendFrame = 6, PauseFrom = 3, Tip = 22;
+	auto Run = [&](TFunction<float(int32)> Blend)
+	{
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+			[Blend](int32 Tick, FChiffonFrame& Frame, float&)
+			{
+				Frame.SimulationBlend = Blend(Tick);
+				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(0, -980, 0, 0.05f);
+				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
+			});
+	};
+	const FOptimizationRun Full = Run([](int32) { return 1.f; });
+	const FOptimizationRun Half = Run([](int32 Tick) { return Tick >= BlendFrame ? 0.5f : 1.f; });
+	const FOptimizationRun Paused = Run([](int32 Tick) { return Tick >= PauseFrom && Tick < BlendFrame ? 0.f : 1.f; });
+	if (!TestTrue(TEXT("Readbacks complete"), Full.bOK && Half.bOK && Paused.bOK && Full.Render.Num() == Frames && Half.Render.Num() == Frames && Paused.Render.Num() == Frames)) return false;
+	auto SkinAt = [&](int32 Tick)
+	{
+		FVector3f X = Data->RestPositions[Tip];
+		X.Y = 2.f * FMath::Sin(Tick * 0.11f) + 0.4f * FMath::Sin(X.Z * 0.3f + Tick * 0.17f);
+		X.X += FMath::Sin(Tick * 0.13f);
+		return X;
+	};
+	const FVector3f Skin = SkinAt(BlendFrame);
+	const float FullAway = FVector3f::Distance(Full.Render[BlendFrame][Tip], Skin);
+	const float HalfError = FVector3f::Distance(Half.Render[BlendFrame][Tip], FMath::Lerp(Skin, Full.Render[BlendFrame][Tip], 0.5f));
+	AddInfo(FString::Printf(TEXT("Tip away from the skin %.3f cm at blend 1; blend 0.5 off the midpoint by %.5f cm"), FullAway, HalfError));
+	TestTrue(TEXT("The simulated tip is away from the skin"), FullAway > 1.f);
+	TestTrue(TEXT("Blend 0.5 shows the midpoint of skin and simulation"), HalfError < 1.e-3f);
+	float HistoryError = 0;
+	for (int32 P = 0; P < Full.Particles[Frames - 1].Num(); ++P)
+		HistoryError = FMath::Max(HistoryError, (Full.Particles[Frames - 1][P] - Half.Particles[Frames - 1][P]).Size3());
+	TestTrue(TEXT("A partial blend does not change the solver state"), HistoryError < 1.e-5f);
+	for (int32 Tick = PauseFrom; Tick < BlendFrame; ++Tick)
+	{
+		TestTrue(FString::Printf(TEXT("Frame %d: blend 0 shows the skin"), Tick), FVector3f::Distance(Paused.Render[Tick][Tip], SkinAt(Tick)) < 1.e-3f);
+		TestTrue(FString::Printf(TEXT("Frame %d: blend 0 holds the particles at the skin"), Tick), FVector3f::Distance(FVector3f(Paused.Particles[Tick][Tip]), SkinAt(Tick)) < 1.e-3f);
+	}
+	const float ResumeAway = FVector3f::Distance(Paused.Render[BlendFrame][Tip], Skin);
+	AddInfo(FString::Printf(TEXT("Tip away from the skin on the first frame after the pause: %.3f cm"), ResumeAway));
+	TestTrue(TEXT("Raising the blend restarts at the current pose"), ResumeAway < 0.3f);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCpuSimulationBlendTest, "Chiffon.Solver.CpuSimulationBlend", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonCpuSimulationBlendTest::RunTest(const FString& Parameters)
+{
+	const auto Data = MakeOptimizationMesh(3);
+	FChiffonCpuSkinData Skin;
+	Skin.Positions = Data->RestPositions;
+	Skin.Positions.Add(Data->RestPositions[4]); // Render seam duplicate.
+	for (int32 V = 0; V < Skin.Positions.Num(); ++V)
+	{
+		Skin.Ranges.Emplace(V, 1);
+		Skin.Influences.Add(65535);
+	}
+	FChiffonFrame Frame;
+	Frame.bBendConstraints = false;
+	Frame.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
+	Frame.SolverGroups = {FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2), FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2)};
+	Frame.MotionGroups.Init(FVector4f(1,0,0,0), 2);
+	Frame.ShapeStiffness.Init(0.f, 2);
+	Frame.TetherSlack.Init(-1.f, 2);
+	constexpr float Dt = 1.f / 60.f;
+	constexpr int32 Tip = 7;
+	TSharedPtr<const FChiffonCpuResult> History;
+	auto Solve = [&](float Blend) { Frame.SimulationBlend = Blend; return SolveChiffonCpu(*Data, Skin, {}, Frame, Dt, History.Get(), true, false, false); };
+	for (int32 I = 0; I < 12; ++I) { History = Solve(1.f); if (!TestTrue(TEXT("Valid CPU result"), History.IsValid())) return false; }
+	const auto Full = Solve(1.f), Half = Solve(0.5f);
+	if (!TestTrue(TEXT("Valid CPU results"), Full.IsValid() && Half.IsValid())) return false;
+	const FVector3f FullOffset(Full->ParticleOffsets[Tip]), HalfOffset(Half->ParticleOffsets[Tip]);
+	AddInfo(FString::Printf(TEXT("CPU tip offset %.3f cm at blend 1, %.3f cm at 0.5"), FullOffset.Size(), HalfOffset.Size()));
+	TestTrue(TEXT("The simulated tip is away from the skin"), FullOffset.Size() > 1.f);
+	TestTrue(TEXT("Blend 0.5 halves the displayed offset"), (HalfOffset - 0.5f * FullOffset).IsNearlyZero(1.e-4f));
+	TestTrue(TEXT("A partial blend does not change the solver state"), Full->Previous == Half->Previous && Full->PreviousOffsets == Half->PreviousOffsets);
+	History = Half;
+	History = Solve(0.f);
+	if (!TestTrue(TEXT("Valid CPU result"), History.IsValid())) return false;
+	TestTrue(TEXT("Blend 0 pauses and holds the history at the skin"), History->bReset);
+	TestTrue(TEXT("Blend 0 shows the skin"), History->ParticleOffsets[Tip].IsNearlyZero3(1.e-4f));
+	History = Solve(1.f);
+	if (!TestTrue(TEXT("Valid CPU result"), History.IsValid())) return false;
+	const float ResumeAway = FVector3f(History->ParticleOffsets[Tip]).Size();
+	AddInfo(FString::Printf(TEXT("CPU tip offset on the first frame after the pause: %.3f cm"), ResumeAway));
+	TestTrue(TEXT("Raising the blend restarts at the current pose"), ResumeAway < 0.3f);
+	return !HasAnyErrors();
+}
+
 #endif

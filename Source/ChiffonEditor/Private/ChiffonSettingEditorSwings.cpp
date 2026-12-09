@@ -419,11 +419,11 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildSwingPanel()
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 4)[MakeHeading(LOCTEXT("CharacterHeading", "Character"))]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
-			SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+			MakeChiffonExecutionStatus(TAttribute<FText>::CreateLambda([this]()
 			{
 				const auto* Instance = GetPreviewDeformerInstance();
 				return Instance ? FText::FromString(Instance->GetExecutionStatus()) : LOCTEXT("NoSolverInstance", "No active cloth instance");
-			})
+			}))
 		]
 		+ SVerticalBox::Slot().AutoHeight()[CharacterDetails.ToSharedRef()]);
 }
