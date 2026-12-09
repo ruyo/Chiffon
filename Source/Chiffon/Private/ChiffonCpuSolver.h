@@ -10,6 +10,8 @@ struct FChiffonCpuResult
 	FTransform Transform;
 	FChiffonStepClock Clock;
 	bool bReset = false, bUsedMorphTargets = false;
+	/** FChiffonFrame::ResetSerial this history was solved with. */
+	uint32 ResetSerial = 0;
 #if WITH_EDITOR
 	double SolveMs = 0;
 	int32 MorphCheckVertex = INDEX_NONE;

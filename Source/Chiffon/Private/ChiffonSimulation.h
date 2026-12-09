@@ -147,6 +147,10 @@ struct FChiffonFrame
 	TWeakObjectPtr<UWorld> World;
 	FTransform Transform = FTransform::Identity;
 	float TeleportDistance = 0;
+	/** Bumped by UChiffonDeformerInstance::ResetSimulation. A solver whose history has another serial restarts at this pose. */
+	uint32 ResetSerial = 0;
+	/** Fixed 60 Hz ticks solved at the current pose right after a requested reset, before the frame is displayed. */
+	int32 WarmupTicks = 0;
 	int32 MaxUpdatesPerFrame = 1;
 	TSharedPtr<FChiffonFrameUpdateBudget> UpdateBudget;
 	FChiffonStepPlan AdvanceClock(FChiffonStepClock& Clock, float Delta) const
@@ -321,6 +325,8 @@ struct FChiffonSimulationState
 	FChiffonStepClock Clock;
 	uint64 LastFrame = MAX_uint64;
 	uint64 TickCount = 0;
+	/** FChiffonFrame::ResetSerial of the last requested reset this history has taken. */
+	uint32 ResetSerial = 0;
 #if !UE_BUILD_SHIPPING
 	FRenderQueryPoolRHIRef EdgeProfilePool;
 	TArray<FRHIPooledRenderQuery> EdgeProfileQueries;

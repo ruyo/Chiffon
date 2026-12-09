@@ -1095,4 +1095,101 @@ bool FChiffonRecordBenchmark::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonResetWarmupTest, "Chiffon.Solver.ResetWarmup", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonResetWarmupTest::RunTest(const FString& Parameters)
+{
+	// A requested reset restarts at the skin; with warmup the free rows have already swung out under gravity
+	// when that frame is displayed. Pinned rows stay on the skin, and the request is taken only once.
+	// The strips hang along -Z at rest, so gravity pulls across them (-Y), and no skin spring holds them.
+	const auto Data = MakeOptimizationMesh(5);
+	constexpr int32 Frames = 10, ResetFrame = 6, Tip = 22, Pinned = 2;
+	auto Run = [&](int32 WarmupTicks)
+	{
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+			[WarmupTicks](int32 Tick, FChiffonFrame& Frame, float&)
+			{
+				Frame.WarmupTicks = WarmupTicks; // Ignored until the serial changes.
+				Frame.ResetSerial = Tick >= ResetFrame ? 1u : 0u;
+				for (int32 G = 0; G < 2; ++G) Frame.SolverGroups[2 * G] = FVector4f(0, -980, 0, 0.05f);
+				Frame.SkinPositionRanges.Init(FVector2f::ZeroVector, 2);
+			});
+	};
+	const FOptimizationRun Plain = Run(0), Warm = Run(16);
+	if (!TestTrue(TEXT("Readbacks complete"), Plain.bOK && Warm.bOK && Plain.Particles.Num() == Frames && Warm.Particles.Num() == Frames)) return false;
+	for (int32 Frame = 0; Frame < ResetFrame; ++Frame)
+	{
+		TestTrue(FString::Printf(TEXT("Frame %d: warmup ticks without a reset request change nothing"), Frame), Plain.Particles[Frame] == Warm.Particles[Frame]);
+	}
+	// The skin of the tip on a frame, as RunOptimizationMesh moves it.
+	auto SkinAt = [&](int32 Tick)
+	{
+		FVector3f X = Data->RestPositions[Tip];
+		X.Y = 2.f * FMath::Sin(Tick * 0.11f) + 0.4f * FMath::Sin(X.Z * 0.3f + Tick * 0.17f);
+		X.X += FMath::Sin(Tick * 0.13f);
+		return X;
+	};
+	auto Away = [&](const FOptimizationRun& Run, int32 Tick) { return FVector3f::Distance(FVector3f(Run.Particles[Tick][Tip]), SkinAt(Tick)); };
+	const float PlainAway = Away(Plain, ResetFrame), WarmAway = Away(Warm, ResetFrame);
+	AddInfo(FString::Printf(TEXT("Tip away from the skin on the reset frame: %.3f cm without warmup, %.3f cm with 16 ticks"), PlainAway, WarmAway));
+	TestTrue(TEXT("Without warmup the reset frame starts near the skin (one tick of fall)"), PlainAway < 0.3f);
+	TestTrue(TEXT("Warmup lets the free tip swing out before the frame is shown"), WarmAway > PlainAway + 1.f);
+	TestTrue(TEXT("The displayed tip includes the warmup"),
+		FVector3f::Distance(Warm.Render[ResetFrame][Tip], SkinAt(ResetFrame)) > PlainAway + 1.f);
+	TestTrue(TEXT("Pinned particles stay on the skin"),
+		(Plain.Particles[ResetFrame][Pinned] - Warm.Particles[ResetFrame][Pinned]).Size3() < 1.e-3f);
+	TestTrue(TEXT("The reset is taken once: the next frame continues from the warmed state"),
+		Away(Warm, ResetFrame + 1) > Away(Plain, ResetFrame + 1) + 1.f);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCpuResetWarmupTest, "Chiffon.Solver.CpuResetWarmup", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonCpuResetWarmupTest::RunTest(const FString& Parameters)
+{
+	const auto Data = MakeOptimizationMesh(3);
+	FChiffonCpuSkinData Skin;
+	Skin.Positions = Data->RestPositions;
+	Skin.Positions.Add(Data->RestPositions[4]); // Render seam duplicate.
+	for (int32 V = 0; V < Skin.Positions.Num(); ++V)
+	{
+		Skin.Ranges.Emplace(V, 1);
+		Skin.Influences.Add(65535);
+	}
+	FChiffonFrame Frame;
+	Frame.bBendConstraints = false;
+	Frame.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
+	// Gravity across the hanging strips (-Y); along them (-Z) they could not move.
+	Frame.SolverGroups = {FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2), FVector4f(0,-980,0,0.05f), FVector4f(1,0,4,2)};
+	Frame.MotionGroups.Init(FVector4f(1,0,0,0), 2);
+	Frame.ShapeStiffness.Init(0.f, 2);
+	Frame.TetherSlack.Init(-1.f, 2);
+	constexpr float Dt = 1.f / 60.f;
+	constexpr int32 Tip = 7, Pinned = 1;
+	TSharedPtr<const FChiffonCpuResult> History;
+	auto Step = [&]()
+	{
+		History = SolveChiffonCpu(*Data, Skin, {}, Frame, Dt, History.Get(), true, false, false);
+		return TestTrue(TEXT("Valid CPU result"), History.IsValid());
+	};
+	Frame.WarmupTicks = 16;
+	for (int32 I = 0; I < 4; ++I) if (!Step()) return false;
+	TestFalse(TEXT("Warmup ticks without a reset request do not reset"), History->bReset);
+	Frame.ResetSerial = 1;
+	Frame.WarmupTicks = 0;
+	if (!Step()) return false;
+	TestTrue(TEXT("A new serial resets"), History->bReset);
+	TestTrue(TEXT("Without warmup the reset frame shows the skin"), History->ParticleOffsets[Tip].IsNearlyZero3(1.e-4f));
+	Frame.ResetSerial = 2;
+	Frame.WarmupTicks = 16;
+	if (!Step()) return false;
+	TestTrue(TEXT("A second request resets again"), History->bReset);
+	const float Away = FVector3f(History->ParticleOffsets[Tip]).Size();
+	AddInfo(FString::Printf(TEXT("CPU tip away from the skin after 16 warmup ticks: %.3f cm"), Away));
+	TestTrue(TEXT("Warmup lets the free tip swing out before the frame is shown"), Away > 1.f);
+	TestTrue(TEXT("Pinned particles stay on the skin"), History->ParticleOffsets[Pinned].IsNearlyZero3(1.e-4f));
+	if (!Step()) return false;
+	TestFalse(TEXT("The request is taken once"), History->bReset);
+	TestTrue(TEXT("The next frame continues from the warmed state"), FVector3f(History->ParticleOffsets[Tip]).Size() > 1.f);
+	return !HasAnyErrors();
+}
+
 #endif

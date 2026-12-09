@@ -428,6 +428,7 @@ private:
 	void SolveClothContacts();
 	void ApplyInertia(float FrameFraction);
 	void RunTick(uint32 Tick);
+	void RunWarmup();
 	void RunSubstep(uint32 Tick, int32 Sub);
 	void RunIteration(int32 Iteration, int32 Sub);
 	void RunMeshContacts(int32 Iteration);
@@ -457,7 +458,8 @@ private:
 	// History and clock.
 	FVector Displacement = FVector::ZeroVector;
 	FVector3f FrameShift = FVector3f::ZeroVector;
-	bool bTeleport = false, bEnabled = true;
+	bool bTeleport = false, bEnabled = true, bRequestedReset = false;
+	int32 WarmupTicks = 0;
 	const TArray<int32>* Transfer = nullptr;
 	FRDGBufferRef OldPosition = nullptr, OldPrevious = nullptr, OldTargets = nullptr;
 	FRDGBufferRef OldSoftInterior = nullptr, OldSoftPrevious = nullptr, OldSoftOffsets = nullptr;
@@ -510,6 +512,10 @@ FRDGBufferSRVRef FChiffonSolverRecorder::UploadFrame(const TArray<FVector4f>& Ar
 // Teleports, LOD switches and resets: which history survives, and the persistent buffers.
 void FChiffonSolverRecorder::PrepareHistory(bool& bReset)
 {
+	// A reset requested by the game (ResetSimulation) arrives as a new serial, so no frame can drop or repeat it.
+	bRequestedReset = Frame.ResetSerial != State.ResetSerial;
+	State.ResetSerial = Frame.ResetSerial;
+	bReset |= bRequestedReset;
 	bReset |= State.Data != Data || !State.Positions.IsValid() || !State.PreviousOffsets.IsValid() || !State.FrameTargets.IsValid();
 	const FVector Location = Frame.Transform.GetLocation();
 	Displacement = !State.Positions.IsValid() ? FVector::ZeroVector : Location - State.LastLocation;
@@ -562,6 +568,7 @@ void FChiffonSolverRecorder::AdvanceClock(float DeltaSeconds)
 	Plan = Frame.AdvanceClock(State.Clock, bEnabled && !bTeleport && bNewFrame ? DeltaSeconds : 0.f);
 	Ticks = Plan.Count;
 	State.TickCount += Ticks;
+	WarmupTicks = bRequestedReset && bEnabled ? FMath::Clamp(Frame.WarmupTicks, 0, ChiffonMaxWarmupTicks) : 0;
 #if !UE_BUILD_SHIPPING
 	ChiffonDiagnostics::LogTiming(*Data, Plan, bNewFrame, DeltaSeconds, Displacement.Size(), Frame.MaxUpdatesPerFrame);
 #endif
@@ -1220,6 +1227,33 @@ void FChiffonSolverRecorder::RunTick(uint32 Tick)
 	for (int32 Sub = 0; Sub < MaxSubsteps; ++Sub) RunSubstep(Tick, Sub);
 }
 
+// Right after a requested reset: extra ticks at this frame's pose, so the first displayed frame already
+// hangs settled instead of starting at the skin and falling. The pose, capsules and body surface stay
+// at the end of the frame (fractions 1), the component does not move, and no tick index is 0 (the
+// render skin stages and the first-tick velocity scale belong to the frame's regular ticks).
+void FChiffonSolverRecorder::RunWarmup()
+{
+	if (WarmupTicks <= 0) return;
+	const uint32 ResetState = Common.ResetState;
+	Common.ResetState = 0;
+	Common.TickStartFrac = Common.TickEndFrac = 1.0f;
+	Common.ComponentDelta = FVector3f::ZeroVector;
+	for (int32 Warm = 0; Warm < WarmupTicks; ++Warm)
+	{
+		const uint32 Tick = Ticks + 1 + uint32(Warm);
+		Common.TickIndex = Tick;
+		if (Warm + 1 == WarmupTicks)
+		{
+			// Like the last regular tick: the interpolation origin of later frames without a tick.
+			Common.Substep = 0;
+			Pass(ChiffonPass::SnapshotOffsets, ParticleCount);
+		}
+		for (int32 Sub = 0; Sub < MaxSubsteps; ++Sub) RunSubstep(Tick, Sub);
+	}
+	// The rest of the frame is still the reset frame: targets latch at this pose and the output takes the solved offset whole.
+	Common.ResetState = ResetState;
+}
+
 void FChiffonSolverRecorder::RunSubstep(uint32 Tick, int32 Sub)
 {
 	Common.Substep = Sub;
@@ -1496,7 +1530,7 @@ bool FChiffonSolverRecorder::Record(FRDGBufferRef SkinPositions, FRDGBufferRef O
 	bRecordCollisionWork = WorkStatsRequest > 0 && WorkStatsRequest != State.CollisionWorkStatsRequest && Ticks > 0;
 #if !UE_BUILD_SHIPPING
 	ChiffonDiagnostics::ConsumeEdgeProfile(State);
-	bProfileEdges = bEdgeManifold && Ticks > 0 &&
+	bProfileEdges = bEdgeManifold && Ticks > 0 && WarmupTicks == 0 &&
 		ChiffonDiagnostics::BeginEdgeProfile(State, Ticks, Ticks * MaxSubsteps, NumIterations * MeshSweeps, Common.EdgeLeafBase);
 #endif
 	ChooseSolver();
@@ -1509,8 +1543,10 @@ bool FChiffonSolverRecorder::Record(FRDGBufferRef SkinPositions, FRDGBufferRef O
 	PrepareGrab();
 #endif
 	for (uint32 Tick = 0; Tick < Ticks; ++Tick) RunTick(Tick);
+	RunWarmup();
 	FinishFrame(SkinPositions, OutputPositions, OutputTangents);
-	return bTeleport;
+	// A requested reset also restarts the motion vectors, like a teleport.
+	return bTeleport || bRequestedReset;
 }
 }
 

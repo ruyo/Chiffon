@@ -69,6 +69,18 @@ public:
 	UFUNCTION(BlueprintPure, Category="Chiffon")
 	FVector GetWindVelocity() const;
 
+	/**
+	 * Restart the simulation at the current pose on the next update, e.g. after a camera cut or a spawn.
+	 * Warmup Ticks (0-32, 1/60 s each) are then solved at that pose in the same frame, so the cloth starts
+	 * hanging instead of falling from the skin. Each costs about as much as a normal tick, all in that frame.
+	 */
+	UFUNCTION(BlueprintCallable, Category="Chiffon", meta=(UIMin="0", UIMax="32", ClampMin="0", ClampMax="32"))
+	void ResetSimulation(int32 WarmupTicks = 0);
+
+	/** Reset Simulation on every Chiffon instance of the component. Returns false when it has none. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon", meta=(DisplayName="Reset Chiffon Simulation", UIMin="0", UIMax="32", ClampMin="0", ClampMax="32"))
+	static bool ResetChiffonSimulation(USkinnedMeshComponent* Component, int32 WarmupTicks = 0);
+
 #if WITH_EDITOR
 	/** Opt in to asynchronous snapshots of the displayed vertices for viewport hit testing. */
 	void SetPreviewPress(int32 Group, const FVector4f& Sphere);
@@ -134,6 +146,10 @@ private:
 	void OnBonesFinalized();
 	float GetUpdateDelta(const UWorld* World) const;
 	TSharedPtr<FChiffonFrameBindings> FrameBindings;
+	/** Bumped by ResetSimulation and copied into every captured frame; the solvers restart when it changes. */
+	uint32 ResetSerial = 0;
+	int32 ResetWarmupTicks = 0;
+	void StampReset(struct FChiffonFrame& Frame) const;
 	FPrimitiveComponentId ComponentId;
 	TWeakObjectPtr<USkinnedMeshComponent> SourceComponent;
 	TWeakObjectPtr<UChiffonDeformer> SourceDeformer;

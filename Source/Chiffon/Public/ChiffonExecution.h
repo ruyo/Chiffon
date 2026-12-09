@@ -20,6 +20,9 @@ inline int32 ClampChiffonMaxUpdatesPerFrame(int32 Value)
 	return FMath::Clamp(Value, 1, 4);
 }
 
+/** Upper limit of the warmup ticks of one reset. Every tick costs about as much as a normal one, all in that frame. */
+inline constexpr int32 ChiffonMaxWarmupTicks = 32;
+
 // Resolve scheduling once from the requested mode and dependencies known to the game thread.
 // The renderer can still publish GPU Normal if the finalized pose is superseded.
 inline EChiffonSolverMode ResolveChiffonSolver(EChiffonSolverMode Requested, bool bPhysicsMorph)

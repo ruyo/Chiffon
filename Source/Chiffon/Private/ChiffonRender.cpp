@@ -362,7 +362,7 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 		&& A.Thickness == B.Thickness && A.TetherSlack == B.TetherSlack && A.EdgeContacts == B.EdgeContacts
 		&& A.ContinuousContacts == B.ContinuousContacts && A.bBendConstraints == B.bBendConstraints && A.bColored == B.bColored && A.bSoftColored == B.bSoftColored && A.Iterations == B.Iterations
 		&& A.bCoarseToFineStretch == B.bCoarseToFineStretch && A.MaxStretchIterations == B.MaxStretchIterations && A.CapsulePushOutIterations == B.CapsulePushOutIterations
-		&& A.MeshPushOutIterations == B.MeshPushOutIterations && A.MaxUpdatesPerFrame == B.MaxUpdatesPerFrame && A.TeleportDistance == B.TeleportDistance && A.bLargeEdgeCandidateLists == B.bLargeEdgeCandidateLists;
+		&& A.MeshPushOutIterations == B.MeshPushOutIterations && A.MaxUpdatesPerFrame == B.MaxUpdatesPerFrame && A.TeleportDistance == B.TeleportDistance && A.ResetSerial == B.ResetSerial && A.WarmupTicks == B.WarmupTicks && A.bLargeEdgeCandidateLists == B.bLargeEdgeCandidateLists;
 }
 
 namespace

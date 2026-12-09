@@ -36,6 +36,37 @@ void UChiffonDeformerInstance::Initialize(USkinnedMeshComponent* Component, UChi
 #endif
 }
 
+void UChiffonDeformerInstance::ResetSimulation(int32 WarmupTicks)
+{
+	check(IsInGameThread());
+	++ResetSerial;
+	ResetWarmupTicks = FMath::Clamp(WarmupTicks, 0, ChiffonMaxWarmupTicks);
+}
+
+bool UChiffonDeformerInstance::ResetChiffonSimulation(USkinnedMeshComponent* Component, int32 WarmupTicks)
+{
+	bool bFound = false;
+	if (Component)
+	{
+		// One instance per deformer slot: LODs with their own deformer have their own history.
+		for (UMeshDeformerInstance* Instance : Component->GetMeshDeformerInstances().DeformerInstances)
+		{
+			if (auto* Chiffon = Cast<UChiffonDeformerInstance>(Instance ? Instance->GetInstanceForSourceDeformer() : nullptr))
+			{
+				Chiffon->ResetSimulation(WarmupTicks);
+				bFound = true;
+			}
+		}
+	}
+	return bFound;
+}
+
+void UChiffonDeformerInstance::StampReset(FChiffonFrame& Frame) const
+{
+	Frame.ResetSerial = ResetSerial;
+	Frame.WarmupTicks = ResetWarmupTicks;
+}
+
 void UChiffonDeformerInstance::SetWindVelocity(FVector WorldVelocityMetersPerSecond)
 {
 	FScopeLock Lock(&WindMutex);
@@ -105,6 +136,7 @@ void UChiffonDeformerInstance::OnBonesFinalized()
 	if (ResolveChiffonSolver(Deformer->SolverMode, Deformer->bUseMorphTargetsForSimulation) == EChiffonSolverMode::GPUNormal) return;
 	FChiffonFrame Frame = FrameBindings->Capture(*Component, *Deformer, GetWindVelocity());
 	if (Frame.SolverMode == EChiffonSolverMode::GPUNormal) return;
+	StampReset(Frame);
 	Frame.PoseFrame = GFrameCounter;
 	Frame.PoseSerial = ++EarlyPoseSerial;
 #if WITH_EDITOR
@@ -129,6 +161,7 @@ void UChiffonDeformerInstance::OnProbeBonesFinalized()
 		const uint64 NotificationTime = FPlatformTime::Cycles64();
 		FChiffonFrame Frame;
 		if (ChiffonProbeNeedsPose()) Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), GetWindVelocity());
+		StampReset(Frame);
 		Frame.ProbeSerial = ++ProbePoseSerial;
 		CaptureChiffonFrameProbe(*Component, RenderState, MoveTemp(Frame), NotificationTime, ProbeSkinCache);
 	}
@@ -287,6 +320,7 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 		{
 			Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), GetWindVelocity());
 		}
+		StampReset(Frame);
 #if WITH_EDITOR
 		CapturePreviewGrab(Frame);
 		if (ComparisonFrame == GFrameCounter)

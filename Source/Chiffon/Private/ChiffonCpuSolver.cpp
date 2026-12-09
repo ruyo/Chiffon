@@ -376,7 +376,10 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	auto& R = *Result;
 	const FVector Location = Frame.Transform.GetLocation();
 	R.bUsedMorphTargets = Frame.bUseMorphTargets;
-	R.bReset = !Last || Last->bUsedMorphTargets != Frame.bUseMorphTargets || !bSimulate || (Frame.TeleportDistance>0 && FVector::Dist(Last->Transform.GetLocation(), Location) > Frame.TeleportDistance);
+	// A reset requested by the game (ResetSimulation) arrives as a new serial.
+	const bool bRequestedReset = Frame.ResetSerial != (Last ? Last->ResetSerial : 0u);
+	R.ResetSerial = Frame.ResetSerial;
+	R.bReset = !Last || bRequestedReset || Last->bUsedMorphTargets != Frame.bUseMorphTargets || !bSimulate || (Frame.TeleportDistance>0 && FVector::Dist(Last->Transform.GetLocation(), Location) > Frame.TeleportDistance);
 	R.Transform = Frame.Transform;
 	TArray<FVector3f> Surface;
 	// Body faces are only read when a group collides with the body; otherwise skip their slots.
@@ -571,10 +574,15 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 				X[I]=Q+D.GetSafeNormal(UE_SMALL_NUMBER,FVector3f::UpVector)*Frame.Capsules[J].W;
 		}
 	};
-	for (int32 Tick=0; Tick<Ticks; ++Tick)
+	// After a requested reset, extra ticks at this frame's pose (as on the GPU), so the first frame starts settled.
+	const int32 WarmupTicks = bRequestedReset && bSimulate ? FMath::Clamp(Frame.WarmupTicks, 0, ChiffonMaxWarmupTicks) : 0;
+	// A reset frame has no previous pose: it starts from its own.
+	const TArray<FVector3f>& StartPose = R.bReset ? R.FrameTargets : Last->FrameTargets;
+	for (int32 Tick=0; Tick<Ticks+WarmupTicks; ++Tick)
 	{
-		const float Begin = Plan.PoseFraction(Tick);
-		const float End = Plan.PoseFraction(Tick + 1);
+		const bool bWarmup = Tick >= Ticks;
+		const float Begin = bWarmup ? 1.f : Plan.PoseFraction(Tick);
+		const float End = bWarmup ? 1.f : Plan.PoseFraction(Tick + 1);
 		ForCpuItems(bParallel, N, [&](int32 I) { R.PreviousOffsets[I] = X[I] - R.Targets[I]; });
 		for (int32 Sub=0; Sub<Steps; ++Sub)
 		{
@@ -584,10 +592,10 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 				const float Substeps=Frame.SolverGroups[2*G+1].W;
 				if (Sub>=Substeps) return;
 				const float Dt=Step/Substeps;
-				Anchor[I]=FMath::Lerp(Last->FrameTargets[I],R.FrameTargets[I],FMath::Lerp(Begin,End,(Sub+1)/Substeps));
+				Anchor[I]=FMath::Lerp(StartPose[I],R.FrameTargets[I],FMath::Lerp(Begin,End,(Sub+1)/Substeps));
 				const FVector3f Old=X[I];
 				const FVector4f Motion=Frame.SolverGroups[2*G];
-				const float VelocityScale = Tick == 0 && Sub == 0 ? Plan.FirstVelocityScale : 1.f;
+				const float VelocityScale = Tick == 0 && Sub == 0 && !bWarmup ? Plan.FirstVelocityScale : 1.f;
 				FVector3f V=(Old-R.Previous[I])*VelocityScale*FMath::Pow(1.f-Motion.W,Dt*60.f);
 				if (Frame.MotionGroups[G].Y>0) V=V.GetClampedToMaxSize(Frame.MotionGroups[G].Y*Dt);
 				X[I]=Mass[I] ? Old+V+FVector3f(Motion)*(Dt*Dt) : Anchor[I];
@@ -790,9 +798,11 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 #endif
 	R.ParticleOffsets.SetNumUninitialized(N);
 	std::atomic<bool> bInvalidOffset{false};
+	// A reset frame shows its solved state whole (as on the GPU); before warmup existed it was at the skin either way.
+	const float InterpolationAlpha = R.bReset ? 1.f : Plan.InterpolationAlpha();
 	ForCpuItems(bParallel, N, [&](int32 I)
 	{
-		const FVector3f Offset=Mass[I] ? FMath::Lerp(R.PreviousOffsets[I],X[I]-R.Targets[I],Plan.InterpolationAlpha()).GetClampedToMaxSize(Radius[I]) : FVector3f::ZeroVector;
+		const FVector3f Offset=Mass[I] ? FMath::Lerp(R.PreviousOffsets[I],X[I]-R.Targets[I],InterpolationAlpha).GetClampedToMaxSize(Radius[I]) : FVector3f::ZeroVector;
 		if (Offset.ContainsNaN() || X[I].ContainsNaN()) bInvalidOffset.store(true, std::memory_order_relaxed);
 		R.ParticleOffsets[I] = FVector4f(Offset, Frame.SolverGroups[2*Data.Particles[I].Y+1].Z);
 	});
