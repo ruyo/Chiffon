@@ -116,8 +116,10 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			})
 		]
 	];
+	const TWeakObjectPtr<UChiffonDeformer> Owner = Setting->GetTypedOuter<UChiffonDeformer>();
+	const TAttribute<bool> StandardMode = TAttribute<bool>::CreateLambda([Owner]() { return !Owner.IsValid() || !Owner->bLightweightMode; });
 	// The value below the editable range selects inheritance.
-	auto AddSolverOverride = [&](FName Field, int32 FChiffonCardSolverCounts::* CountField, int32 Min, int32 Max)
+	auto AddSolverOverride = [&](FName Field, int32 FChiffonCardSolverCounts::* CountField, int32 Min, int32 Max, EPropertyLocation::Type Location) -> IDetailPropertyRow&
 	{
 		const TSharedRef<IPropertyHandle> Handle = Layout.GetProperty(Field);
 		auto IsOverridden = [Handle, Min]()
@@ -132,7 +134,8 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			const FChiffonCardSolverCounts Counts = (Owner ? Owner : GetDefault<UChiffonDeformer>())->ResolveSolverCounts(*Setting.Get());
 			return Counts.*CountField;
 		};
-		Basic.AddProperty(Handle).CustomWidget()
+		IDetailPropertyRow& Row = Basic.AddProperty(Handle, Location);
+		Row.CustomWidget()
 		.NameContent()[Handle->CreatePropertyNameWidget()]
 		.ValueContent().MinDesiredWidth(170)
 		[
@@ -160,68 +163,85 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 				})
 			]
 		];
+		return Row;
 	};
-	const TWeakObjectPtr<UChiffonDeformer> Owner = Setting->GetTypedOuter<UChiffonDeformer>();
-	const TAttribute<bool> StandardMode = TAttribute<bool>::CreateLambda([Owner]() { return !Owner.IsValid() || !Owner->bLightweightMode; });
-	auto Add = [&Basic](FName Name, EPropertyLocation::Type Location = EPropertyLocation::Default) { Basic.AddProperty(Name, UChiffonSetting::StaticClass(), NAME_None, Location); };
+	auto Add = [&Basic](FName Name, EPropertyLocation::Type Location = EPropertyLocation::Default) -> IDetailPropertyRow&
+	{
+		return Basic.AddProperty(Name, UChiffonSetting::StaticClass(), NAME_None, Location);
+	};
+	// A group whose header is an on/off property; off greys out the rows and keeps their values.
+	// Rows of the other card modes hide through their EditConditionHides.
+	auto AddToggleGroup = [&Layout, &Basic, Setting](FName GroupName, const FText& Label, FName Toggle, TArrayView<const FName> Rows, bool UChiffonSetting::* Flag)
+	{
+		IDetailGroup& Group = Basic.AddGroup(GroupName, Label, false, false);
+		Group.HeaderProperty(Layout.GetProperty(Toggle));
+		const TAttribute<bool> On = TAttribute<bool>::CreateLambda([Setting, Flag]() { return Setting.IsValid() && (*Setting.Get()).*Flag; });
+		for (const FName Row : Rows) Group.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(On);
+	};
+	// How far it swings, then how stiff (cloth or soft body), how it returns to the skin, and the surroundings.
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness));
 	const TAttribute<bool> BendMode = TAttribute<bool>::CreateLambda([Owner]() { return !Owner.IsValid() || (!Owner->bLightweightMode && Owner->bUseBendConstraints); });
-	Basic.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness)).IsEnabled(BendMode);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness)).IsEnabled(BendMode);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness));
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableTipVariation));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationAmplitude));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationTimeScale));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationSpatialScale));
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &FChiffonCardSolverCounts::SkinPositionIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodySoftness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, VolumePreservation));
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, LocalVolumeIterations), &FChiffonCardSolverCounts::LocalVolumeIterations, 0, 32);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodyViscosity));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, WindResponse));
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &FChiffonCardSolverCounts::Substeps, 1, 16, EPropertyLocation::Default);
+	{
+		const FName Rows[] = {
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationAmplitude),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationTimeScale),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationSpatialScale),
+		};
+		AddToggleGroup(TEXT("TipVariation"), LOCTEXT("TipVariationGroup", "Tip Variation"), GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableTipVariation),
+			Rows, &UChiffonSetting::bEnableTipVariation);
+	}
+	// The lump rows appear only while Lump is on (EditConditionHides).
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSoftBodyLump));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpStrength));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpFrequency));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpDamping));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpMaxDistance));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpFeedback));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping));
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &FChiffonCardSolverCounts::Substeps, 1, 16);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, WindResponse));
-	// Reduction: one group whose header is the on/off switch, so the full and reduced mesh can be compared at a click.
-	// Off greys out the values below and keeps them.
+
+	// Advanced: stretch limits, movement limits and the per-swing iteration counts (the Solver's Quality sets the defaults).
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Inertia), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxSpeed), EPropertyLocation::Advanced);
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32, EPropertyLocation::Advanced);
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &FChiffonCardSolverCounts::SkinPositionIterations, 0, 32, EPropertyLocation::Advanced);
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, LocalVolumeIterations), &FChiffonCardSolverCounts::LocalVolumeIterations, 0, 32, EPropertyLocation::Advanced);
+
+	// Then in working order: what to simulate, how it is pinned, what it hits.
+	Layout.EditCategory("Swing", LOCTEXT("SwingCategory", "Swing"));
+	auto& Selection = Layout.EditCategory("Selection", LOCTEXT("SelectionCategory", "Simulated Vertices"));
+	// Reduction changes the particles, so it sits with the range. One group whose header is the on/off switch,
+	// so the full and reduced mesh can be compared at a click. Off greys out the values below and keeps them.
 	{
-		IDetailGroup& Reduction = Basic.AddGroup(TEXT("Reduction"), LOCTEXT("ReductionGroup", "Reduction"), false, true);
-		Reduction.HeaderProperty(Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableReduction)));
+		IDetailGroup& Reduction = Selection.AddGroup(TEXT("Reduction"), LOCTEXT("ReductionGroup", "Reduction"), false, true);
+		const TAttribute<EVisibility> NotFollower = TAttribute<EVisibility>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->IsFollower() ? EVisibility::Collapsed : EVisibility::Visible; });
+		Reduction.HeaderProperty(Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableReduction))).Visibility(NotFollower);
 		const TAttribute<bool> ReductionOn = TAttribute<bool>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->bEnableReduction; });
-		const FName Shared[] = {
+		// Remesh also collapses first, and keeps that result for the pieces it cannot rebuild, so all rows apply to both.
+		const FName Rows[] = {
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, ReductionMethod),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationReductionPercent),
-		};
-		for (const FName Row : Shared) Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn);
-		const FName CollapseRows[] = {
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationMaskTolerancePercent),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReduceStitchedVertices),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReducePinnedVertices),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReduceOpenEdges),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, OpenEdgeMaxTurnAngle),
 		};
-		// Remesh also collapses first, and keeps that result for the pieces it cannot rebuild, so these apply to both.
-		for (const FName Row : CollapseRows) Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn);
+		for (const FName Row : Rows) Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn).Visibility(NotFollower);
 	}
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);
-
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Inertia), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxSpeed), EPropertyLocation::Advanced);
-
-	// Then in working order: what to simulate, how it is pinned, what it hits.
-	Layout.EditCategory("Swing", LOCTEXT("SwingCategory", "Swing"));
-	Layout.EditCategory("Selection", LOCTEXT("SelectionCategory", "Simulated Vertices"));
 	Layout.EditCategory("Mask", LOCTEXT("MaskCategory", "Pin Mask"));
 	auto& Collision = Layout.EditCategory("Collision", LOCTEXT("CollisionCategory", "Collision")).InitiallyCollapsed(true);
 	const TAttribute<bool> HasClothTargets = TAttribute<bool>::CreateLambda([Setting, StandardMode]()
@@ -232,12 +252,13 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, PhysicsAssetOverride));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionThickness));
 	// Unsimulated parts, the Body Mesh and Collide With Groups are targets in both modes.
+	// Cloth CCD and Edge Contacts are costly refinements of cloth contacts, so they sit under Advanced.
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollision));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollisionInLightweightMode));
-	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bContinuousCollisionDetection)).IsEnabled(HasClothTargets);
-	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeCollision)).IsEnabled(HasClothTargets);
-	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeContactsBordersOnly)).IsEnabled(TAttribute<bool>::CreateLambda([Setting, HasClothTargets]()
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bContinuousCollisionDetection), UChiffonSetting::StaticClass(), NAME_None, EPropertyLocation::Advanced).IsEnabled(HasClothTargets);
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeCollision), UChiffonSetting::StaticClass(), NAME_None, EPropertyLocation::Advanced).IsEnabled(HasClothTargets);
+	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEdgeContactsBordersOnly), UChiffonSetting::StaticClass(), NAME_None, EPropertyLocation::Advanced).IsEnabled(TAttribute<bool>::CreateLambda([Setting, HasClothTargets]()
 	{
 		return HasClothTargets.Get() && Setting->bEdgeCollision;
 	}));

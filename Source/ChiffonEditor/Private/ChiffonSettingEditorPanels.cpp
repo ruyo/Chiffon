@@ -82,8 +82,17 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 				.ToolTip(LOCTEXT("TabRangeTip", "Which vertices swing."))
 			+ SSegmentedControl<int32>::Slot(1).Text(LOCTEXT("TabPin", "2 Pin"))
 				.ToolTip(LOCTEXT("TabPinTip", "Where the cloth is pinned to the skin and where it is free: layers and painting."))
-			+ SSegmentedControl<int32>::Slot(2).Text(LOCTEXT("TabMotion", "3 Motion"))
-				.ToolTip(LOCTEXT("TabMotionTip", "How the cloth moves: softness, swing distance, damping."))
+			// The motion step shows only the values of the swing's mode, so its name follows the mode too.
+			+ SSegmentedControl<int32>::Slot(2).Text_Lambda([this]()
+				{
+					return Setting && Setting->Mode == EChiffonCardMode::SoftBody ? LOCTEXT("TabSoftness", "3 Softness") : LOCTEXT("TabMotion", "3 Motion");
+				})
+				.ToolTip_Lambda([this]()
+				{
+					return Setting && Setting->Mode == EChiffonCardMode::SoftBody
+						? LOCTEXT("TabSoftnessTip", "How the soft body moves: softness, volume, viscosity, damping.")
+						: LOCTEXT("TabMotionTip", "How the cloth moves: softness, swing distance, damping.");
+				})
 			+ SSegmentedControl<int32>::Slot(3).Text(LOCTEXT("TabCollision", "4 Collision"))
 				.ToolTip(LOCTEXT("TabCollisionTip", "What the cloth collides with. The preview shows the collision capsules."))
 		]

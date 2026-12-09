@@ -1,5 +1,6 @@
 #include "ChiffonPhysicsAssetEditor.h"
 #include "ChiffonSettingEditor.h"
+#include "ChiffonSettingDetails.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"
@@ -52,6 +53,7 @@ public:
 
 	virtual void CustomizeDetails(IDetailLayoutBuilder& Details) override
 	{
+		ChiffonCustomizeSolverDetails(Details);
 		const TSharedRef<IPropertyHandle> Property = Details.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonDeformer, PhysicsAsset));
 		if (IDetailPropertyRow* Row = Details.EditDefaultProperty(Property))
 		{
