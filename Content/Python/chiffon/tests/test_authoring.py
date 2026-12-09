@@ -37,6 +37,7 @@ class ChiffonAuthoringTests(ToolCallTestCase):
     def test_discovery_and_skills(self):
         schema = json.loads(unreal.ToolsetRegistry.get_toolset_json_schema(ChiffonTools))
         self.assertEqual({tool['name'].removeprefix('chiffon.tools.ChiffonTools.') for tool in schema['tools']}, {
+            'detect_bone_chain_candidates', 'generate_swings_from_bone_chains',
             'add_swing', 'duplicate_swing', 'move_swing', 'remove_swing', 'get_state', 'rebuild',
             'get_diagnostics', 'get_preview', 'configure_preview', 'reset_cloth', 'get_performance',
         })

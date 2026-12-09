@@ -40,6 +40,11 @@ void FChiffonSettingEditor::RebuildOverlayColors()
 	OverlayColors.SetNum(NumVertices);
 	for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
 	{
+		if (BoneChainHighlight.Num() == NumVertices)
+		{
+			OverlayColors[Vertex] = BoneChainHighlight[Vertex] ? FLinearColor(0.f, 0.8f, 0.85f) : Unsimulated;
+			continue;
+		}
 		if (IsPickingRange())
 		{
 			const bool bPicked = Pick.Selected.IsValidIndex(Vertex) && Pick.Selected[Vertex];
@@ -337,20 +342,13 @@ void FChiffonSettingEditor::UpdateMotionPreview(bool bRebuildOverlay)
 	// Cloth: the character's own deformer runs on the preview.
 	const bool bCanSimulate = Cache && Cache->Mesh == Mesh && Cache->LOD == LOD && !Cache->BuiltSettings.IsEmpty();
 	const bool bSimulate = View == EChiffonMaskView::Model && bCanSimulate && ClothPreview != EChiffonClothPreview::Off;
-	if (bSimulate)
+	if (DeformerState != int32(bSimulate) || DeformerMesh != Mesh)
 	{
-		if (DeformerState != 1 || DeformerMesh != Mesh)
-		{
-			PreviewComponent->SetMeshDeformer(Deformer);
-			DeformerState = 1;
-		}
-	}
-	else if (DeformerState != 0 || DeformerMesh != Mesh)
-	{
-		// Explicitly none, so a default deformer on the mesh asset does not run either.
-		PreviewComponent->SetMeshDeformer(nullptr);
+		// Explicitly none (not unset), so a default deformer on the mesh asset does not run either.
+		// The comparison copy is the plain side in every mode, including Side By Side.
+		PreviewComponent->SetMeshDeformer(bSimulate ? Deformer.Get() : nullptr);
 		CompareComponent->SetMeshDeformer(nullptr);
-		DeformerState = 0;
+		DeformerState = int32(bSimulate);
 	}
 	DeformerMesh = Mesh;
 	if (!bWasMotionPreview && IsMotionPreview()) ClearHover();

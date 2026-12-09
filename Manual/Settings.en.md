@@ -18,6 +18,12 @@ When a vertex belongs to several swings, the one higher in the list takes priori
 
 Partial selections use vertex indices from the displayed LOD. Choose whole material slots when simulating multiple LODs.
 
+## Generate cloth swings from bone chains
+
+In the swing list, choose **Add → Generate from Bone Chains...**. The dialog detects weighted accessory branches on the first simulated LOD. The default excludes vertices claimed by enabled swings and requires at least two bones and eight vertices per branch. Set Minimum chain bones to one to include single-bone accessories.
+
+Group by region and connectivity, parent and material, or individual chain. Use **Preview** to highlight a row, edit its name and check the swings you want. **Create Swings** appends the selected cloth cards and rebuilds all simulated LODs in one undo step. Each card starts with a skin-weight root pin and a per-piece distance fade scaled to its branch length. Preview its motion before saving.
+
 ## Grab cloth in the preview
 
 **Grab Cloth** is on by default. In the **With Cloth** preview, left-drag a movable part of the cloth. The surrounding cloth continues to simulate while you hold it. Release the mouse button to let go.

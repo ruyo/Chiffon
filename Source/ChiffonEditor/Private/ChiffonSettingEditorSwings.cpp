@@ -314,6 +314,10 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildAddSwingMenu()
 	};
 	Menu.BeginSection(NAME_None, CategoryName(EChiffonCardMode::Simulate));
 	AddPick(EChiffonCardMode::Simulate);
+	Menu.AddMenuEntry(LOCTEXT("GenerateChains", "Generate from Bone Chains..."),
+		LOCTEXT("GenerateChainsTip", "Select weighted accessory branches to create cloth swings with root pins."), FSlateIcon(),
+		FUIAction(FExecuteAction::CreateSP(this, &FChiffonSettingEditor::OpenBoneChains),
+			FCanExecuteAction::CreateLambda([this]() { return bMeshValid && !Comparison.Active() && !IsPickingRange(); })));
 	Add(LOCTEXT("TemplateSkirt", "Skirt"), LOCTEXT("TemplateSkirtTip", "Pinned at the top of the simulated part, free from 60% of its height down."), int32(EChiffonMaskTemplate::Skirt));
 	Add(LOCTEXT("TemplateLong", "Cape / Long Cloth"), LOCTEXT("TemplateLongTip", "Pinned only near the top, free from 25% of the height down."), int32(EChiffonMaskTemplate::LongCloth));
 	Add(LOCTEXT("TemplateEdges", "Frills / Free Edges"), LOCTEXT("TemplateEdgesTip", "Open edges are free; 3 cm or more inside the edge is pinned."), int32(EChiffonMaskTemplate::FreeEdges));

@@ -72,6 +72,9 @@ void FChiffonSettingEditor::Init(EToolkitMode::Type Mode, const TSharedPtr<ITool
 	PreviewScene->AddComponent(CompareComponent, FTransform::Identity);
 	CompareComponent->SetUpdateAnimationInEditor(true);
 	CompareComponent->SetVisibility(false);
+	// The plain side of the comparison never simulates. Explicitly none (not unset), so the mesh asset's
+	// Default Mesh Deformer, often this very Chiffon asset, does not run on it either. The flag survives mesh changes.
+	CompareComponent->SetMeshDeformer(nullptr);
 	OverlayComponent = NewObject<UProceduralMeshComponent>(GetTransientPackage(), NAME_None, RF_Transient);
 	OverlayComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	OverlayComponent->SetCastShadow(false);

@@ -156,6 +156,7 @@ private:
 	friend class FChiffonPreviewDragTest;
 	friend class FChiffonPreviewWindTest;
 	friend class FChiffonMaskEditingPreviewTest;
+	friend class FChiffonCompareDeformerTest;
 	friend class FChiffonEditorModule;
 	void ReleaseEditorHooks();
 	void ResolveTarget();
@@ -246,6 +247,8 @@ private:
 	/** Left-hand side: the list of swings and the values of the whole character. */
 	TSharedRef<SWidget> BuildSwingPanel();
 	TSharedRef<SWidget> BuildAddSwingMenu();
+	void OpenBoneChains();
+	TBitArray<> BoneChainHighlight;
 	TSharedRef<ITableRow> MakeSwingRow(TSharedPtr<int32> Item, const TSharedRef<STableViewBase>& Owner);
 	FText GetSwingName(int32 Index) const;
 	/** Makes Setting the swing at Index (or none) and points every panel at it. */

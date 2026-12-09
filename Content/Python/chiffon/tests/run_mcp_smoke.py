@@ -27,6 +27,16 @@ unreal.log('CHIFFON_AUTHORING_TESTS_PASSED')
 deformer = unreal.ChiffonDeformer()
 deformer.set_editor_property('mesh', ChiffonAuthoringTests.mesh)
 deformer_ref = {'refPath': deformer.get_path_name()}
+_, _, params = unreal.SystemLibrary.parse_command_line(unreal.SystemLibrary.get_command_line())
+chain_mesh_path = params.get("ChiffonChainMesh")
+if chain_mesh_path:
+    from chiffon.tests.test_bone_chains import run
+    chain_mesh = unreal.load_asset(chain_mesh_path)
+    assert chain_mesh, chain_mesh_path
+    run(chain_mesh)
+    chain_deformer = unreal.ChiffonDeformer()
+    chain_deformer.set_editor_property("mesh", chain_mesh)
+    chain_args = {"deformer": {"refPath": chain_deformer.get_path_name()}}
 test_preview = '-ChiffonTestPreview' in unreal.SystemLibrary.get_command_line()
 if test_preview:
     preview = unreal.ChiffonDeformer()
@@ -105,6 +115,12 @@ def probe():
         assert len(paths) == 2, paths
         details = call('GetSkills', {'SkillPaths': paths}, 'ToolsetRegistry.AgentSkillToolset')
         assert any('実効範囲' in entry['instructions'] for entry in details.values())
+        if chain_mesh_path:
+            suggestions = call('detect_bone_chain_candidates', chain_args)
+            assert suggestions
+            created = call('generate_swings_from_bone_chains', dict(chain_args, candidates=suggestions[:1]))
+            assert len(created) == 1 and call('get_state', chain_args)['swings'] == created
+            print('CHIFFON_BONE_CHAIN_HTTP_PASSED', flush=True)
         args = {'deformer': deformer_ref}
         a = call('add_swing', dict(args, name='HTTP cloth'))
         b = call('duplicate_swing', dict(args, source=a))

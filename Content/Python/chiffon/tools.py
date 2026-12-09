@@ -9,6 +9,29 @@ class ChiffonTools(unreal.ToolsetDefinition):
 
     @toolset_registry.tool_call
     @staticmethod
+    def detect_bone_chain_candidates(deformer: unreal.ChiffonDeformer,
+                                     grouping: unreal.ChiffonChainGrouping = unreal.ChiffonChainGrouping.BY_REGION_AND_CONNECTIVITY,
+                                     skip_claimed_vertices: bool = True, min_chain_bones: int = 2) -> list[unreal.ChiffonBoneChainCandidate]:
+        """Inspect weighted accessory branches on the first simulated LOD without editing assets.
+        Group by connected region, attachment and material, or individual branch.
+        By default omit vertices owned by enabled swings. Use a minimum of one to include single-bone accessories.
+        """
+        ChiffonTools._require_deformer(deformer)
+        return unreal.ChiffonAutomationLibrary.detect_bone_chain_candidates(deformer, grouping, skip_claimed_vertices, min_chain_bones)
+
+    @toolset_registry.tool_call
+    @staticmethod
+    def generate_swings_from_bone_chains(deformer: unreal.ChiffonDeformer,
+                                         candidates: list[unreal.ChiffonBoneChainCandidate]) -> list[unreal.ChiffonSetting]:
+        """Append selected cloth candidates from one detection, optionally editing suggested names.
+        Returns the new swings in selection order. Rechecks ranges, configures pins and rebuilds all LODs
+        in one undoable operation. Does not save.
+        """
+        ChiffonTools._require_deformer(deformer)
+        return unreal.ChiffonAutomationLibrary.generate_swings_from_bone_chains(deformer, candidates)
+
+    @toolset_registry.tool_call
+    @staticmethod
     def add_swing(deformer: unreal.ChiffonDeformer, name: str) -> unreal.ChiffonSetting:
         """Append an owned swing with default motion and an all-free mask.
 

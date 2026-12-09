@@ -8,6 +8,33 @@ class UChiffonDeformer;
 class UChiffonSetting;
 class UAnimationAsset;
 
+UENUM(BlueprintType)
+enum class EChiffonChainGrouping : uint8
+{
+	ByRegionAndConnectivity,
+	ByParentAndMaterial,
+	PerChain
+};
+
+/** An editable name and a snapshot of a branch selection on the first simulated LOD. */
+USTRUCT(BlueprintType)
+struct FChiffonBoneChainCandidate
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadWrite, Category="Chiffon") FString SuggestedName;
+	/** Identifies this mesh, deformer, LOD and effective vertex set when the selection is submitted. */
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") FString SelectionId;
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") FName AttachmentParentBone;
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") TArray<FName> ChainBones;
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") TArray<FName> MaterialSlots;
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 ChainCount = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 VertexCount = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") float EstimatedLengthCm = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") EChiffonChainGrouping Grouping = EChiffonChainGrouping::ByRegionAndConnectivity;
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") bool bSkipClaimedVertices = true;
+	UPROPERTY(BlueprintReadOnly, Category="Chiffon") int32 MinChainBones = 2;
+};
+
 /** Current input diagnostics before simulation reduction; counts are render vertices, not particles. */
 USTRUCT(BlueprintType)
 struct FChiffonSwingDiagnostics
@@ -142,6 +169,15 @@ class CHIFFONEDITOR_API UChiffonAutomationLibrary : public UBlueprintFunctionLib
 {
 	GENERATED_BODY()
 public:
+	/** Inspect weighted accessory branches on the first simulated LOD. Reads the current effective ranges. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Automation")
+	static TArray<FChiffonBoneChainCandidate> DetectBoneChainCandidates(UChiffonDeformer* Deformer,
+		EChiffonChainGrouping Grouping = EChiffonChainGrouping::ByRegionAndConnectivity, bool bSkipClaimedVertices = true, int32 MinChainBones = 2);
+
+	/** Create selected candidates with root pins in one undo step and rebuild all simulated LODs. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Automation")
+	static TArray<UChiffonSetting*> GenerateSwingsFromBoneChains(UChiffonDeformer* Deformer, const TArray<FChiffonBoneChainCandidate>& Candidates);
+
 	/** Append an owned swing with default motion and an all-free mask. Does not cook or save. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Automation")
 	static UChiffonSetting* AddSwing(UChiffonDeformer* Deformer, const FString& Name);
