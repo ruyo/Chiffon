@@ -6,6 +6,7 @@ TArray<FChiffonSettingEditor::FIssueRule> FChiffonSettingEditor::BuildIssueRules
 {
 	// Rules read the current editor state. Slate can check visibility without formatting messages.
 	return {
+		{ [this] { return !PreviewGuardWarning.IsEmpty(); }, [this] { return PreviewGuardWarning; } },
 		{ [this] { return !bMeshValid || !bPreviewValid; },
 			[this] { return Status; } },
 		{ [this] { return bPreviewValid && SelectedCount == 0; },
@@ -39,21 +40,41 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildIssuesBar()
 	const TSharedRef<SVerticalBox> Contents = SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight().Padding(Line)
 		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+			SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(16, 3))
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
 			[
-				SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+				SNew(STextBlock)
+				.Visibility_Lambda([this]()
 				{
-					if (!bMeshValid || !bPreviewValid)
-					{
-						return FText::GetEmpty();
-					}
+					return bMeshValid && bPreviewValid && (!Setting || !Setting->IsFollower()) && Cache && Cache->Data.OriginalParticleCount > 0
+						? EVisibility::Visible : EVisibility::Collapsed;
+				})
+				.Text_Lambda([this]()
+				{
+					if (!Cache || Cache->Data.OriginalParticleCount <= 0) return FText::GetEmpty();
+					const int32 Count = Cache->Data.Particles.Num();
+					const int32 Reduction = FMath::RoundToInt(100.f * (1.f - float(Count) / Cache->Data.OriginalParticleCount));
+					return FText::Format(LOCTEXT("ProxyParticleSummary", "Simulation particles: {0} / {1} ({2}% reduction)."),
+						FText::AsNumber(Count), FText::AsNumber(Cache->Data.OriginalParticleCount), FText::AsNumber(Reduction));
+				})
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(STextBlock).AutoWrapText(true)
+				.Visibility_Lambda([this] { return bMeshValid && bPreviewValid ? EVisibility::Visible : EVisibility::Collapsed; })
+				.Text_Lambda([this]()
+				{
+					if (Setting && Setting->IsFollower()) return Status;
+					return FText::Format(LOCTEXT("PreviewVertices", "{0} / {1} vertices"), FText::AsNumber(SelectedCount), FText::AsNumber(Preview.Selected.Num()));
+				})
+				.ToolTipText_Lambda([this]()
+				{
 					if (Setting && Setting->IsFollower()) return Status;
 					return FText::Format(LOCTEXT("IssueSummary", "{0} of {1} vertices simulated: {2} pinned, {3} in between, {4} free. Pieces: {5}."),
 						SelectedCount, Preview.Selected.Num(), PinnedCount, PartialCount, FreeCount, Preview.Pieces);
 				})
 			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0, 0, 0)
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
 			[
 				SNew(STextBlock).ColorAndOpacity(FLinearColor(0.35f, 0.8f, 0.4f))
 				.Visibility_Lambda([Rules]()
@@ -63,16 +84,6 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildIssuesBar()
 				})
 				.Text(LOCTEXT("IssueNone", "No problems"))
 			]
-		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Line)
-		[
-			SNew(STextBlock).Text_Lambda([this]()
-			{
-				if ((Setting && Setting->IsFollower()) || !Cache || Cache->Data.OriginalParticleCount<=0) return FText::GetEmpty();
-				return FText::Format(LOCTEXT("ProxyParticleSummary", "Simulation particles: {0} / {1} ({2}% reduction)."),
-					FText::AsNumber(Cache->Data.Particles.Num()), FText::AsNumber(Cache->Data.OriginalParticleCount),
-					FText::AsNumber(FMath::RoundToInt(100.f*(1.f-float(Cache->Data.Particles.Num())/Cache->Data.OriginalParticleCount))));
-			})
 		];
 	for (int32 Index = 0; Index < Rules->Num(); ++Index)
 	{

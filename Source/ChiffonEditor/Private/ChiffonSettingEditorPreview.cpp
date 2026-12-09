@@ -350,7 +350,7 @@ bool FChiffonSettingEditor::IsMotionPreview() const
 
 void FChiffonSettingEditor::SetMotionPreview(EChiffonClothPreview NewMode, UAnimationAsset* NewAnimation, float NewSwayAmplitude, float NewAnimationSpeed)
 {
-	AnimationSpeed = FMath::Clamp(NewAnimationSpeed, 0.05f, 3.0f);
+	AnimationSpeed = FMath::Clamp(NewAnimationSpeed, 0.05f, MaxAnimationSpeed);
 	ClothPreview = NewMode;
 	if (NewMode != EChiffonClothPreview::SideBySide)
 	{

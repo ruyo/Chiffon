@@ -327,6 +327,8 @@ private:
 	double DrawPerformanceGraph(FCanvas& Canvas, double Y, const UFont* Font) const;
 	/** Under the preview: play controls, animation, sway, and the cloth view mode. */
 	TSharedRef<SWidget> BuildPlaybackBar();
+	TSharedRef<SWidget> BuildPerformancePanel();
+	void SetSideBySide(bool bEnabled);
 	/** Under the playback bar: counts of the pin mask and one line per problem, with a fix button where there is one. */
 	TSharedRef<SWidget> BuildIssuesBar();
 	/** True when a problem line is shown (the summary then does not say "No problems"). */
@@ -474,12 +476,12 @@ private:
 	double WindTime = 0.0;
 	float GustRemaining = 0.f;
 	FRotator WindRotation = FRotator(0, 180, 0);
-	TSharedRef<SWidget> BuildWindMenu();
 	FVector AdvancePreviewWind(float DeltaSeconds);
 	float SwayAmplitude = 0.0f;
 	float SwayPeriod = 1.2f;
 	/** Animation play rate in the motion preview. The cloth itself always simulates in real time. */
 	float AnimationSpeed = 1.0f;
+	static constexpr float MaxAnimationSpeed = 1.5f;
 	double SwayTime = 0.0;
 	/** Screen-left axis captured when side by side starts, so the plain copy appears on the left. */
 	FVector CompareOffset = FVector::ZeroVector;

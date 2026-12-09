@@ -65,6 +65,16 @@ bool FChiffonCompareDeformerTest::RunTest(const FString& Parameters)
 			Cast<UChiffonDeformerInstance>(Editor->PreviewComponent->GetMeshDeformerInstance()) != nullptr, Mode != EChiffonClothPreview::Off);
 	}
 	TestTrue(TEXT("Side By Side shows the plain copy"), Editor->CompareComponent->IsVisible());
+	for (bool bWithCloth : {false, true})
+	{
+		Editor->bClothInNormalView = bWithCloth;
+		Editor->SetSideBySide(true);
+		TestTrue(TEXT("Comparison always simulates"), Editor->ClothPreview == EChiffonClothPreview::SideBySide);
+		Editor->SetSideBySide(false);
+		TestTrue(TEXT("Leaving comparison restores With Cloth"), Editor->ClothPreview ==
+			(bWithCloth ? EChiffonClothPreview::Simulated : EChiffonClothPreview::Off));
+		TestFalse(TEXT("Leaving comparison hides the plain copy"), Editor->CompareComponent->IsVisible());
+	}
 	return true;
 }
 #endif

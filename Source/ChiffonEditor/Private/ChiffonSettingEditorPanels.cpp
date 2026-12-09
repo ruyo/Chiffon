@@ -1,4 +1,5 @@
 #include "ChiffonSettingEditorPrivate.h"
+#include "Widgets/Layout/SExpandableArea.h"
 
 #define LOCTEXT_NAMESPACE "ChiffonSettingEditor"
 
@@ -321,7 +322,7 @@ TSharedRef<SWidget> MakeBarSpin(const FText& Label, const FText& ToolTip, float 
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 4, 0)[SNew(STextBlock).Text(Label)]
 		+ SHorizontalBox::Slot().AutoWidth()
 		[
-			SNew(SBox).WidthOverride(64.0f)
+			SNew(SBox).WidthOverride(48.0f)
 			[
 				SNew(SSpinBox<float>).MinValue(Min).MaxValue(Max).Delta(0.01f)
 				.Value_Lambda([Value]() { return *Value; })
@@ -417,25 +418,15 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPostProcessNotification()
 		];
 }
 
-TSharedRef<SWidget> FChiffonSettingEditor::BuildWindMenu()
+void FChiffonSettingEditor::SetSideBySide(bool bEnabled)
 {
-	return SNew(SBorder).Padding(8)
-	[
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 6)
-		[MakeBarSpin(LOCTEXT("WindSpeed", "Wind speed (m/s)"), LOCTEXT("WindSpeedTip", "Base wind speed. The breeze gently rises and falls around this speed."), 0.f, MaxWindSpeed, &WindSpeed)]
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			SNew(SButton).HAlign(HAlign_Center).Text(LOCTEXT("WindGust", "One gust"))
-			.IsEnabled_Lambda([this]() { return WindSpeed > 0.f; })
-			.OnClicked_Lambda([this]() { GustRemaining = 1.f; return FReply::Handled(); })
-		]
-	];
+	ClothPreview = bEnabled ? EChiffonClothPreview::SideBySide : (bClothInNormalView ? EChiffonClothPreview::Simulated : EChiffonClothPreview::Off);
+	UpdateMotionPreview();
+	ResetCloth();
 }
 
 TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 {
-	const FMargin Gap(0, 2, 12, 2);
 	return SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder"))).Padding(FMargin(8, 4))
 		.IsEnabled_Lambda([this]() { return View == EChiffonMaskView::Model; })
 		.ToolTipText(LOCTEXT("MaskPausesMotion", "Mask views pause animation and cloth for editing. Select Model to resume the preview."))
@@ -443,94 +434,17 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()
 		[
-		SNew(SWrapBox).UseAllottedSize(true)
-		+ SWrapBox::Slot().Padding(FMargin(0, 2, 4, 2)).VAlign(VAlign_Center)
-		[
-			SNew(SButton)
-			.IsEnabled_Lambda([this]() { return (!bReferencePose && PreviewAnimation != nullptr) || SwayAmplitude > 0.0f; })
-			.ToolTipText_Lambda([this]() { return bAnimationPlaying ? LOCTEXT("PausePreview", "Pause preview playback") : LOCTEXT("PlayPreview", "Play preview"); })
-			.OnClicked_Raw(this, &FChiffonSettingEditor::TogglePlay)
-			[
-				SNew(SImage).Image_Lambda([this]() { return FAppStyle::GetBrush(bAnimationPlaying ? TEXT("Animation.Pause") : TEXT("Animation.Forward")); })
-			]
-		]
-		+ SWrapBox::Slot().Padding(FMargin(0, 2, 4, 2)).VAlign(VAlign_Center)
-		[
 			SNew(SHorizontalBox)
-			.IsEnabled_Lambda([this]() { return GetPreviewDeformerInstance() != nullptr && !Comparison.Active(); })
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0).VAlign(VAlign_Center)
 			[
-				SNew(SCheckBox)
-				.IsChecked_Lambda([this]() { return bPreviewWind ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-				.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bPreviewWind = State == ECheckBoxState::Checked; GustRemaining = 0.f; SetWindEditing(false); })
-				[SNew(STextBlock).Text(LOCTEXT("PreviewWind", "Wind"))]
+				SNew(SButton)
+				.IsEnabled_Lambda([this]() { return (!bReferencePose && PreviewAnimation != nullptr) || SwayAmplitude > 0.0f; })
+				.ToolTipText_Lambda([this]() { return bAnimationPlaying ? LOCTEXT("PausePreview", "Pause preview playback") : LOCTEXT("PlayPreview", "Play preview"); })
+				.OnClicked_Raw(this, &FChiffonSettingEditor::TogglePlay)
+				[
+					SNew(SImage).Image_Lambda([this]() { return FAppStyle::GetBrush(bAnimationPlaying ? TEXT("Animation.Pause") : TEXT("Animation.Forward")); })
+				]
 			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-			[
-				SNew(SCheckBox).Style(FAppStyle::Get(), "ToggleButtonCheckbox")
-				.AccessibleText(LOCTEXT("WindEditAccessible", "Adjust preview wind"))
-				.IsChecked_Lambda([this]() { return IsWindArrowVisible() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-				.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { SetWindEditing(State == ECheckBoxState::Checked); })
-				[SNew(SImage).Image(FAppStyle::GetBrush("EditorViewport.RotateMode"))]
-			]
-			+ SHorizontalBox::Slot().AutoWidth()
-			[
-				SNew(SComboButton).ComboButtonStyle(FAppStyle::Get(), "SimpleComboButton")
-				.MenuPlacement(MenuPlacement_AboveAnchor)
-				.ToolTipText(LOCTEXT("PreviewWindOptions", "Preview wind speed and gust"))
-				.OnGetMenuContent_Raw(this, &FChiffonSettingEditor::BuildWindMenu)
-			]
-		]
-		+ SWrapBox::Slot().Padding(FMargin(0, 2, 4, 2)).VAlign(VAlign_Center)
-		[
-			SNew(SButton).Text(LOCTEXT("ResetCloth", "Reset"))
-			.ToolTipText(LOCTEXT("ResetClothTip", "Reset the cloth to the current pose without changing animation time or playback state."))
-			.IsEnabled_Lambda([this]() { return PreviewComponent != nullptr && DeformerState == 1; })
-			.OnClicked_Lambda([this]() { ResetCloth(); return FReply::Handled(); })
-		]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
-		[
-			SNew(SCheckBox)
-			.IsEnabled_Lambda([this]() { return Mesh != nullptr && Mesh->GetSkeleton() != nullptr; })
-			.IsChecked_Lambda([this]() { return bReferencePose ? ECheckBoxState::Unchecked : ECheckBoxState::Checked; })
-			.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { SetReferencePose(State != ECheckBoxState::Checked); })
-			.ToolTipText(LOCTEXT("EnableAnimationTip", "Enable the selected animation. Off shows the reference pose and retains the animation selection and playback position."))
-			[SNew(STextBlock).Text(LOCTEXT("EnableAnimation", "Animation"))]
-		]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
-		[
-			SNew(SBox).WidthOverride(200.0f)
-			.ToolTipText(LOCTEXT("AnimationTip", "Animation played in the preview. Only animations of the target mesh's skeleton are listed."))
-			[
-				SNew(SObjectPropertyEntryBox)
-				.IsEnabled_Lambda([this]() { return !bReferencePose && Mesh != nullptr && Mesh->GetSkeleton() != nullptr; })
-				.AllowedClass(UAnimationAsset::StaticClass())
-				.AllowClear(true)
-				.DisplayThumbnail(false)
-				.ObjectPath_Lambda([this]() { return PreviewAnimation ? PreviewAnimation->GetPathName() : FString(); })
-				.OnShouldFilterAsset_Lambda([this](const FAssetData& Asset)
-				{
-					const USkeleton* Skeleton = Mesh ? Mesh->GetSkeleton() : nullptr;
-					return !Skeleton || !Skeleton->IsCompatibleForEditor(Asset);
-				})
-				.OnObjectChanged_Lambda([this](const FAssetData& Asset)
-				{
-					UAnimationAsset* NewAnimation = Cast<UAnimationAsset>(Asset.GetAsset());
-					if (PreviewAnimation == NewAnimation) return;
-					PreviewAnimation = NewAnimation;
-					bAnimationPlaying = true;
-					UpdateMotionPreview();
-					RestartPreviewAnimation();
-				})
-			]
-		]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)[MakeBarSpin(LOCTEXT("AnimationSpeedShort", "Speed"),
-			LOCTEXT("AnimationSpeedTip", "Play rate of the preview animation. 1 = normal, 0.5 = half speed. The cloth still simulates in real time, so slower playback means gentler motion."),
-			0.05f, 3.0f, &AnimationSpeed)]
-		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
-		[
-			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 			[
 				SNew(SSlider)
@@ -551,135 +465,227 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPlaybackBar()
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
 		[
-		SNew(SWrapBox).UseAllottedSize(true)
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)[MakeBarSpin(LOCTEXT("SwayAmplitude", "Sway (cm)"),
-			LOCTEXT("SwayAmplitudeTip", "Moves the preview from side to side so the cloth swings without an animation. 0 = off."), 0.0f, 100.0f, &SwayAmplitude)]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)[MakeBarSpin(LOCTEXT("SwayPeriod", "Sway Period (s)"),
-			LOCTEXT("SwayPeriodTip", "Time of one sway back and forth."), 0.2f, 5.0f, &SwayPeriod)]
+			SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8, 4))
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SCheckBox)
+				.IsEnabled_Lambda([this]() { return Mesh != nullptr && Mesh->GetSkeleton() != nullptr; })
+				.IsChecked_Lambda([this]() { return bReferencePose ? ECheckBoxState::Unchecked : ECheckBoxState::Checked; })
+				.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { SetReferencePose(State != ECheckBoxState::Checked); })
+				.ToolTipText(LOCTEXT("EnableAnimationTip", "Enable the selected animation. Off shows the reference pose and retains the animation selection and playback position."))
+				[SNew(STextBlock).Text(LOCTEXT("EnableAnimation", "Animation"))]
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center).FillEmptySpace(true)
+			[
+				SNew(SBox).WidthOverride(150.0f)
+				.ToolTipText(LOCTEXT("AnimationTip", "Animation played in the preview. Only animations of the target mesh's skeleton are listed."))
+				[
+					SNew(SObjectPropertyEntryBox)
+					.IsEnabled_Lambda([this]() { return !bReferencePose && Mesh != nullptr && Mesh->GetSkeleton() != nullptr; })
+					.AllowedClass(UAnimationAsset::StaticClass())
+					.AllowClear(true)
+					.DisplayThumbnail(false)
+					.ObjectPath_Lambda([this]() { return PreviewAnimation ? PreviewAnimation->GetPathName() : FString(); })
+					.OnShouldFilterAsset_Lambda([this](const FAssetData& Asset)
+					{
+						const USkeleton* Skeleton = Mesh ? Mesh->GetSkeleton() : nullptr;
+						return !Skeleton || !Skeleton->IsCompatibleForEditor(Asset);
+					})
+					.OnObjectChanged_Lambda([this](const FAssetData& Asset)
+					{
+						UAnimationAsset* NewAnimation = Cast<UAnimationAsset>(Asset.GetAsset());
+						if (PreviewAnimation == NewAnimation) return;
+						PreviewAnimation = NewAnimation;
+						bAnimationPlaying = true;
+						UpdateMotionPreview();
+						RestartPreviewAnimation();
+					})
+				]
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)[MakeBarSpin(LOCTEXT("AnimationSpeedShort", "Speed"),
+				LOCTEXT("AnimationSpeedTip", "Play rate of the preview animation. 1 = normal, 0.5 = half speed. The cloth still simulates in real time, so slower playback means gentler motion."),
+				0.05f, MaxAnimationSpeed, &AnimationSpeed)]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)[MakeBarSpin(LOCTEXT("SwayAmplitude", "Sway (cm)"),
+				LOCTEXT("SwayAmplitudeTip", "Moves the preview from side to side so the cloth swings without an animation. 0 = off."), 0.0f, 100.0f, &SwayAmplitude)]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)[MakeBarSpin(LOCTEXT("SwayPeriodShort", "Period (s)"),
+				LOCTEXT("SwayPeriodTip", "Time of one sway back and forth."), 0.2f, 5.0f, &SwayPeriod)]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
 		[
-		SNew(SWrapBox).UseAllottedSize(true)
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
-		[
-			SNew(SCheckBox)
-			.ToolTipText(LOCTEXT("WithClothTip", "Runs the cloth simulation with the settings of the cook cache. Off: plain skinning, as without the deformer. Side By Side always simulates the right model."))
-			.IsEnabled_Lambda([this]() { return Mesh != nullptr && ClothPreview != EChiffonClothPreview::SideBySide; })
-			.IsChecked_Lambda([this]()
-			{
-				return ClothPreview == EChiffonClothPreview::SideBySide || ClothPreview == EChiffonClothPreview::Simulated ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
-			})
-			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
-			{
-				bClothInNormalView = State == ECheckBoxState::Checked;
-				ClothPreview = bClothInNormalView ? EChiffonClothPreview::Simulated : EChiffonClothPreview::Off;
-				UpdateMotionPreview();
-				ResetCloth();
-			})
-			[SNew(STextBlock).Text(LOCTEXT("ClothOn", "With Cloth"))]
-		]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
-		[
-			SNew(SCheckBox)
-			.ToolTipText(LOCTEXT("GrabClothTip", "Left-drag the cloth to pull it. While holding, scroll up to widen the grab or down to narrow it. Release to let go. Alt-drag or right-drag to move the camera."))
-			.IsEnabled_Lambda([this]() { return View == EChiffonMaskView::Model && GetPreviewDeformerInstance() && !Comparison.Active(); })
-			.IsChecked_Lambda([this]() { return IsGrabToolActive() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
-			{
-				bGrabToolEnabled = State == ECheckBoxState::Checked;
-				UpdateGrabSource();
-			})
-			[SNew(STextBlock).Text(LOCTEXT("GrabCloth", "Grab Cloth"))]
-		]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
-		[
-			MakeBarSpin(LOCTEXT("GrabRadiusLabel", "Radius (cm)"), LOCTEXT("GrabRadiusTip", "Surface radius of the grab. Zero grabs a single point."),
-				0.f, MaxGrabRadius, &GrabRadius)
-		]
-		+ SWrapBox::Slot().Padding(FMargin(0, 2)).VAlign(VAlign_Center)
-		[
-			SNew(SSegmentedControl<bool>)
-			.IsEnabled_Lambda([this]() { return Mesh != nullptr; })
-			.Value_Lambda([this]() { return ClothPreview == EChiffonClothPreview::SideBySide; })
-			.OnValueChanged_Lambda([this](bool bSideBySide)
-			{
-				ClothPreview = bSideBySide ? EChiffonClothPreview::SideBySide : (bClothInNormalView ? EChiffonClothPreview::Simulated : EChiffonClothPreview::Off);
-				UpdateMotionPreview();
-				ResetCloth();
-			})
-			+ SSegmentedControl<bool>::Slot(false).Text(LOCTEXT("ViewNormal", "Normal"))
-				.ToolTip(LOCTEXT("ViewNormalTip", "One model. Turn on With Cloth to simulate it."))
-			+ SSegmentedControl<bool>::Slot(true).Text(LOCTEXT("ClothCompare", "Side By Side"))
-				.ToolTip(LOCTEXT("ClothCompareTip", "Normal skinning on the left, simulated on the right, in the same pose."))
-		]
-		+ SWrapBox::Slot().Padding(FMargin(12, 2, 0, 2)).VAlign(VAlign_Center)
-		[
-			SNew(SCheckBox)
-			.ToolTipText(LOCTEXT("ShowFrameTimingTip", "Show five seconds of per-frame viewport, whole GPU and cloth timings."))
-			.IsChecked_Lambda([this]() { return bShowPerformance ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
-			{
-				bShowPerformance = State == ECheckBoxState::Checked;
-				if (!bShowPerformance) PerformanceHistory.Reset();
-				if (UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance())
+			SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8, 4))
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SCheckBox)
+				.ToolTipText(LOCTEXT("WithClothTip", "Runs the cloth simulation with the settings of the cook cache. Off: plain skinning, as without the deformer. Side By Side always simulates the right model."))
+				.IsEnabled_Lambda([this]() { return Mesh != nullptr && ClothPreview != EChiffonClothPreview::SideBySide; })
+				.IsChecked_Lambda([this]()
 				{
-					Instance->SetCollectPreviewPerformance((bShowPerformance || bAutoDisableHeavyCloth) && ClothPreview != EChiffonClothPreview::Off);
-				}
-				RedrawPreview();
-			})
-			[SNew(STextBlock).Text(LOCTEXT("ShowClothTiming", "Show Cloth Timing"))]
-		]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
-		[
-			SNew(SCheckBox).IsEnabled_Lambda([this]{ return bShowPerformance; })
-			.IsChecked_Lambda([this]{ return bShowWaits ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-			.OnCheckStateChanged_Lambda([this](ECheckBoxState State){ bShowWaits = State == ECheckBoxState::Checked; })
-			[SNew(STextBlock).Text(LOCTEXT("SyncDetails", "Sync details"))]
-		]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
-		[
-			SNew(SComboButton).IsEnabled_Lambda([this]{ return bShowPerformance; })
-			.ToolTipText(LOCTEXT("GraphRangeTip", "Fixed time range. Marks at the top show frames above the range."))
-			.ButtonContent()[SNew(STextBlock).Text_Lambda([this]{ return FText::Format(LOCTEXT("GraphRange", "Scale: {0} ms"), FText::AsNumber(GraphRangeMs)); })]
-			.OnGetMenuContent_Lambda([this]
-			{
-				FMenuBuilder Menu(true, nullptr);
-				for (int32 Range : {20, 40, 80, 160})
+					return ClothPreview == EChiffonClothPreview::SideBySide || ClothPreview == EChiffonClothPreview::Simulated ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+				})
+				.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
 				{
-					Menu.AddMenuEntry(FText::Format(LOCTEXT("GraphMs", "{0} ms"), FText::AsNumber(Range)), FText(), FSlateIcon(),
-						FUIAction(FExecuteAction::CreateLambda([this, Range]{ GraphRangeMs = Range; RedrawPreview(); })));
-				}
-				return Menu.MakeWidget();
-			})
-		]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
-		[
-			SNew(SButton).Text_Lambda([this]{ return Comparison.Active() ? LOCTEXT("CancelSolverComparison","Cancel comparison") : LOCTEXT("SolverOnOffComparison","Solver ON/OFF 比較"); })
-			.ToolTipText(LOCTEXT("SolverComparisonTip","Compare live cloth with two replays of the same geometry. Keep the preview camera and settings fixed."))
-			.IsEnabled_Lambda([this]{ return Comparison.Active() || (bShowPerformance && GetPreviewDeformerInstance() && ClothPreview != EChiffonClothPreview::Off); })
-			.OnClicked_Raw(this, &FChiffonSettingEditor::ToggleSolverComparison)
-		]
-		+ SWrapBox::Slot().Padding(Gap).VAlign(VAlign_Center)
-		[
-			SNew(SCheckBox)
-			.ToolTipText(LOCTEXT("AutoDisableHeavyClothTip", "Warns and turns off cloth when its average GPU time stays at or above 1 second for 5 seconds. Enabled each time this editor opens. Requires GPU timing support."))
-			.IsChecked_Lambda([this]() { return bAutoDisableHeavyCloth ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-			.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
-			{
-				bAutoDisableHeavyCloth = State == ECheckBoxState::Checked;
-				PreviewGuard.Reset();
-				GuardSource.Reset();
-			})
-			[SNew(STextBlock).Text(LOCTEXT("AutoDisableHeavyCloth", "Auto Disable Heavy Cloth"))]
-		]
+					bClothInNormalView = State == ECheckBoxState::Checked;
+					ClothPreview = bClothInNormalView ? EChiffonClothPreview::Simulated : EChiffonClothPreview::Off;
+					UpdateMotionPreview();
+					ResetCloth();
+				})
+				[SNew(STextBlock).Text(LOCTEXT("ClothOn", "With Cloth"))]
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SButton).Text(LOCTEXT("ResetCloth", "Reset"))
+				.ToolTipText(LOCTEXT("ResetClothTip", "Reset the cloth to the current pose without changing animation time or playback state."))
+				.IsEnabled_Lambda([this]() { return PreviewComponent != nullptr && DeformerState == 1; })
+				.OnClicked_Lambda([this]() { ResetCloth(); return FReply::Handled(); })
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SCheckBox)
+				.IsEnabled_Lambda([this]() { return Mesh != nullptr; })
+				.IsChecked_Lambda([this]() { return ClothPreview == EChiffonClothPreview::SideBySide ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { SetSideBySide(State == ECheckBoxState::Checked); })
+				.ToolTipText(LOCTEXT("ClothCompareTip", "Normal skinning on the left, simulated on the right, in the same pose."))
+				[SNew(STextBlock).Text(LOCTEXT("ClothCompare", "Side By Side"))]
+			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
 		[
-			SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FLinearColor(1.0f, 0.6f, 0.1f))
-			.Visibility_Lambda([this]() { return PreviewGuardWarning.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
-			.Text_Lambda([this]() { return PreviewGuardWarning; })
+			SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8, 4))
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SCheckBox)
+				.ToolTipText(LOCTEXT("GrabClothTip", "Left-drag the cloth to pull it. While holding, scroll up to widen the grab or down to narrow it. Release to let go. Alt-drag or right-drag to move the camera."))
+				.IsEnabled_Lambda([this]() { return View == EChiffonMaskView::Model && GetPreviewDeformerInstance() && !Comparison.Active(); })
+				.IsChecked_Lambda([this]() { return IsGrabToolActive() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+				{
+					bGrabToolEnabled = State == ECheckBoxState::Checked;
+					UpdateGrabSource();
+				})
+				[SNew(STextBlock).Text(LOCTEXT("GrabCloth", "Grab Cloth"))]
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				MakeBarSpin(LOCTEXT("GrabRadiusLabel", "Radius (cm)"), LOCTEXT("GrabRadiusTip", "Surface radius of the grab. Zero grabs a single point."),
+					0.f, MaxGrabRadius, &GrabRadius)
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SHorizontalBox)
+				.IsEnabled_Lambda([this]() { return GetPreviewDeformerInstance() != nullptr && !Comparison.Active(); })
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SCheckBox)
+					.IsChecked_Lambda([this]() { return bPreviewWind ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bPreviewWind = State == ECheckBoxState::Checked; GustRemaining = 0.f; SetWindEditing(false); })
+					[SNew(STextBlock).Text(LOCTEXT("PreviewWind", "Wind"))]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SCheckBox).ToolTipText(LOCTEXT("WindEditAccessible", "Adjust preview wind")).Style(FAppStyle::Get(), "ToggleButtonCheckbox")
+					.AccessibleText(LOCTEXT("WindEditAccessible", "Adjust preview wind"))
+					.IsChecked_Lambda([this]() { return IsWindArrowVisible() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { SetWindEditing(State == ECheckBoxState::Checked); })
+					[SNew(SImage).Image(FAppStyle::GetBrush("EditorViewport.RotateMode"))]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6, 0)
+				[MakeBarSpin(LOCTEXT("WindSpeed", "Wind speed (m/s)"), LOCTEXT("WindSpeedTip", "Base wind speed. The breeze gently rises and falls around this speed."), 0.f, MaxWindSpeed, &WindSpeed)]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SButton).Text(LOCTEXT("WindGust", "One gust"))
+					.IsEnabled_Lambda([this]() { return WindSpeed > 0.f; })
+					.OnClicked_Lambda([this]() { GustRemaining = 1.f; return FReply::Handled(); })
+				]
+			]
 		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+		[BuildPerformancePanel()]
 	];
+}
+
+TSharedRef<SWidget> FChiffonSettingEditor::BuildPerformancePanel()
+{
+	return SNew(SExpandableArea)
+		.AreaTitle(LOCTEXT("PreviewPerformance", "Performance"))
+		.InitiallyCollapsed(true)
+		.Padding(FMargin(6, 4))
+		.BodyContent()
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)
+			[
+				SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8, 4))
+				+ SWrapBox::Slot().VAlign(VAlign_Center)
+				[
+					SNew(SCheckBox)
+					.ToolTipText(LOCTEXT("ShowFrameTimingTip", "Show five seconds of per-frame viewport, whole GPU and cloth timings."))
+					.IsChecked_Lambda([this]() { return bShowPerformance ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+					{
+						bShowPerformance = State == ECheckBoxState::Checked;
+						if (!bShowPerformance) PerformanceHistory.Reset();
+						if (UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance())
+						{
+							Instance->SetCollectPreviewPerformance((bShowPerformance || bAutoDisableHeavyCloth) && ClothPreview != EChiffonClothPreview::Off);
+						}
+						RedrawPreview();
+					})
+					[SNew(STextBlock).Text(LOCTEXT("ShowClothTiming", "Show Cloth Timing"))]
+				]
+				+ SWrapBox::Slot().VAlign(VAlign_Center)
+				[
+					SNew(SCheckBox).IsEnabled_Lambda([this]{ return bShowPerformance; })
+					.IsChecked_Lambda([this]{ return bShowWaits ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState State){ bShowWaits = State == ECheckBoxState::Checked; })
+					[SNew(STextBlock).Text(LOCTEXT("SyncDetails", "Sync details"))]
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)
+			[
+				SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8, 4))
+				+ SWrapBox::Slot().VAlign(VAlign_Center)
+				[
+					SNew(SHorizontalBox).IsEnabled_Lambda([this] { return bShowPerformance; })
+					.ToolTipText(LOCTEXT("GraphRangeTip", "Fixed time range. Marks at the top show frames above the range."))
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 6, 0)
+					[SNew(STextBlock).Text(LOCTEXT("GraphScaleLabel", "Scale (ms)"))]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SSegmentedControl<int32>)
+						.Value_Lambda([this] { return GraphRangeMs; })
+						.OnValueChanged_Lambda([this](int32 Range) { GraphRangeMs = Range; RedrawPreview(); })
+						+ SSegmentedControl<int32>::Slot(20).Text(FText::AsNumber(20))
+						+ SSegmentedControl<int32>::Slot(40).Text(FText::AsNumber(40))
+						+ SSegmentedControl<int32>::Slot(80).Text(FText::AsNumber(80))
+						+ SSegmentedControl<int32>::Slot(160).Text(FText::AsNumber(160))
+					]
+				]
+				+ SWrapBox::Slot().VAlign(VAlign_Center)
+				[
+					// Resizing the viewport invalidates a running comparison. Reserve space for both labels.
+					SNew(SBox).MinDesiredWidth(160.f)
+					[
+						SNew(SButton).HAlign(HAlign_Center).Text_Lambda([this]{ return Comparison.Active() ? LOCTEXT("CancelSolverComparison","Cancel comparison") : LOCTEXT("SolverOnOffComparison","Solver ON/OFF 比較"); })
+						.ToolTipText(LOCTEXT("SolverComparisonTip","Compare live cloth with two replays of the same geometry. Keep the preview camera and settings fixed."))
+						.IsEnabled_Lambda([this]{ return Comparison.Active() || (bShowPerformance && GetPreviewDeformerInstance() && ClothPreview != EChiffonClothPreview::Off); })
+						.OnClicked_Raw(this, &FChiffonSettingEditor::ToggleSolverComparison)
+					]
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)
+			[
+				SNew(SCheckBox)
+				.ToolTipText(LOCTEXT("AutoDisableHeavyClothTip", "Warns and turns off cloth when its average GPU time stays at or above 1 second for 5 seconds. Enabled each time this editor opens. Requires GPU timing support."))
+				.IsChecked_Lambda([this]() { return bAutoDisableHeavyCloth ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+				{
+					bAutoDisableHeavyCloth = State == ECheckBoxState::Checked;
+					PreviewGuard.Reset();
+					GuardSource.Reset();
+				})
+				[SNew(STextBlock).Text(LOCTEXT("AutoDisableHeavyCloth", "Auto Disable Heavy Cloth"))]
+			]
+		];
 }
 
 bool FChiffonSettingEditor::ShowTab(const FString& Name)

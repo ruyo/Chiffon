@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "ChiffonSettingEditorPrivate.h"
 #include "Animation/AnimComposite.h"
+#include "Widgets/Layout/SExpandableArea.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/Skeleton.h"
 #include "Editor.h"
@@ -42,6 +43,17 @@ bool FChiffonAnimationScrubTest::RunTest(const FString& Parameters)
 	Editor.Deformer = NewObject<UChiffonDeformer>();
 	// Balance the toolkit destructor without opening an editor window.
 	GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->NotifyAssetOpened(Editor.Deformer, &Editor);
+	const auto Performance = StaticCastSharedRef<SExpandableArea>(Editor.BuildPerformancePanel());
+	TestFalse(TEXT("Performance starts collapsed"), Performance->IsExpanded());
+	Performance->SlatePrepass(1.f);
+	const float HeaderHeight = Performance->GetDesiredSize().Y;
+	Performance->SetExpanded(true);
+	Performance->SlatePrepass(1.f);
+	TestTrue(TEXT("Expanding exposes timing controls"), Performance->GetDesiredSize().Y > HeaderHeight);
+	Performance->SetExpanded(false);
+	Performance->SlatePrepass(1.f);
+	TestEqual(TEXT("Folding restores the original height"), float(Performance->GetDesiredSize().Y), HeaderHeight);
+	TestTrue(TEXT("Folding the panel preserves timing and overload protection"), Editor.bShowPerformance && Editor.bAutoDisableHeavyCloth);
 	TestEqual(TEXT("No animation has no duration"), Editor.GetAnimationLength(), 0.0f);
 	Editor.SetReferencePose(true);
 	Editor.SetReferencePose(false);
@@ -178,7 +190,8 @@ bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
 		Editor.bAnimationPlaying = bPlaying;
 		for (EChiffonClothPreview Mode : {EChiffonClothPreview::Off, EChiffonClothPreview::Simulated, EChiffonClothPreview::SideBySide})
 		{
-			Editor.SetMotionPreview(Mode, Animation, 3.f, 1.5f);
+			Editor.SetMotionPreview(Mode, Animation, 3.f, 3.f);
+			TestEqual(TEXT("Preview playback is capped at 1.5x"), Editor.AnimationSpeed, 1.5f);
 			TestEqual(TEXT("Cloth mode keeps animation position"), Editor.GetAnimationPosition(), 0.5f);
 			TestEqual(TEXT("Cloth mode keeps playback state"), Single->IsPlaying(), bPlaying);
 			TestEqual(TEXT("Cloth mode keeps sway phase"), Editor.SwayTime, 2.5);

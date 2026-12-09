@@ -225,6 +225,19 @@ bool FChiffonSoftBodyCardDetailsTest::RunTest(const FString& Parameters)
 		Rows->SetObjects({Card});
 		TSet<FName> Visible;
 		auto Pending = Rows->GetRootTreeNodes();
+		int32 ReductionGroups = 0;
+		for (const auto& Category : Pending)
+		{
+			TArray<TSharedRef<IDetailTreeNode>> Children;
+			Category->GetChildren(Children);
+			for (const auto& Child : Children)
+			{
+				if (Child->GetNodeName() != TEXT("Reduction")) continue;
+				++ReductionGroups;
+				TestEqual(TEXT("Reduction belongs to Motion"), Category->GetNodeName(), FName("Motion"));
+			}
+		}
+		TestEqual(TEXT("One visible Reduction group"), ReductionGroups, 1);
 		while (!Pending.IsEmpty())
 		{
 			auto Node = Pending.Pop();

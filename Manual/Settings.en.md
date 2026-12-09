@@ -32,7 +32,7 @@ While holding the cloth, scroll up to widen the grab or down to narrow it. The d
 
 ## Preview wind
 
-In Model view with With Cloth enabled, turn on **Wind** beside Play. Wind speed rises and falls over a few seconds around the selected speed, initially 3 m/s. Click the rotation icon next to Wind to adjust it. A notch on the horizontal ring marks the front of the mesh (+X), and the cyan arrow points downstream. Left-drag anywhere in the preview to rotate horizontally or tilt up and down. Scroll to change strength. A longer arrow means stronger wind. Release the drag or click the icon again to hide the guides and keep the wind blowing. **One gust** adds a one-second pulse, even when steady wind is off.
+In Model view with With Cloth enabled, turn on **Wind** beside the grab controls. Wind speed rises and falls over a few seconds around the selected speed, initially 3 m/s. Click the rotation icon next to Wind to adjust it. A notch on the horizontal ring marks the front of the mesh (+X), and the cyan arrow points downstream. Left-drag anywhere in the preview to rotate horizontally or tilt up and down. Scroll to change strength. A longer arrow means stronger wind. Release the drag or click the icon again to hide the guides and keep the wind blowing. **One gust** adds a one-second pulse, even when steady wind is off.
 
 **Character → Overall Wind Multiplier** scales every swing. **Motion → Wind Response** scales the selected swing. The overall multiplier defaults to 1. Wind Response starts at 0.2 for new soft bodies and 1 for cloth. The two values multiply together. Set the overall multiplier to 0 to suppress wind while keeping individual responses. Both multipliers are saved in the asset. Preview speed and direction last for the current editor session.
 

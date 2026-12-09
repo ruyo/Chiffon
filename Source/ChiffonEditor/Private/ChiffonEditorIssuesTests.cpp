@@ -70,6 +70,9 @@ bool FChiffonEditorIssuesTest::RunTest(const FString& Parameters)
 	Editor.SelectedCount = 0;
 	CheckRows(TEXT("Empty range gives one warning"), 1, 0);
 	Editor.SelectedCount = 1;
+	Editor.PreviewGuardWarning = FText::FromString(TEXT("Preview guard stopped cloth"));
+	CheckRows(TEXT("Overload warning stays outside Performance and suppresses the all-clear"), 1, 0);
+	Editor.PreviewGuardWarning = FText::GetEmpty();
 	CheckRows(TEXT("Warnings disappear after repair"), 0, 0);
 	return !HasAnyErrors();
 }

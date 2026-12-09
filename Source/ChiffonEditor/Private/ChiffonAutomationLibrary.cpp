@@ -278,7 +278,7 @@ FChiffonPreviewOptions UChiffonAutomationLibrary::ConfigurePreview(UChiffonDefor
 		return {};
 	}
 	if (!FMath::IsFinite(Options.Position) || Options.Position < 0 ||
-		!FMath::IsFinite(Options.Speed) || Options.Speed < 0.05f || Options.Speed > 3 ||
+		!FMath::IsFinite(Options.Speed) || Options.Speed < 0.05f || Options.Speed > FChiffonSettingEditor::MaxAnimationSpeed ||
 		!FMath::IsFinite(Options.FOV) || Options.FOV < 5 || Options.FOV > 170 ||
 		!FMath::IsFinite(Options.SwayAmplitude) || Options.SwayAmplitude < 0 || Options.SwayAmplitude > 100 ||
 		!FMath::IsFinite(Options.SwayPeriod) || Options.SwayPeriod < 0.2f || Options.SwayPeriod > 5 ||

@@ -123,7 +123,7 @@ struct FChiffonPreviewOptions
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon") bool bPlaying = true;
 	/** Animation position in seconds; blend spaces use normalized time. Applied only when bSeek is true. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon", meta=(ClampMin="0")) float Position = 0;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon", meta=(ClampMin="0.05", ClampMax="3")) float Speed = 1;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon", meta=(ClampMin="0.05", ClampMax="1.5")) float Speed = 1;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon") EChiffonPreviewMode Mode = EChiffonPreviewMode::Normal;
 	/** Horizontal camera field of view in degrees. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Chiffon", meta=(ClampMin="5", ClampMax="170")) float FOV = 45;

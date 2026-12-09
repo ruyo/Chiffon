@@ -243,21 +243,9 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpMaxDistance));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpFeedback));
 
-	// Advanced: stretch limits and the per-swing iteration counts (the Solver's Quality sets the defaults).
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32, EPropertyLocation::Advanced);
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &FChiffonCardSolverCounts::SkinPositionIterations, 0, 32, EPropertyLocation::Advanced);
-	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, LocalVolumeIterations), &FChiffonCardSolverCounts::LocalVolumeIterations, 0, 32, EPropertyLocation::Advanced);
-
-	// Then in working order: what to simulate, how it is pinned, what it hits.
-	Layout.EditCategory("Swing", LOCTEXT("SwingCategory", "Swing"));
-	auto& Selection = Layout.EditCategory("Selection", LOCTEXT("SelectionCategory", "Simulated Vertices"));
-	// Reduction changes the particles, so it sits with the range. One group whose header is the on/off switch,
-	// so the full and reduced mesh can be compared at a click. Off greys out the values below and keeps them.
+	// Keep the reduction settings visible but disabled when simulating the full mesh.
 	{
-		IDetailGroup& Reduction = Selection.AddGroup(TEXT("Reduction"), LOCTEXT("ReductionGroup", "Reduction"), false, true);
+		IDetailGroup& Reduction = Basic.AddGroup(TEXT("Reduction"), LOCTEXT("ReductionGroup", "Reduction"), false, true);
 		const TAttribute<EVisibility> NotFollower = TAttribute<EVisibility>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->IsFollower() ? EVisibility::Collapsed : EVisibility::Visible; });
 		Reduction.HeaderProperty(Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableReduction))).Visibility(NotFollower);
 		const TAttribute<bool> ReductionOn = TAttribute<bool>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->bEnableReduction; });
@@ -273,6 +261,18 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		};
 		for (const FName Row : Rows) Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn).Visibility(NotFollower);
 	}
+
+	// Advanced: stretch limits and the per-swing iteration counts (the Solver's Quality sets the defaults).
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32, EPropertyLocation::Advanced);
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &FChiffonCardSolverCounts::SkinPositionIterations, 0, 32, EPropertyLocation::Advanced);
+	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, LocalVolumeIterations), &FChiffonCardSolverCounts::LocalVolumeIterations, 0, 32, EPropertyLocation::Advanced);
+
+	// Then in working order: what to simulate, how it is pinned, what it hits.
+	Layout.EditCategory("Swing", LOCTEXT("SwingCategory", "Swing"));
+	Layout.EditCategory("Selection", LOCTEXT("SelectionCategory", "Simulated Vertices"));
 	Layout.EditCategory("Mask", LOCTEXT("MaskCategory", "Pin Mask"));
 	auto& Collision = Layout.EditCategory("Collision", LOCTEXT("CollisionCategory", "Collision")).InitiallyCollapsed(true);
 	const TAttribute<bool> HasClothTargets = TAttribute<bool>::CreateLambda([Setting, StandardMode]()
