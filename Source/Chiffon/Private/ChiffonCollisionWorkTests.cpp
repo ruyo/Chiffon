@@ -432,43 +432,6 @@ bool FChiffonMeshPushOutBudgetTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCollisionBenchmark, "Chiffon.Solver.CollisionBenchmark", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FChiffonCollisionBenchmark::RunTest(const FString& Parameters)
-{
-	FString Path;
-	if (!FParse::Value(FCommandLine::Get(), TEXT("ChiffonCollisionBenchmark="), Path))
-	{
-		AddInfo(TEXT("Pass -ChiffonCollisionBenchmark=<absolute csv path> to measure the 10,000-particle synthetic workload."));
-		return true;
-	}
-	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6) || !GSupportsTimestampRenderQueries) return false;
-	const auto Data = MakeCollisionSheets(50);
-	FString CSV = TEXT("round,mode,compact,frame,gpu_ms\n");
-	AddInfo(FString::Printf(TEXT("Collision benchmark GPU=%s particles=%d faces=%d constraints=%d; excludes character skinning and normals; warmup=16 frames per mode/path plus first 8 frames of each sample"), *GRHIAdapterName, Data->Particles.Num(), Data->Faces.Num(), Data->Constraints.Num()));
-	// Warm every mode and permutation before collecting any samples. The first
-	// frames after loading can include driver pipeline creation and clock ramp-up.
-	for (int32 Mode = 0; Mode < 3; ++Mode) for (bool Compact : { false, true })
-		if (!RunCollisionSheets(Data, 50, Mode, Compact, false, 16).bOK) return false;
-	// Alternate order to reduce bias from shader warmup, clocks and thermal drift.
-	for (int32 Round = 0; Round < 3; ++Round) for (int32 Mode = 0; Mode < 3; ++Mode) for (int32 Order = 0; Order < 2; ++Order)
-	{
-		const bool bCompact = (Order ^ (Round & 1)) != 0;
-		const auto Run = RunCollisionSheets(Data, 50, Mode, bCompact, false, 32);
-		if (!TestTrue(TEXT("Benchmark GPU readback"), Run.bOK && Run.Milliseconds.Num() == 32)) return false;
-		if (Round == 0 && bCompact && Mode > 0)
-			AddInfo(FString::Printf(TEXT("Collision work counts hashFaces=%d/%d movingFaces=%d/%d particles=%d/%d rebuilds=%u"),
-				Run.Work.HashFaces.Y, Data->Faces.Num(), Run.Work.MovingFaces.Y, Data->Faces.Num(), Run.Work.Particles.Y, Data->Particles.Num(), Run.Work.Rebuilds));
-		TArray<double> Times;
-		for (int32 T = 8; T < Run.Milliseconds.Num(); ++T)
-		{
-			Times.Add(Run.Milliseconds[T]);
-			CSV += FString::Printf(TEXT("%d,%d,%d,%d,%.6f\n"), Round, Mode, bCompact, T, Run.Milliseconds[T]);
-		}
-		Times.Sort();
-		AddInfo(FString::Printf(TEXT("Collision benchmark round=%d mode=%d compact=%d medianMs=%.4f p95Ms=%.4f"), Round, Mode, bCompact, Times[Times.Num() / 2], Times[FMath::FloorToInt((Times.Num() - 1) * 0.95)]));
-	}
-	return TestTrue(TEXT("Benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));
-}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCandidateCacheTest, "Chiffon.Solver.CandidateCache", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonCandidateCacheTest::RunTest(const FString& Parameters)
 {
@@ -512,42 +475,6 @@ bool FChiffonCandidateCacheTest::RunTest(const FString& Parameters)
 		}
 	}
 	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCandidateBenchmark, "Chiffon.Solver.CandidateBenchmark", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FChiffonCandidateBenchmark::RunTest(const FString& Parameters)
-{
-	FString Path;
-	if (!FParse::Value(FCommandLine::Get(), TEXT("ChiffonCandidateBenchmark="), Path))
-	{
-		AddInfo(TEXT("Pass -ChiffonCandidateBenchmark=<absolute csv path> for 10,000-particle cache A/B timings."));
-		return true;
-	}
-	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6) || !GSupportsTimestampRenderQueries) return false;
-	const auto Data = MakeCollisionSheets(50);
-	FString CSV = TEXT("round,mode,cache,frame,gpu_ms\n");
-	AddInfo(FString::Printf(TEXT("Candidate benchmark GPU=%s particles=10000; compact dispatch OFF; no skinning/normals; capacity=64; counters OFF for timings"), *GRHIAdapterName));
-	for (int32 Mode = 0; Mode < 3; ++Mode) for (bool Cache : { false, true })
-		if (!RunCollisionSheets(Data, 50, Mode, false, false, 16, Cache).bOK) return false;
-	for (int32 Round = 0; Round < 3; ++Round) for (int32 Mode = 0; Mode < 3; ++Mode) for (int32 Order = 0; Order < 2; ++Order)
-	{
-		const bool Cache = (Order ^ (Round & 1)) != 0;
-		const auto Run = RunCollisionSheets(Data, 50, Mode, false, false, 32, Cache);
-		if (!TestTrue(TEXT("Candidate benchmark readback"), Run.bOK && Run.Milliseconds.Num() == 32)) return false;
-		TArray<double> Times;
-		for (int32 T = 8; T < 32; ++T)
-		{
-			Times.Add(Run.Milliseconds[T]);
-			CSV += FString::Printf(TEXT("%d,%d,%d,%d,%.6f\n"), Round, Mode, Cache, T, Run.Milliseconds[T]);
-		}
-		Times.Sort();
-		AddInfo(FString::Printf(TEXT("Candidate benchmark round=%d mode=%d cache=%d medianMs=%.4f p95Ms=%.4f"), Round, Mode, Cache, Times[12], Times[22]));
-	}
-	// Separate instrumented run; atomic diagnostic counters are absent above.
-	const auto Stats = RunCollisionSheets(Data, 50, 2, false, false, 32, true, 64, true);
-	if (!Stats.bOK) return false;
-	AddInfo(FString::Printf(TEXT("Candidate benchmark cache stats reused=%llu rebuilt=%llu fallback=%llu bucketNodes=%llu queryMoved=%llu overflow=%llu"), Stats.Counters[4], Stats.Counters[5], Stats.Counters[6], Stats.Counters[7], Stats.Counters[9], Stats.Counters[10]));
-	return TestTrue(TEXT("Candidate benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));
 }
 
 
@@ -766,30 +693,6 @@ bool FChiffonParallelStrainTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("Free falling pinned sheets strain: off=%.4f parallel=%.4f"),Peaks[0],Peaks[1]));
 	TestTrue(TEXT("Parallel strain substantially limits stretching under gravity"),Peaks[1]<0.5f && Peaks[1]<Peaks[0]*0.25f);
 	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonDensityBenchmark,"Chiffon.Solver.DensityBenchmark",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
-bool FChiffonDensityBenchmark::RunTest(const FString& Parameters)
-{
-	FString Path;
-	if (!FParse::Value(FCommandLine::Get(),TEXT("ChiffonDensityCSV="),Path)) return true;
-	const auto Data=MakeCollisionSheets(71);
-	FString CSV=TEXT("edge,frame,gpu_ms\n");
-	for (int32 Mode : {1,2})
-	{
-		const auto Run=RunCollisionSheets(Data,71,Mode,true,false,64,false,64,false,true,1,4,true,false,0.5f,0.f,false,0.05f,true);
-		if (!TestTrue(TEXT("10k active cloth benchmark readback"),Run.bOK)) return false;
-		TArray<double> Times;
-		for (int32 T=24; T<Run.Positions.Num(); ++T)
-		{
-			for (const auto& X:Run.Positions[T]) if (!TestFalse(TEXT("10k output finite"),X.ContainsNaN())) return false;
-			Times.Add(Run.Milliseconds[T]);
-			CSV+=FString::Printf(TEXT("%d,%d,%.6f\n"),Mode==2,T,Run.Milliseconds[T]);
-		}
-		Times.Sort();
-		AddInfo(FString::Printf(TEXT("10k cloth benchmark edge=%d simulatedGroupParticles=10082 totalParticles=%d medianMs=%.4f p95Ms=%.4f"),Mode==2,Data->Particles.Num(),Times[Times.Num()/2],Times[FMath::FloorToInt(Times.Num()*0.95f)]));
-	}
-	return TestTrue(TEXT("10k benchmark CSV saved"),FFileHelper::SaveStringToFile(CSV,*Path));
 }
 
 #if WITH_EDITOR

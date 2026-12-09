@@ -232,6 +232,11 @@ bool FChiffonMaskEditingPreviewTest::RunTest(const FString& Parameters)
 	Editor.SetView(EChiffonMaskView::Model);
 	TestFalse(TEXT("Switching views ends the stroke"), Editor.bStroking);
 	TestTrue(TEXT("Final mask reflects paint"), Editor.Preview.Final[0] < 0.1f);
+	const float Painted = Editor.Setting->MaskLayers[0].PaintValues[0];
+	TestTrue(TEXT("Undo paint stroke"), GEditor->UndoTransaction());
+	TestEqual(TEXT("Undo restores original paint"), Editor.Setting->MaskLayers[0].PaintValues[0], 1.f);
+	TestTrue(TEXT("Redo paint stroke"), GEditor->RedoTransaction());
+	TestEqual(TEXT("Redo restores the dab"), Editor.Setting->MaskLayers[0].PaintValues[0], Painted);
 	TestTrue(TEXT("Model resumes original playback"), Single->IsPlaying());
 	TestTrue(TEXT("Model restores comparison"), Editor.CompareComponent->IsVisible());
 	TestEqual(TEXT("Requested cloth mode retained"), Editor.ClothPreview, EChiffonClothPreview::SideBySide);

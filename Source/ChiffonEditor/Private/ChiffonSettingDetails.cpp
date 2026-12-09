@@ -55,7 +55,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		.OnGetMenuContent_Lambda([Setting]()
 		{
 			FMenuBuilder Menu(true, nullptr);
-			auto Add = [&Menu, Setting](const FText& Label, const FChiffonTuningPreset& Preset)
+			auto Add = [&Menu, Setting](const FText& Label, const FChiffonTuningPreset& Preset, bool bAsset = false)
 			{
 				const FText Distance = Preset.MaxDistance >= 0
 					? FText::Format(LOCTEXT("PresetEntryDistance", ", max swing {0} cm"), FText::AsNumber(Preset.MaxDistance)) : FText::GetEmpty();
@@ -66,9 +66,10 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 					: FText::Format(LOCTEXT("PresetEntryTooltip", "Stretch {0}, bend {1}, shape {2}, damping {3}, substeps {4}, gravity {6}{5}"),
 					FText::AsNumber(Preset.Stiffness), FText::AsNumber(Preset.BendStiffness), FText::AsNumber(Preset.ShapeStiffness),
 					FText::AsNumber(Preset.Damping), Substeps, Distance, FText::FromString(Preset.Gravity.ToString()));
-				Menu.AddMenuEntry(Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([Setting, Preset]()
+				Menu.AddMenuEntry(Label, Tip, FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([Setting, Preset, bAsset]()
 				{
-					if (Setting.IsValid()) UChiffonCookLibrary::ApplyTuningPreset(*Setting, Preset);
+					if (Setting.IsValid() && (!bAsset || UChiffonCookLibrary::CanUsePresetAsset(*Setting, Preset)))
+						UChiffonCookLibrary::ApplyTuningPreset(*Setting, Preset);
 				})));
 			};
 			Menu.BeginSection(NAME_None, LOCTEXT("PresetBuiltIn", "Built-In"));
@@ -77,17 +78,20 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			// Preset assets of the whole project.
 			TArray<FAssetData> Assets;
 			FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get().GetAssetsByClass(UChiffonMotionPreset::StaticClass()->GetClassPathName(), Assets);
-			if (!Assets.IsEmpty())
+			if (Setting.IsValid())
 			{
-				Menu.BeginSection(NAME_None, LOCTEXT("PresetAssets", "Preset Assets"));
+				bool bHasAssets = false;
 				for (const FAssetData& Asset : Assets)
 				{
 					if (const UChiffonMotionPreset* Preset = Cast<UChiffonMotionPreset>(Asset.GetAsset()))
 					{
-						Add(FText::FromString(Preset->Values.Name.IsEmpty() ? Preset->GetName() : Preset->Values.Name), Preset->Values);
+						if (!UChiffonCookLibrary::CanUsePresetAsset(*Setting, Preset->Values)) continue;
+						if (!bHasAssets) Menu.BeginSection(NAME_None, LOCTEXT("PresetAssets", "Preset Assets"));
+						bHasAssets = true;
+						Add(FText::FromString(Preset->Values.Name.IsEmpty() ? Preset->GetName() : Preset->Values.Name), Preset->Values, true);
 					}
 				}
-				Menu.EndSection();
+				if (bHasAssets) Menu.EndSection();
 			}
 			return Menu.MakeWidget();
 		})

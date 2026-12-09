@@ -35,85 +35,147 @@ void FChiffonSettingEditor::RebuildOverlayColors()
 	{
 		return;
 	}
+	if (!OverlaySections.IsEmpty())
+	{
+		for (FOverlaySection& Section : OverlaySections)
+		{
+			for (int32 I = 0; I < Section.SourceVertices.Num(); ++I)
+			{
+				Section.Colors[I] = GetOverlayColor(Section.SourceVertices[I]);
+			}
+			Section.bDirty = true;
+		}
+		FlushOverlayColors();
+		return;
+	}
+
+	// Keep the original triangle order and split long runs to bound each brush upload.
+	constexpr int32 FacesPerSection = 8192;
+	const auto& Faces = CookMesh.Triangles;
+	OverlayCopies.Reserve(CookMesh.Vertices.Num());
+	for (int32 First = 0; First < Faces.Num(); First += FacesPerSection)
+	{
+		const int32 SectionIndex = OverlaySections.Num();
+		FOverlaySection& Section = OverlaySections.AddDefaulted_GetRef();
+		TMap<int32, int32> LocalIndices;
+		TArray<int32> Indices;
+		TArray<FVector> SectionNormals;
+		const int32 End = FMath::Min(First + FacesPerSection, Faces.Num());
+		Indices.Reserve((End - First) * 3);
+		for (int32 Face = First; Face < End; ++Face)
+		{
+			for (int32 Corner = 0; Corner < 3; ++Corner)
+			{
+				const int32 Vertex = Faces[Face][Corner];
+				int32& Local = LocalIndices.FindOrAdd(Vertex, INDEX_NONE);
+				if (Local == INDEX_NONE)
+				{
+					Local = Section.SourceVertices.Add(Vertex);
+					Section.Positions.Add(OverlayPositions[Vertex]);
+					SectionNormals.Add(OverlayNormals[Vertex]);
+					Section.Colors.Add(GetOverlayColor(Vertex));
+					OverlayCopies.Add(Vertex, FIntPoint(SectionIndex, Local));
+				}
+				Indices.Add(Local);
+			}
+		}
+		OverlayComponent->SetMaterial(SectionIndex, OverlayMaterial);
+		OverlayComponent->CreateMeshSection(SectionIndex, Section.Positions, Indices, SectionNormals, {}, Section.Colors, {}, false);
+	}
+}
+
+FColor FChiffonSettingEditor::GetOverlayColor(int32 Vertex) const
+{
 	const FLinearColor Unsimulated(0.18f, 0.18f, 0.18f);
 	const int32 NumVertices = CookMesh.Vertices.Num();
-	OverlayColors.SetNum(NumVertices);
-	for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
+	if (BoneChainHighlight.Num() == NumVertices)
 	{
-		if (BoneChainHighlight.Num() == NumVertices)
+		return (BoneChainHighlight[Vertex] ? FLinearColor(0.f, 0.8f, 0.85f) : Unsimulated).ToFColor(false);
+	}
+	if (IsPickingRange())
+	{
+		const bool bPicked = Pick.Selected.IsValidIndex(Vertex) && Pick.Selected[Vertex];
+		const bool bClaimed = Pick.Claimed.IsValidIndex(Vertex) && Pick.Claimed[Vertex];
+		return (bPicked ? (bClaimed ? FLinearColor(1.f, 0.35f, 0.f) : FLinearColor(0.f, 0.8f, 0.85f)) : Unsimulated).ToFColor(false);
+	}
+	const bool bSelected = bPreviewValid && Preview.Selected[Vertex];
+	FLinearColor Color = Unsimulated;
+	switch (View)
+	{
+	case EChiffonMaskView::FinalMask:
+		Color = bSelected ? MaskColor(Preview.Final[Vertex]) : Unsimulated;
+		break;
+	case EChiffonMaskView::PresetMask:
+		Color = bSelected ? MaskColor(Preview.Preset[Vertex]) : Unsimulated;
+		break;
+	case EChiffonMaskView::Layer:
+	{
+		// A painted layer is read directly, so strokes show at once.
+		const FChiffonMaskLayer* Solo = Setting && Setting->MaskLayers.IsValidIndex(SoloLayer) ? &Setting->MaskLayers[SoloLayer] : nullptr;
+		float Value = bPreviewValid && Preview.Solo.IsValidIndex(Vertex) ? Preview.Solo[Vertex] : 1.0f;
+		if (Solo && Solo->Source == EChiffonMaskSource::VertexColor && Solo->PaintValues.Num() == NumVertices)
 		{
-			OverlayColors[Vertex] = BoneChainHighlight[Vertex] ? FLinearColor(0.f, 0.8f, 0.85f) : Unsimulated;
-			continue;
+			Value = Solo->bInvert ? 1.0f - Solo->PaintValues[Vertex] : Solo->PaintValues[Vertex];
 		}
-		if (IsPickingRange())
+		Color = MaskColor(Value) * (bSelected ? 1.0f : 0.45f);
+		break;
+	}
+	case EChiffonMaskView::Selection:
+		Color = !bSelected ? Unsimulated : Preview.Unpinned[Vertex] ? FLinearColor(0.9f, 0.08f, 0.08f) : FLinearColor(1.0f, 0.55f, 0.1f);
+		break;
+	case EChiffonMaskView::SkinWeight:
+		Color = bPreviewValid && Preview.SkinWeight[Vertex] >= 0.0f ? MaskColor(Preview.SkinWeight[Vertex]) : Unsimulated;
+		break;
+	default:
+		break;
+	}
+	if (HighlightBone != INDEX_NONE)
+	{
+		float Weight = 0.0f;
+		for (const TPair<int32, float>& Pair : CookMesh.Vertices[Vertex].Weights)
 		{
-			const bool bPicked = Pick.Selected.IsValidIndex(Vertex) && Pick.Selected[Vertex];
-			const bool bClaimed = Pick.Claimed.IsValidIndex(Vertex) && Pick.Claimed[Vertex];
-			OverlayColors[Vertex] = bPicked ? (bClaimed ? FLinearColor(1.f, 0.35f, 0.f) : FLinearColor(0.f, 0.8f, 0.85f)) : Unsimulated;
-			continue;
-		}
-		const bool bSelected = bPreviewValid && Preview.Selected[Vertex];
-		FLinearColor Color = Unsimulated;
-		switch (View)
-		{
-		case EChiffonMaskView::FinalMask:
-			Color = bSelected ? MaskColor(Preview.Final[Vertex]) : Unsimulated;
-			break;
-		case EChiffonMaskView::PresetMask:
-			Color = bSelected ? MaskColor(Preview.Preset[Vertex]) : Unsimulated;
-			break;
-		case EChiffonMaskView::Layer:
-		{
-			// A painted layer is read directly, so strokes show at once.
-			const FChiffonMaskLayer* Solo = Setting && Setting->MaskLayers.IsValidIndex(SoloLayer) ? &Setting->MaskLayers[SoloLayer] : nullptr;
-			float Value = bPreviewValid && Preview.Solo.IsValidIndex(Vertex) ? Preview.Solo[Vertex] : 1.0f;
-			if (Solo && Solo->Source == EChiffonMaskSource::VertexColor && Solo->PaintValues.Num() == NumVertices)
+			if (Pair.Key == HighlightBone)
 			{
-				Value = Solo->bInvert ? 1.0f - Solo->PaintValues[Vertex] : Solo->PaintValues[Vertex];
+				Weight += Pair.Value;
 			}
-			Color = MaskColor(Value) * (bSelected ? 1.0f : 0.45f);
-			break;
 		}
-		case EChiffonMaskView::Selection:
-			Color = !bSelected ? Unsimulated : Preview.Unpinned[Vertex] ? FLinearColor(0.9f, 0.08f, 0.08f) : FLinearColor(1.0f, 0.55f, 0.1f);
-			break;
-		case EChiffonMaskView::SkinWeight:
-			Color = bPreviewValid && Preview.SkinWeight[Vertex] >= 0.0f ? MaskColor(Preview.SkinWeight[Vertex]) : Unsimulated;
-			break;
-		default:
-			break;
-		}
-		if (HighlightBone != INDEX_NONE)
+		Color = FMath::Lerp(Color * 0.7f, FLinearColor(0.1f, 0.9f, 1.0f), Weight > 0.0f ? 0.35f + 0.65f * FMath::Min(Weight, 1.0f) : 0.0f);
+	}
+	Color.A = 1.f;
+	return Color.ToFColor(false);
+}
+
+void FChiffonSettingEditor::UpdatePaintOverlay(const TSet<int32>& WeldedRoots)
+{
+	for (int32 Root : WeldedRoots)
+	{
+		for (int32 Vertex : WeldMembers.FindChecked(Root))
 		{
-			float Weight = 0.0f;
-			for (const TPair<int32, float>& Pair : CookMesh.Vertices[Vertex].Weights)
+			const FColor Color = GetOverlayColor(Vertex);
+			for (auto It = OverlayCopies.CreateConstKeyIterator(Vertex); It; ++It)
 			{
-				if (Pair.Key == HighlightBone)
+				const FIntPoint Copy = It.Value();
+				FOverlaySection& Section = OverlaySections[Copy.X];
+				if (Section.Colors[Copy.Y] != Color)
 				{
-					Weight += Pair.Value;
+					Section.Colors[Copy.Y] = Color;
+					Section.bDirty = true;
 				}
 			}
-			Color = FMath::Lerp(Color * 0.7f, FLinearColor(0.1f, 0.9f, 1.0f), Weight > 0.0f ? 0.35f + 0.65f * FMath::Min(Weight, 1.0f) : 0.0f);
 		}
-		OverlayColors[Vertex] = Color;
-		OverlayColors[Vertex].A = 1.0f;
 	}
-	const TArray<FVector2D> NoUV;
-	const TArray<FProcMeshTangent> NoTangents;
-	if (!bOverlayCreated)
+	FlushOverlayColors();
+}
+
+void FChiffonSettingEditor::FlushOverlayColors()
+{
+	for (int32 I = 0; I < OverlaySections.Num(); ++I)
 	{
-		TArray<int32> Indices;
-		Indices.Reserve(CookMesh.Triangles.Num() * 3);
-		for (const FIntVector& Triangle : CookMesh.Triangles)
-		{
-			Indices.Append({ Triangle.X, Triangle.Y, Triangle.Z });
-		}
-		OverlayComponent->CreateMeshSection_LinearColor(0, OverlayPositions, Indices, OverlayNormals, NoUV, OverlayColors, NoTangents, false, false);
-		bOverlayCreated = true;
-	}
-	else
-	{
-		OverlayComponent->UpdateMeshSection_LinearColor(0, OverlayPositions, OverlayNormals, NoUV, OverlayColors, NoTangents, false);
+		FOverlaySection& Section = OverlaySections[I];
+		if (!Section.bDirty) continue;
+		// The section already has its normals and UVs. Pass positions only to satisfy the vertex-count check.
+		OverlayComponent->UpdateMeshSection(I, Section.Positions, {}, {}, Section.Colors, {});
+		Section.bDirty = false;
 	}
 }
 

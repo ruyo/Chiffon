@@ -685,40 +685,6 @@ bool FChiffonLightweightModeTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSolverOptimizationBenchmark, "Chiffon.Solver.OptimizationBenchmark", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FChiffonSolverOptimizationBenchmark::RunTest(const FString& Parameters)
-{
-	FString Path;
-	if (!FParse::Value(FCommandLine::Get(), TEXT("ChiffonOptimizationCSV="), Path)) { AddInfo(TEXT("No benchmark output requested; skipped.")); return true; }
-	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
-	FString CSV(TEXT("side,particles,scenario,round,mode,frame,gpu_ms\n"));
-	for (int32 Side : { 18, 71 })
-	{
-		const auto Data = MakeOptimizationMesh(Side);
-		for (int32 Scenario : { 0, 1 })
-		{
-			TArray<double> Times[5];
-			for (int32 Round = 0; Round < 4; ++Round) for (int32 Slot = 0; Slot < 3; ++Slot)
-			{
-				const int32 Mode = 2 * (Round % 2 ? 2 - Slot : Slot);
-				const auto Run = RunOptimizationMesh(Data, Mode, false, Scenario, 48, false);
-				if (!TestTrue(TEXT("Benchmark queries complete"), Run.bOK && Run.Times.Num() == 48)) return false;
-				for (int32 T = 16; T < 48; ++T)
-				{
-					Times[Mode].Add(Run.Times[T]);
-					CSV += FString::Printf(TEXT("%d,%d,%d,%d,%d,%d,%.6f\n"), Side, Data->Particles.Num(), Scenario, Round, Mode, T, Run.Times[T]);
-				}
-			}
-			for (int32 Mode : { 0, 2, 4 })
-			{
-				Times[Mode].Sort();
-				AddInfo(FString::Printf(TEXT("Optimization benchmark particles=%d scenario=%d mode=%d n=%d medianMs=%.6f p95Ms=%.6f"),
-					Data->Particles.Num(), Scenario, Mode, Times[Mode].Num(), Times[Mode][Times[Mode].Num() / 2], Times[Mode][FMath::FloorToInt(Times[Mode].Num() * 0.95f)]));
-			}
-		}
-	}
-	return TestTrue(TEXT("Benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));
-}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonFusedPassesTest, "Chiffon.Solver.FusedPasses", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonFusedPassesTest::RunTest(const FString& Parameters)
 {
@@ -787,38 +753,6 @@ bool FChiffonFusedPassesTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Welded seam remains exact"), MaxSeam == 0);
 	}
 	return !HasAnyErrors();
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonFusedPassesBenchmark, "Chiffon.Solver.FusedPassesBenchmark", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FChiffonFusedPassesBenchmark::RunTest(const FString& Parameters)
-{
-	FString Path;
-	if (!FParse::Value(FCommandLine::Get(), TEXT("ChiffonFusedCSV="), Path)) { AddInfo(TEXT("No benchmark output requested; skipped.")); return true; }
-	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6)) { AddError(TEXT("Requires an SM6 GPU.")); return false; }
-	FString CSV(TEXT("side,particles,colored,round,fuse,frame,gpu_ms\n"));
-	for (int32 Side : { 18, 30, 71 }) for (bool bColored : { false, true })
-	{
-		const auto Data = MakeOptimizationMesh(Side);
-		TArray<double> Times[2];
-		for (int32 Round = 0; Round < 6; ++Round) for (int32 Slot = 0; Slot < 2; ++Slot)
-		{
-			const int32 Fuse = Round % 2 ? 1 - Slot : Slot;
-			const auto Run = RunOptimizationMesh(Data, 4, bColored, 0, 48, false, Fuse ? 15 : 0);
-			if (!TestTrue(TEXT("Benchmark queries complete"), Run.bOK && Run.Times.Num() == 48)) return false;
-			for (int32 T = 16; T < 48; ++T)
-			{
-				Times[Fuse].Add(Run.Times[T]);
-				CSV += FString::Printf(TEXT("%d,%d,%d,%d,%d,%d,%.6f\n"), Side, Data->Particles.Num(), bColored, Round, Fuse, T, Run.Times[T]);
-			}
-		}
-		for (int32 Fuse = 0; Fuse < 2; ++Fuse)
-		{
-			Times[Fuse].Sort();
-			AddInfo(FString::Printf(TEXT("Fused benchmark particles=%d colored=%d fuse=%d n=%d medianMs=%.6f p95Ms=%.6f"),
-				Data->Particles.Num(), bColored, Fuse, Times[Fuse].Num(), Times[Fuse][Times[Fuse].Num() / 2], Times[Fuse][FMath::FloorToInt(Times[Fuse].Num() * 0.95f)]));
-		}
-	}
-	return TestTrue(TEXT("Benchmark CSV saved"), FFileHelper::SaveStringToFile(CSV, *Path));
 }
 
 #if WITH_EDITOR

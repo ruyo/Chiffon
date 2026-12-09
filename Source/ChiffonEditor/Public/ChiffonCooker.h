@@ -130,6 +130,9 @@ public:
 	/** Built-in presets with their display names. Max Swing Distance is kept (it depends on the garment size). */
 	static const TArray<TPair<FText, FChiffonTuningPreset>>& GetBuiltInTuningPresets();
 	static void ApplyTuningPreset(UChiffonSetting& Setting, const FChiffonTuningPreset& Preset);
+	/** Saved assets with mode-specific values are offered only for that mode. Older shared presets work for both. */
+	static bool CanUsePresetAsset(const UChiffonSetting& Setting, const FChiffonTuningPreset& Preset);
+	static FChiffonTuningPreset CaptureTuningPreset(const UChiffonSetting& Setting);
 	/** Name of the built-in preset or loaded preset asset whose values equal the setting's, or empty. */
 	static FText FindMatchingTuningPreset(const UChiffonSetting& Setting);
 

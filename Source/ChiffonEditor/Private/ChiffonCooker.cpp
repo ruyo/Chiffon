@@ -1636,12 +1636,31 @@ void UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting& Setting, const FChi
 	}
 }
 
+bool UChiffonCookLibrary::CanUsePresetAsset(const UChiffonSetting& Setting, const FChiffonTuningPreset& Preset)
+{
+	using namespace ChiffonPresetFields;
+	if (Setting.IsFollower()) return false;
+	// Older soft-body saves also populated cloth properties, so check their soft-body values first.
+	// Built-ins and legacy cloth presets had no explicit stretch limit and remain shared.
+	const bool bSoft = Setting.Mode == EChiffonCardMode::SoftBody;
+	for (const FPresetField& Field : Get())
+	{
+		if (Field.bSoftBodyOnly && !Keeps(Field, Preset)) return bSoft;
+	}
+	return !bSoft || (Preset.UseTethers == EChiffonPresetSwitch::Keep && Preset.MaxStretch < 0.f);
+}
+
 bool UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting* Setting, const FString& Name)
 {
 	if (!Setting) return false;
 	for (TObjectIterator<UChiffonMotionPreset> It; It; ++It)
 	{
-		if (It->GetName() == Name || It->Values.Name == Name) { ApplyTuningPreset(*Setting, It->Values); return true; }
+		if (!It->HasAnyFlags(RF_ClassDefaultObject) && (It->GetName() == Name || It->Values.Name == Name) &&
+			CanUsePresetAsset(*Setting, It->Values))
+		{
+			ApplyTuningPreset(*Setting, It->Values);
+			return true;
+		}
 	}
 	for (const auto& Pair : GetBuiltInTuningPresets())
 	{
@@ -1650,13 +1669,12 @@ bool UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting* Setting, const FStr
 	return false;
 }
 
-static FChiffonTuningPreset ReadCardTuning(const UChiffonSetting& Setting)
+FChiffonTuningPreset UChiffonCookLibrary::CaptureTuningPreset(const UChiffonSetting& Setting)
 {
 	FChiffonTuningPreset Values;
 	for (const ChiffonPresetFields::FPresetField& Field : ChiffonPresetFields::Get())
 	{
-		// Soft body values of a cloth swing stay "keep", so the preset does not change soft body swings.
-		if (!Field.bSoftBodyOnly || Setting.Mode == EChiffonCardMode::SoftBody) ChiffonPresetFields::Read(Field, Setting, Values);
+		if (ChiffonPresetFields::AppliesTo(Field, Setting)) ChiffonPresetFields::Read(Field, Setting, Values);
 	}
 	return Values;
 }
@@ -1684,7 +1702,7 @@ UChiffonMotionPreset* UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Set
 		FAssetRegistryModule::AssetCreated(Preset);
 	}
 	Preset->Modify();
-	Preset->Values = ReadCardTuning(*Setting);
+	Preset->Values = CaptureTuningPreset(*Setting);
 	Preset->Values.Name = Trimmed;
 	Preset->Values.Substeps = FMath::Clamp(Preset->Values.Substeps, 0, 16);
 	Preset->MarkPackageDirty();
@@ -1698,13 +1716,7 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 	{
 		for (const FPresetField& Field : Get())
 		{
-			if (Keeps(Field, Preset)) continue;
-			// A preset with soft body values is meant for soft bodies only.
-			if (!AppliesTo(Field, Setting))
-			{
-				if (Field.bSoftBodyOnly) return false;
-				continue;
-			}
+			if (!AppliesTo(Field, Setting) || Keeps(Field, Preset)) continue;
 			if (!ChiffonPresetFields::Matches(Field, Preset, Setting)) return false;
 		}
 		return true;
@@ -1712,7 +1724,7 @@ FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setti
 	// Preset assets that are loaded (the Preset menu loads them all).
 	for (TObjectIterator<UChiffonMotionPreset> It; It; ++It)
 	{
-		if (!It->HasAnyFlags(RF_ClassDefaultObject) && Matches(It->Values)) return FText::FromString(It->Values.Name.IsEmpty() ? It->GetName() : It->Values.Name);
+		if (!It->HasAnyFlags(RF_ClassDefaultObject) && CanUsePresetAsset(Setting, It->Values) && Matches(It->Values)) return FText::FromString(It->Values.Name.IsEmpty() ? It->GetName() : It->Values.Name);
 	}
 	for (const auto& Pair : GetBuiltInTuningPresets())
 	{

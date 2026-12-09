@@ -4,6 +4,7 @@
 #include "ChiffonSettingEditor.h"
 #include "MeshAdapter.h"
 #include "Spatial/MeshAABBTree3.h"
+#include "Spatial/PointHashGrid3.h"
 #include "ChiffonAutomationLibrary.h"
 #include "ChiffonDeformerInstance.h"
 #include "AdvancedPreviewScene.h"
@@ -546,8 +547,18 @@ struct FChiffonSettingEditor::FHoverMesh
 	FAdapter Mesh;
 	UE::Geometry::TMeshAABBTree3<FAdapter> Tree;
 
+	static constexpr float PaintCellCm = 4.f;
+	UE::Geometry::TPointHashGrid3f<int32> PaintGrid{PaintCellCm, INDEX_NONE};
+
 	FHoverMesh(const TArray<FVector>& Positions, const TArray<FIntVector>& Triangles)
-		: Mesh(&Positions, &Triangles), Tree(&Mesh) {}
+		: Mesh(&Positions, &Triangles), Tree(&Mesh)
+	{
+		PaintGrid.Reserve(Positions.Num());
+		for (int32 I = 0; I < Positions.Num(); ++I)
+		{
+			PaintGrid.InsertPointUnsafe(I, FVector3f(Positions[I]));
+		}
+	}
 };
 
 inline TSharedRef<SWidget> MakeHeading(const FText& Text)

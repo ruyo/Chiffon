@@ -157,6 +157,7 @@ private:
 	friend class FChiffonPreviewDragTest;
 	friend class FChiffonPreviewWindTest;
 	friend class FChiffonMaskEditingPreviewTest;
+	friend class FChiffonPaintDabTest;
 	friend class FChiffonCompareDeformerTest;
 	friend class FChiffonEditorModule;
 	void ReleaseEditorHooks();
@@ -164,6 +165,9 @@ private:
 	void LoadMesh();
 	void RefreshMask();
 	void RebuildOverlayColors();
+	FColor GetOverlayColor(int32 Vertex) const;
+	void UpdatePaintOverlay(const TSet<int32>& WeldedRoots);
+	void FlushOverlayColors();
 	void BeginRangePick(EChiffonCardMode Mode = EChiffonCardMode::Simulate);
 	void ConfirmRangePick();
 	bool PickAtHover();
@@ -192,7 +196,7 @@ private:
 	int32 FindPaintLayer() const;
 	bool IsPaintLayerSelected() const;
 	/** Makes the painted values of Layer match the vertices of the preview mesh (moving them from an older mesh, or filling with Unpainted). */
-	void AlignPaint(FChiffonMaskLayer& Layer, float Unpainted) const;
+	bool AlignPaint(FChiffonMaskLayer& Layer, float Unpainted) const;
 	void RefreshLayerList();
 	void SelectLayer(int32 Index);
 	void AddLayer(EChiffonMaskSource Source);
@@ -412,8 +416,16 @@ private:
 	EChiffonColorChannel ImportChannel = EChiffonColorChannel::Red;
 	TArray<FVector> OverlayPositions;
 	TArray<FVector> OverlayNormals;
-	TArray<FLinearColor> OverlayColors;
-	bool bOverlayCreated = false;
+	// ProceduralMesh uploads an entire section even for a single changed color.
+	struct FOverlaySection
+	{
+		TArray<FVector> Positions;
+		TArray<FColor> Colors;
+		TArray<int32> SourceVertices;
+		bool bDirty = false;
+	};
+	TArray<FOverlaySection> OverlaySections;
+	TMultiMap<int32, FIntPoint> OverlayCopies; // Source vertex -> (section, local vertex), including shared edges.
 
 	EChiffonMaskView View = EChiffonMaskView::Model;
 	EChiffonBrushMode BrushMode = EChiffonBrushMode::Paint;

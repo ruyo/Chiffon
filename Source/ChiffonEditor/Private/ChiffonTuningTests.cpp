@@ -1,12 +1,36 @@
 #include "ChiffonSetting.h"
 #include "ChiffonDeformer.h"
+#include "ChiffonMotionPreset.h"
 #include "ChiffonCooker.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "IDetailTreeNode.h"
 #include "IPropertyRowGenerator.h"
+#include "Internationalization/Culture.h"
+#include "Internationalization/Internationalization.h"
 #include "Widgets/SWidget.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonMotionLabelsTest, "Chiffon.Editor.MotionLabels",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonMotionLabelsTest::RunTest(const FString& Parameters)
+{
+	const FString Language = FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName();
+	if (Language != TEXT("ja") && Language != TEXT("en")) return true;
+	const bool bJapanese = Language == TEXT("ja");
+	const FText Heading = NSLOCTEXT("ChiffonSettingDetails", "InertiaGroup", "Inertia");
+	TestEqual(TEXT("Motion group label"), Heading.ToString(), FString(bJapanese ? TEXT("慣性") : TEXT("Inertia")));
+	auto Check = [&](UStruct* Owner, FName Name, const TCHAR* English, const TCHAR* Japanese)
+	{
+		const FProperty* Property = Owner->FindPropertyByName(Name);
+		if (!TestNotNull(TEXT("Motion property"), Property)) return;
+		TestEqual(English, Property->GetDisplayNameText().ToString(), FString(bJapanese ? Japanese : English));
+	};
+	Check(UChiffonSetting::StaticClass(), GET_MEMBER_NAME_CHECKED(UChiffonSetting, AngularInertia), TEXT("Rotation Inertia"), TEXT("回転の慣性"));
+	Check(UChiffonSetting::StaticClass(), GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionFriction), TEXT("Friction"), TEXT("摩擦"));
+	Check(FChiffonTuningPreset::StaticStruct(), GET_MEMBER_NAME_CHECKED(FChiffonTuningPreset, UseBackstop), TEXT("Backstop"), TEXT("バックストップ"));
+	return !HasAnyErrors();
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonTuningPresetTest, "Chiffon.Editor.TuningPresets",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -115,6 +139,28 @@ bool FChiffonTuningPresetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Soft body swing takes whole-body swing"), Soft->bSoftBodyLump);
 	TestEqual(TEXT("Soft body swing takes swing strength"), Soft->SoftLumpStrength, .5f);
 	TestEqual(TEXT("Cloth-only values do not reach soft bodies"), Soft->ShapeStiffness, GetDefault<UChiffonSetting>()->ShapeStiffness);
+
+	Soft->Stiffness = .13f;
+	Soft->MaxStretch = .74f;
+	const auto SoftValues = UChiffonCookLibrary::CaptureTuningPreset(*Soft);
+	const auto ClothValues = UChiffonCookLibrary::CaptureTuningPreset(*Setting);
+	TestEqual(TEXT("Soft capture ignores hidden cloth stiffness"), SoftValues.Stiffness, FChiffonTuningPreset().Stiffness);
+	TestTrue(TEXT("Soft capture skips stretch limits"), SoftValues.MaxStretch < 0.f && SoftValues.UseTethers == EChiffonPresetSwitch::Keep);
+	TestTrue(TEXT("Cloth capture skips soft fields"), ClothValues.SoftBodySoftness < 0.f && ClothValues.SoftBodyLump == EChiffonPresetSwitch::Keep);
+	TestTrue(TEXT("Soft asset for soft swing only"), UChiffonCookLibrary::CanUsePresetAsset(*Soft, SoftValues) && !UChiffonCookLibrary::CanUsePresetAsset(*Setting, SoftValues));
+	TestTrue(TEXT("Cloth asset for cloth swing only"), UChiffonCookLibrary::CanUsePresetAsset(*Setting, ClothValues) && !UChiffonCookLibrary::CanUsePresetAsset(*Soft, ClothValues));
+	TestTrue(TEXT("Old shared values remain available to both"), UChiffonCookLibrary::CanUsePresetAsset(*Setting, Presets[0].Value) && UChiffonCookLibrary::CanUsePresetAsset(*Soft, Presets[0].Value));
+	UChiffonMotionPreset* Saved = NewObject<UChiffonMotionPreset>();
+	Saved->Values = SoftValues;
+	Saved->Values.Name = Saved->GetName();
+	Saved->Values.UseTethers = EChiffonPresetSwitch::On; // Older soft saves also wrote hidden cloth values.
+	Saved->Values.Damping = .77f;
+	const float ClothDamping = Setting->Damping;
+	TestFalse(TEXT("Name lookup rejects an incompatible asset"), UChiffonCookLibrary::ApplyTuningPreset(Setting, Saved->GetName()));
+	TestEqual(TEXT("Rejected presets leave common fields unchanged"), Setting->Damping, ClothDamping);
+	TestTrue(TEXT("Name lookup accepts the matching mode"), UChiffonCookLibrary::ApplyTuningPreset(Soft, Saved->GetName()));
+	TestEqual(TEXT("Soft preset applied"), Soft->Damping, .77f);
+	TestEqual(TEXT("Applied asset matches by name"), UChiffonCookLibrary::FindMatchingTuningPreset(*Soft).ToString(), Saved->GetName());
 	return true;
 }
 

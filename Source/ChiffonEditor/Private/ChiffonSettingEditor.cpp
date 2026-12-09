@@ -109,7 +109,7 @@ bool FChiffonSettingEditor::SavePreviewImage(const FString& Path, FString& OutIn
 	const TSharedPtr<FChiffonSettingViewportClient> Client = Viewport ? Viewport->GetClient() : nullptr;
 	FViewport* Target = Client ? Client->Viewport : nullptr;
 	OutInfo = FString::Printf(TEXT("meshValid=%d previewValid=%d view=%d overlayVertices=%d overlayVisible=%d componentVisible=%d camera=%s status=%s"),
-		bMeshValid, bPreviewValid, int32(View), OverlayColors.Num(), OverlayComponent && OverlayComponent->IsVisible(), PreviewComponent && PreviewComponent->IsVisible(),
+		bMeshValid, bPreviewValid, int32(View), OverlaySections.IsEmpty() ? 0 : OverlayPositions.Num(), OverlayComponent && OverlayComponent->IsVisible(), PreviewComponent && PreviewComponent->IsVisible(),
 		Client ? *Client->GetViewLocation().ToString() : TEXT("none"), *Status.ToString());
 	OutInfo += TEXT(" cache=") + CacheStatus.ToString();
 	OutInfo += TEXT(" performance=") + GetPerformanceText().ToString();
@@ -238,8 +238,8 @@ void FChiffonSettingEditor::LoadMesh()
 	Body = {};
 	OverlayPositions.Reset();
 	OverlayNormals.Reset();
-	OverlayColors.Reset();
-	bOverlayCreated = false;
+	OverlaySections.Reset();
+	OverlayCopies.Reset();
 	OverlayComponent->ClearAllMeshSections();
 	ClearHover();
 	PreviewComponent->SetSkeletalMeshAsset(Mesh);

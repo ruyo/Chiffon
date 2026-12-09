@@ -64,7 +64,11 @@ bool FChiffonSettingEditor::BeginStroke(bool bInvert)
 	GEditor->BeginTransaction(LOCTEXT("PaintStroke", "Paint Chiffon Mask"));
 	Setting->Modify();
 	FChiffonMaskLayer& Layer = Setting->MaskLayers[SelectedLayer];
-	AlignPaint(Layer, Layer.Blend == EChiffonMaskBlend::Maximum ? 0.0f : 1.0f);
+	if (AlignPaint(Layer, Layer.Blend == EChiffonMaskBlend::Maximum ? 0.0f : 1.0f) && View == EChiffonMaskView::Layer)
+	{
+		// First paint or remapped mesh: untouched values may also have changed.
+		RebuildOverlayColors();
+	}
 	ContinueStroke();
 	return true;
 }
@@ -82,7 +86,7 @@ void FChiffonSettingEditor::ContinueStroke()
 	ApplyDab(FVector3f(HoverPoint));
 	LastDab = HoverPoint;
 	bHasLastDab = true;
-	RebuildOverlayColors();
+	RedrawPreview();
 }
 
 void FChiffonSettingEditor::EndStroke()
@@ -110,14 +114,18 @@ void FChiffonSettingEditor::ApplyDab(const FVector3f& Center)
 	const float Target = bStrokeInvert ? 1.0f - BrushValue : BrushValue;
 	const float RadiusSquared = BrushRadius * BrushRadius;
 	TArray<int32> Touched;
-	TArray<float> Falloff;
-	for (int32 Vertex = 0; Vertex < CookMesh.Vertices.Num(); ++Vertex)
+	auto DistanceSquared = [&](int32 Vertex) { return FVector3f::DistSquared(CookMesh.Vertices[Vertex].Position, Center); };
+	// For a large brush a dense grid walk would visit mostly empty cells.
+	const float CellsAcross = 2.f + 2.f * BrushRadius / FHoverMesh::PaintCellCm;
+	if (HoverMesh && CellsAcross * CellsAcross * CellsAcross * 8.f < CookMesh.Vertices.Num())
 	{
-		const float DistanceSquared = FVector3f::DistSquared(CookMesh.Vertices[Vertex].Position, Center);
-		if (DistanceSquared < RadiusSquared)
+		HoverMesh->PaintGrid.FindPointsInBall(Center, BrushRadius, DistanceSquared, Touched);
+	}
+	else
+	{
+		for (int32 Vertex = 0; Vertex < CookMesh.Vertices.Num(); ++Vertex)
 		{
-			Touched.Add(Vertex);
-			Falloff.Add(FMath::Square(1.0f - DistanceSquared / RadiusSquared));
+			if (DistanceSquared(Vertex) < RadiusSquared) Touched.Add(Vertex);
 		}
 	}
 	TArray<float> Goals;
@@ -140,7 +148,8 @@ void FChiffonSettingEditor::ApplyDab(const FVector3f& Center)
 	for (int32 Index = 0; Index < Touched.Num(); ++Index)
 	{
 		float& Value = Values[Touched[Index]];
-		Value = FMath::Clamp(Value + (Goals[Index] - Value) * BrushStrength * Falloff[Index], 0.0f, 1.0f);
+		const float Falloff = FMath::Square(1.0f - DistanceSquared(Touched[Index]) / RadiusSquared);
+		Value = FMath::Clamp(Value + (Goals[Index] - Value) * BrushStrength * Falloff, 0.0f, 1.0f);
 		Roots.Add(WeldRoot[Touched[Index]]);
 	}
 	// Vertices that share a position (UV seams) always keep one value.
@@ -157,6 +166,8 @@ void FChiffonSettingEditor::ApplyDab(const FVector3f& Center)
 			Values[Member] = Sum / float(Members.Num());
 		}
 	}
+	// Only the solo paint layer reads live values. The composite is resolved once at EndStroke.
+	if (View == EChiffonMaskView::Layer && SoloLayer == SelectedLayer) UpdatePaintOverlay(Roots);
 }
 
 void FChiffonSettingEditor::ScaleBrush(float Factor)
@@ -486,9 +497,15 @@ bool FChiffonSettingEditor::IsPaintLayerSelected() const
 	return Setting && Setting->MaskLayers.IsValidIndex(SelectedLayer) && Setting->MaskLayers[SelectedLayer].Source == EChiffonMaskSource::VertexColor;
 }
 
-void FChiffonSettingEditor::AlignPaint(FChiffonMaskLayer& Layer, float Unpainted) const
+bool FChiffonSettingEditor::AlignPaint(FChiffonMaskLayer& Layer, float Unpainted) const
 {
 	const int32 NumVertices = CookMesh.Vertices.Num();
+	bool bAligned = Layer.PaintValues.Num() == NumVertices && Layer.PaintPositions.Num() == NumVertices;
+	for (int32 Vertex = 0; bAligned && Vertex < NumVertices; ++Vertex)
+	{
+		bAligned = Layer.PaintPositions[Vertex] == CookMesh.Vertices[Vertex].Position;
+	}
+	if (bAligned) return false;
 	TArray<float> Values;
 	int32 Unmatched = 0;
 	if (!FChiffonCooker::ResolvePaint(CookMesh, Layer, Values, Unmatched))
@@ -501,6 +518,7 @@ void FChiffonSettingEditor::AlignPaint(FChiffonMaskLayer& Layer, float Unpainted
 	{
 		Layer.PaintPositions[Vertex] = CookMesh.Vertices[Vertex].Position;
 	}
+	return true;
 }
 
 void FChiffonSettingEditor::RefreshLayerList()
