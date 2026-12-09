@@ -148,12 +148,8 @@ private:
 	uint64 ComparisonRun = 0, ComparisonFrame = MAX_uint64;
 	int32 ComparisonStep = INDEX_NONE;
 	bool bCollectPreviewPerformance = false;
-	FDelegateHandle FrameProbeHandle;
-	TSharedPtr<const struct FProbeSkinSource> ProbeSkinCache;
-	uint64 ProbePoseSerial = 0;
 	bool bValidateEarly = false;
 	uint64 ValidationPoseQpc = 0;
-	void OnProbeBonesFinalized();
 #endif
 	TSharedPtr<struct FChiffonCpuContext> CpuContext;
 	FDelegateHandle EarlyPoseHandle;

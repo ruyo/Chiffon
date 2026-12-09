@@ -1501,45 +1501,139 @@ const TArray<TPair<FText, FChiffonTuningPreset>>& UChiffonCookLibrary::GetBuiltI
 	return Presets;
 }
 
+namespace ChiffonPresetFields
+{
+/** One preset field and the swing property it sets. Built from the metadata of FChiffonTuningPreset (see its comment). */
+struct FPresetField
+{
+	const FProperty* Preset = nullptr;
+	const FProperty* Card = nullptr;
+	double KeepBelow = -UE_BIG_NUMBER;
+	bool bSoftBodyOnly = false, bClothOnly = false;
+};
+
+const TArray<FPresetField>& Get()
+{
+	static const TArray<FPresetField> Fields = []()
+	{
+		TArray<FPresetField> Out;
+		for (TFieldIterator<FProperty> It(FChiffonTuningPreset::StaticStruct()); It; ++It)
+		{
+			if (It->GetFName() == GET_MEMBER_NAME_CHECKED(FChiffonTuningPreset, Name)) continue;
+			FPresetField Field;
+			Field.Preset = *It;
+			const FString Target = It->GetMetaData(TEXT("PresetTarget"));
+			Field.Card = FindFProperty<FProperty>(UChiffonSetting::StaticClass(), Target.IsEmpty() ? It->GetFName() : FName(*Target));
+			if (!ensureMsgf(Field.Card, TEXT("Preset field %s has no swing property"), *It->GetName())) continue;
+			if (It->HasMetaData(TEXT("PresetKeepBelow"))) Field.KeepBelow = FCString::Atod(*It->GetMetaData(TEXT("PresetKeepBelow")));
+			const FString& Mode = It->GetMetaData(TEXT("PresetMode"));
+			Field.bSoftBodyOnly = Mode == TEXT("SoftBody");
+			Field.bClothOnly = Mode == TEXT("Cloth");
+			Out.Add(Field);
+		}
+		return Out;
+	}();
+	return Fields;
+}
+
+bool AppliesTo(const FPresetField& Field, const UChiffonSetting& Setting)
+{
+	const bool bSoftBody = Setting.Mode == EChiffonCardMode::SoftBody;
+	return !(Field.bSoftBodyOnly && !bSoftBody) && !(Field.bClothOnly && bSoftBody);
+}
+
+const FEnumProperty* AsSwitch(const FProperty* Property)
+{
+	const FEnumProperty* Enum = CastField<FEnumProperty>(Property);
+	return Enum && Enum->GetEnum() == StaticEnum<EChiffonPresetSwitch>() ? Enum : nullptr;
+}
+
+/** True when the preset leaves the swing's own value. */
+bool Keeps(const FPresetField& Field, const FChiffonTuningPreset& Preset)
+{
+	const void* Value = Field.Preset->ContainerPtrToValuePtr<void>(&Preset);
+	if (const FEnumProperty* Switch = AsSwitch(Field.Preset))
+		return Switch->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value) == int64(EChiffonPresetSwitch::Keep);
+	if (const FNumericProperty* Number = CastField<FNumericProperty>(Field.Preset))
+		return (Number->IsFloatingPoint() ? Number->GetFloatingPointPropertyValue(Value) : double(Number->GetSignedIntPropertyValue(Value))) < Field.KeepBelow;
+	return false;
+}
+
+/** The preset value clamped to the swing property's range, written into Out (a value of the swing property's type). */
+void Convert(const FPresetField& Field, const FChiffonTuningPreset& Preset, void* Out)
+{
+	const void* Value = Field.Preset->ContainerPtrToValuePtr<void>(&Preset);
+	if (const FEnumProperty* Switch = AsSwitch(Field.Preset))
+	{
+		CastFieldChecked<FBoolProperty>(Field.Card)->SetPropertyValue(Out, Switch->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value) == int64(EChiffonPresetSwitch::On));
+		return;
+	}
+	const FNumericProperty* From = CastField<FNumericProperty>(Field.Preset);
+	const FNumericProperty* To = CastField<FNumericProperty>(Field.Card);
+	if (!From || !To)
+	{
+		Field.Card->CopySingleValue(Out, Value);
+		return;
+	}
+	double Number = From->IsFloatingPoint() ? From->GetFloatingPointPropertyValue(Value) : double(From->GetSignedIntPropertyValue(Value));
+	if (Field.Card->HasMetaData(TEXT("ClampMin"))) Number = FMath::Max(Number, FCString::Atod(*Field.Card->GetMetaData(TEXT("ClampMin"))));
+	if (Field.Card->HasMetaData(TEXT("ClampMax"))) Number = FMath::Min(Number, FCString::Atod(*Field.Card->GetMetaData(TEXT("ClampMax"))));
+	if (To->IsFloatingPoint()) To->SetFloatingPointPropertyValue(Out, Number);
+	else To->SetIntPropertyValue(Out, int64(FMath::RoundToInt64(Number)));
+}
+
+/** Writes the swing's value into the preset field. */
+void Read(const FPresetField& Field, const UChiffonSetting& Setting, FChiffonTuningPreset& Preset)
+{
+	const void* Value = Field.Card->ContainerPtrToValuePtr<void>(&Setting);
+	void* Out = Field.Preset->ContainerPtrToValuePtr<void>(&Preset);
+	if (const FEnumProperty* Switch = AsSwitch(Field.Preset))
+	{
+		const bool bOn = CastFieldChecked<FBoolProperty>(Field.Card)->GetPropertyValue(Value);
+		Switch->GetUnderlyingProperty()->SetIntPropertyValue(Out, int64(bOn ? EChiffonPresetSwitch::On : EChiffonPresetSwitch::Off));
+	}
+	else Field.Preset->CopySingleValue(Out, Value);
+}
+
+bool NearlyEqual(double A, double B) { return FMath::Abs(A - B) <= 1.e-4 * FMath::Max(1., FMath::Abs(A)); }
+
+/** True when the swing already has the value the preset would set. */
+bool Matches(const FPresetField& Field, const FChiffonTuningPreset& Preset, const UChiffonSetting& Setting)
+{
+	// Aligned for the property type (FVector holds doubles).
+	void* const Converted = Field.Card->AllocateAndInitializeValue();
+	Convert(Field, Preset, Converted);
+	const void* Current = Field.Card->ContainerPtrToValuePtr<void>(&Setting);
+	bool bEqual;
+	if (const FNumericProperty* Number = CastField<FNumericProperty>(Field.Card); Number && Number->IsFloatingPoint())
+		bEqual = NearlyEqual(Number->GetFloatingPointPropertyValue(Converted), Number->GetFloatingPointPropertyValue(Current));
+	else if (const FStructProperty* Struct = CastField<FStructProperty>(Field.Card); Struct && Struct->Struct == TBaseStructure<FVector>::Get())
+	{
+		const FVector& A = *static_cast<const FVector*>(Converted);
+		const FVector& B = *static_cast<const FVector*>(Current);
+		bEqual = NearlyEqual(A.X, B.X) && NearlyEqual(A.Y, B.Y) && NearlyEqual(A.Z, B.Z);
+	}
+	else bEqual = Field.Card->Identical(Converted, Current);
+	Field.Card->DestroyAndFreeValue(Converted);
+	return bEqual;
+}
+}
+
 void UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting& Setting, const FChiffonTuningPreset& Preset)
 {
+	using namespace ChiffonPresetFields;
 	const FScopedTransaction Transaction(FText::Format(LOCTEXT("ApplyPresetTransaction", "Apply Tuning Preset {0}"), FText::FromString(Preset.Name)));
 	Setting.Modify();
 	// One change event per property: listeners see Motion values only and do not rebuild the cook cache.
-	auto Set = [&Setting](FName Name, auto& Field, auto Value)
+	for (const FPresetField& Field : Get())
 	{
-		FProperty* Property = FindFProperty<FProperty>(UChiffonSetting::StaticClass(), Name);
+		if (!AppliesTo(Field, Setting) || Keeps(Field, Preset)) continue;
+		FProperty* Property = const_cast<FProperty*>(Field.Card);
 		Setting.PreEditChange(Property);
-		Field = Value;
+		Convert(Field, Preset, Property->ContainerPtrToValuePtr<void>(&Setting));
 		FPropertyChangedEvent Event(Property, EPropertyChangeType::ValueSet);
 		Setting.PostEditChangeProperty(Event);
-	};
-	if (Setting.Mode == EChiffonCardMode::SoftBody)
-	{
-		if (Preset.SoftBodySoftness >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodySoftness), Setting.SoftBodySoftness, FMath::Clamp(Preset.SoftBodySoftness, 0.f, 1.f));
-		if (Preset.VolumePreservation >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, VolumePreservation), Setting.VolumePreservation, FMath::Clamp(Preset.VolumePreservation, 0.f, 1.f));
-		if (Preset.LocalVolumeIterations >= -1) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, LocalVolumeIterations), Setting.LocalVolumeIterations, FMath::Clamp(Preset.LocalVolumeIterations, -1, 32));
-		if (Preset.SoftBodyViscosity >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodyViscosity), Setting.SoftBodyViscosity, FMath::Clamp(Preset.SoftBodyViscosity, 0.f, 1.f));
 	}
-	if (Preset.MaxDistance >= 0) Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance), Setting.MaxDistance, Preset.MaxDistance);
-	if (Setting.Mode != EChiffonCardMode::SoftBody)
-	{
-		Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness), Setting.Stiffness, FMath::Clamp(Preset.Stiffness, 0.f, 1.f));
-		Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness), Setting.BendStiffness, FMath::Clamp(Preset.BendStiffness, 0.f, 1.f));
-		Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), Setting.ShapeIterations, FMath::Clamp(Preset.ShapeIterations, -1, 32));
-		Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness), Setting.ShapeStiffness, FMath::Clamp(Preset.ShapeStiffness, 0.f, 1.f));
-	}
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionStiffness), Setting.SkinPositionStiffness, FMath::Clamp(Preset.SkinPositionStiffness, 0.f, 1.f));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), Setting.SkinPositionIterations, FMath::Clamp(Preset.SkinPositionIterations, -1, 32));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionTipMultiplier), Setting.SkinPositionTipMultiplier, FMath::Clamp(Preset.SkinPositionTipMultiplier, 0.f, 1.f));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableTipVariation), Setting.bEnableTipVariation, Preset.bEnableTipVariation);
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationAmplitude), Setting.TipVariationAmplitude, FMath::Clamp(Preset.TipVariationAmplitude, 0.f, 1.f));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationTimeScale), Setting.TipVariationTimeScale, FMath::Max(0.01f, Preset.TipVariationTimeScale));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TipVariationSpatialScale), Setting.TipVariationSpatialScale, FMath::Max(0.1f, Preset.TipVariationSpatialScale));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Damping), Setting.Damping, FMath::Clamp(Preset.Damping, 0.f, 1.f));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), Setting.Substeps, FMath::Clamp(Preset.Substeps, 0, 16));
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity), Setting.Gravity, Preset.Gravity);
-	Set(GET_MEMBER_NAME_CHECKED(UChiffonSetting, WindResponse), Setting.WindResponse, Preset.WindResponse);
 }
 
 bool UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting* Setting, const FString& Name)
@@ -1559,29 +1653,11 @@ bool UChiffonCookLibrary::ApplyTuningPreset(UChiffonSetting* Setting, const FStr
 static FChiffonTuningPreset ReadCardTuning(const UChiffonSetting& Setting)
 {
 	FChiffonTuningPreset Values;
-	Values.MaxDistance = Setting.MaxDistance;
-	if (Setting.Mode == EChiffonCardMode::SoftBody)
+	for (const ChiffonPresetFields::FPresetField& Field : ChiffonPresetFields::Get())
 	{
-		Values.SoftBodySoftness = Setting.SoftBodySoftness;
-		Values.VolumePreservation = Setting.VolumePreservation;
-		Values.LocalVolumeIterations = Setting.LocalVolumeIterations;
-		Values.SoftBodyViscosity = Setting.SoftBodyViscosity;
+		// Soft body values of a cloth swing stay "keep", so the preset does not change soft body swings.
+		if (!Field.bSoftBodyOnly || Setting.Mode == EChiffonCardMode::SoftBody) ChiffonPresetFields::Read(Field, Setting, Values);
 	}
-	Values.Stiffness = Setting.Stiffness;
-	Values.BendStiffness = Setting.BendStiffness;
-	Values.ShapeStiffness = Setting.ShapeStiffness;
-	Values.ShapeIterations = Setting.ShapeIterations;
-	Values.SkinPositionStiffness = Setting.SkinPositionStiffness;
-	Values.SkinPositionIterations = Setting.SkinPositionIterations;
-	Values.SkinPositionTipMultiplier = Setting.SkinPositionTipMultiplier;
-	Values.bEnableTipVariation = Setting.bEnableTipVariation;
-	Values.TipVariationAmplitude = Setting.TipVariationAmplitude;
-	Values.TipVariationTimeScale = Setting.TipVariationTimeScale;
-	Values.TipVariationSpatialScale = Setting.TipVariationSpatialScale;
-	Values.Damping = Setting.Damping;
-	Values.Substeps = Setting.Substeps;
-	Values.Gravity = Setting.Gravity;
-	Values.WindResponse = Setting.WindResponse;
 	return Values;
 }
 
@@ -1617,30 +1693,21 @@ UChiffonMotionPreset* UChiffonCookLibrary::SaveTuningPreset(UChiffonSetting* Set
 
 FText UChiffonCookLibrary::FindMatchingTuningPreset(const UChiffonSetting& Setting)
 {
-	const FChiffonTuningPreset Current = ReadCardTuning(Setting);
-	const bool bSoftBody = Setting.Mode == EChiffonCardMode::SoftBody;
-	auto Matches = [&Current, bSoftBody](const FChiffonTuningPreset& Preset)
+	using namespace ChiffonPresetFields;
+	auto Matches = [&Setting](const FChiffonTuningPreset& Preset)
 	{
-		return (Preset.MaxDistance < 0 || FMath::IsNearlyEqual(Preset.MaxDistance, Current.MaxDistance, 1.e-3f))
-			&& (Preset.SoftBodySoftness < 0 || FMath::IsNearlyEqual(Preset.SoftBodySoftness, Current.SoftBodySoftness, 1.e-4f))
-			&& (Preset.VolumePreservation < 0 || FMath::IsNearlyEqual(Preset.VolumePreservation, Current.VolumePreservation, 1.e-4f))
-			&& (!bSoftBody || Preset.LocalVolumeIterations < -1 || Preset.LocalVolumeIterations == Current.LocalVolumeIterations)
-			&& (Preset.SoftBodyViscosity < 0 || FMath::IsNearlyEqual(Preset.SoftBodyViscosity, Current.SoftBodyViscosity, 1.e-4f))
-			&& (bSoftBody || (FMath::IsNearlyEqual(Preset.Stiffness, Current.Stiffness, 1.e-4f)
-				&& FMath::IsNearlyEqual(Preset.BendStiffness, Current.BendStiffness, 1.e-4f)
-				&& FMath::IsNearlyEqual(Preset.ShapeStiffness, Current.ShapeStiffness, 1.e-4f)
-				&& Preset.ShapeIterations == Current.ShapeIterations))
-			&& FMath::IsNearlyEqual(Preset.Damping, Current.Damping, 1.e-4f)
-			&& FMath::IsNearlyEqual(Preset.SkinPositionStiffness, Current.SkinPositionStiffness, 1.e-4f)
-			&& Preset.SkinPositionIterations == Current.SkinPositionIterations
-			&& FMath::IsNearlyEqual(Preset.SkinPositionTipMultiplier, Current.SkinPositionTipMultiplier, 1.e-4f)
-			&& Preset.bEnableTipVariation == Current.bEnableTipVariation
-			&& Preset.TipVariationAmplitude == Current.TipVariationAmplitude
-			&& Preset.TipVariationTimeScale == Current.TipVariationTimeScale
-			&& Preset.TipVariationSpatialScale == Current.TipVariationSpatialScale
-			&& Preset.Substeps == Current.Substeps
-			&& FMath::IsNearlyEqual(Preset.WindResponse, Current.WindResponse, 1.e-4f)
-			&& Preset.Gravity.Equals(Current.Gravity, 1.e-4);
+		for (const FPresetField& Field : Get())
+		{
+			if (Keeps(Field, Preset)) continue;
+			// A preset with soft body values is meant for soft bodies only.
+			if (!AppliesTo(Field, Setting))
+			{
+				if (Field.bSoftBodyOnly) return false;
+				continue;
+			}
+			if (!ChiffonPresetFields::Matches(Field, Preset, Setting)) return false;
+		}
+		return true;
 	};
 	// Preset assets that are loaded (the Preset menu loads them all).
 	for (TObjectIterator<UChiffonMotionPreset> It; It; ++It)

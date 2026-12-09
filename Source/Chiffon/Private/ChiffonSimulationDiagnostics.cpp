@@ -16,7 +16,7 @@
 namespace
 {
 TAutoConsoleVariable<int32> CVarProfileEdges(TEXT("chiffon.ProfileEdges"), 0, TEXT("Increment to measure edge candidate/build/solve GPU passes for one frame without blocking."), ECVF_RenderThreadSafe);
-TAutoConsoleVariable<int32> CVarDumpSolver(TEXT("chiffon.DumpSolver"), 0, TEXT("Write ValidateSolver snapshots under Chiffon/Intermediate/SiennaDiagnostic when enabled."), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarDumpSolver(TEXT("chiffon.DumpSolver"), 0, TEXT("Write ValidateSolver snapshots under Chiffon/Saved/SolverDump when enabled."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarDebug(TEXT("chiffon.Debug"), 0, TEXT("Bit mask: 1 particles, 2 constraints, 4 capsules, 8 hash cells, 16 preset mask, 32 final mask"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarLogTiming(TEXT("chiffon.LogTiming"), 0, TEXT("Debug: 1 logs the adaptive-step timing (delta, ticks, interpolation) of every simulated mesh each frame; 2 also logs the rendered positions of a free, a half-pinned and a pinned vertex"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarValidateSolver(TEXT("chiffon.ValidateSolver"), 0, TEXT("Increment to validate GPU output, pins and welded seams once"), ECVF_RenderThreadSafe);
@@ -294,7 +294,7 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 			UE_LOG(LogChiffonSolver, Display, TEXT("Self intersection sample %s request=%d clothContacts=%d edges=%d triangles=%d crossings=%d skinCrossings=%d"),
 				*ReadData.Name, State.Request, Modes.ClothContacts, Tested, ClothTriangles.Num(), Crossings, SkinCrossings);
 		}
-		const FString DumpPath=FPaths::Combine(FPaths::ProjectPluginsDir(),TEXT("Chiffon/Intermediate/SiennaDiagnostic"),FString::Printf(TEXT("solver_%d.csv"),State.Request));
+		const FString DumpPath=FPaths::Combine(FPaths::ProjectPluginsDir(),TEXT("Chiffon/Saved/SolverDump"),FString::Printf(TEXT("solver_%d.csv"),State.Request));
 		if (CVarDumpSolver.GetValueOnRenderThread()!=0 && State.Request>0)
 		{
 			FString CSV;

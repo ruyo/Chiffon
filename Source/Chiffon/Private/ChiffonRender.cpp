@@ -4,7 +4,7 @@
 #include "Rendering/SkinWeightVertexBuffer.h"
 #include "ChiffonCpuSolver.h"
 #if WITH_EDITOR
-#include "ChiffonFrameProbe.h"
+#include "ChiffonEarlyValidation.h"
 #include "ChiffonPreviewTiming.h"
 #endif
 #include "ProfilingDebugging/RealtimeGPUProfiler.h"
@@ -719,13 +719,11 @@ void AddChiffonProductionSolver(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	}
 #if WITH_EDITOR
 	if (Work.Frame.bValidateEarly) MarkChiffonEarlyStage(GraphBuilder, State, Work.Frame, 0);
-	if (State.FrameProbe) MarkChiffonProductionSolver(GraphBuilder, State, Work.Frame, true);
 #endif
 	bTeleport = AddChiffonSimulationPasses(GraphBuilder, FeatureLevel, State.Simulation, *Data, Out.PhysicsSkin, Out.OutputPosition, Out.OutputTangent,
 		BoneRows, Work.DeltaSeconds, bResetSolver, Work.Frame, nullptr, nullptr, Out.bSeparateSkin ? Out.Particles : nullptr);
 #if WITH_EDITOR
 	if (Work.Frame.bValidateEarly) MarkChiffonEarlyStage(GraphBuilder, State, Work.Frame, 1);
-	if (State.FrameProbe) MarkChiffonProductionSolver(GraphBuilder, State, Work.Frame, false);
 #endif
 }
 
@@ -905,13 +903,6 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 #endif
 	bool bTeleport = false;
 	bool bRunProductionSolver = State.Input.IsValid() && !bPreviewReplay;
-#if WITH_EDITOR
-	if (State.FrameProbe && PublishChiffonFrameProbe(GraphBuilder, State, Work.Frame.ProbeGeneration,
-		Work.Frame.ProbeSerial, LODIndex, Out.OutputPosition, bTeleport))
-	{
-		bRunProductionSolver = false;
-	}
-#endif
 	if (!bPreviewReplay && (Early.bPublish || CPU))
 	{
 		bTeleport = AddChiffonPublishPasses(GraphBuilder, Context.FeatureLevel, State, Work, Early, Job.Get(), CPU.Get(),
@@ -1012,7 +1003,6 @@ public:
 		for (const FChiffonWork& Item : Pending)
 		{
 			if (Item.Frame.bValidateEarly) MarkChiffonEarlyStage(Context.GraphBuilder, *Item.State, Item.Frame, 2);
-			if (Item.State->FrameProbe) MarkChiffonProbeEOF(Context.GraphBuilder, *Item.State);
 		}
 #endif
 		FSkeletalMeshUpdater::WaitForStage(Context.GraphBuilder, ESkeletalMeshUpdateStage::MeshDeformer);

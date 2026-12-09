@@ -3,7 +3,6 @@
 #include "ChiffonCpuSolver.h"
 #include "ChiffonFrameBindings.h"
 #if WITH_EDITOR
-#include "ChiffonFrameProbe.h"
 #endif
 #include "Misc/ScopeLock.h"
 #include "RenderingThread.h"
@@ -29,10 +28,6 @@ void UChiffonDeformerInstance::Initialize(USkinnedMeshComponent* Component, UChi
 		FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UChiffonDeformerInstance::OnBonesFinalized));
 #if WITH_EDITOR
 	bValidateEarly = Component->ComponentHasTag(TEXT("ChiffonValidateEarly"));
-	if (Component->ComponentHasTag(TEXT("ChiffonFrameProbe")) && FParse::Param(FCommandLine::Get(), TEXT("ChiffonFrameProbe")))
-	{
-		FrameProbeHandle = Component->RegisterOnBoneTransformsFinalizedDelegate(FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UChiffonDeformerInstance::OnProbeBonesFinalized));
-	}
 #endif
 }
 
@@ -195,22 +190,6 @@ void UChiffonDeformerInstance::OnBonesFinalized()
 	EnqueueChiffonEarlySolver(RenderState, Component->GetPredictedLODLevel(), GetUpdateDelta(Component->GetWorld()), MoveTemp(Frame));
 }
 
-#if WITH_EDITOR
-void UChiffonDeformerInstance::OnProbeBonesFinalized()
-{
-	USkinnedMeshComponent* Component = SourceComponent.Get();
-	if (Component && Component->GetMeshDeformerInstance() == this && RenderState && SourceDeformer.IsValid() && SimulationInput && IsInGameThread())
-	{
-		const uint64 NotificationTime = FPlatformTime::Cycles64();
-		FChiffonFrame Frame;
-		if (ChiffonProbeNeedsPose()) Frame = FrameBindings->Capture(*Component, *SourceDeformer.Get(), GetWindVelocity());
-		StampControls(Frame);
-		Frame.ProbeSerial = ++ProbePoseSerial;
-		CaptureChiffonFrameProbe(*Component, RenderState, MoveTemp(Frame), NotificationTime, ProbeSkinCache);
-	}
-}
-#endif
-
 FString UChiffonDeformerInstance::GetExecutionStatus() const
 {
 	if (!RenderState) return TEXT("Waiting for simulation");
@@ -341,12 +320,6 @@ void UChiffonDeformerInstance::BeginDestroy()
 	FWorldDelegates::OnWorldPreSendAllEndOfFrameUpdates.Remove(LevelWindHandle);
 	if (EarlyPoseHandle.IsValid() && SourceComponent.IsValid())
 		SourceComponent->UnregisterOnBoneTransformsFinalizedDelegate(EarlyPoseHandle);
-#if WITH_EDITOR
-	if (FrameProbeHandle.IsValid() && SourceComponent.IsValid())
-	{
-		SourceComponent->UnregisterOnBoneTransformsFinalizedDelegate(FrameProbeHandle);
-	}
-#endif
 	ReleaseResources();
 	Super::BeginDestroy();
 }
@@ -373,8 +346,6 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 		}
 		Frame.bCollectPreviewPerformance = bCollectPreviewPerformance;
 		Frame.NotificationQpc = ValidationPoseQpc;
-		Frame.ProbeGeneration = GFrameCounter;
-		Frame.ProbeSerial = ProbePoseSerial;
 #endif
 		// Time since the previous update of this instance. The engine does not call EnqueueWork on every
 		// frame (low frame rates, throttled viewports); using only this frame's delta would drop that time.

@@ -27,7 +27,6 @@ struct FChiffonPreviewGrabSurface
 struct FChiffonRenderState
 {
 #if WITH_EDITOR
-	TSharedPtr<struct FChiffonFrameProbe> FrameProbe;
 	TSharedPtr<struct FChiffonEarlyMeasurements> EarlyMeasurements;
 	TSharedPtr<struct FChiffonCpuReadback> CpuReadback;
 #endif

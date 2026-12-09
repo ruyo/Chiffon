@@ -151,8 +151,6 @@ struct FChiffonFrame
 	bool bValidateEarly = false;
 	bool bValidateExecution = false;
 	uint64 NotificationQpc = 0;
-	uint64 ProbeGeneration = MAX_uint64;
-	uint64 ProbeSerial = 0;
 #endif
 	TSharedPtr<struct FChiffonCpuJob> CpuJob;
 	FName CpuUnavailable;

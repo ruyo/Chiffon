@@ -83,6 +83,38 @@ bool FChiffonTuningPresetTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Preset restores wind response"), Setting->WindResponse, Custom.WindResponse);
 	TestTrue(TEXT("Custom gravity is applied"), Setting->Gravity.Equals(Custom.Gravity));
 	TestEqual(TEXT("Old preset substeps are limited to 16"), Setting->Substeps, 16);
+
+	// Values added to presets later: built-in presets leave them alone, explicit values apply and match.
+	Setting->Inertia = .3f; Setting->AngularInertia = .2f; Setting->bUseBackstop = true; Setting->BackstopDistance = 1.5f; Setting->bUseTethers = false;
+	UChiffonCookLibrary::ApplyTuningPreset(*Setting, Presets[1].Value);
+	TestEqual(TEXT("Built-in preset keeps movement inertia"), Setting->Inertia, .3f);
+	TestEqual(TEXT("Built-in preset keeps rotation inertia"), Setting->AngularInertia, .2f);
+	TestTrue(TEXT("Built-in preset keeps the backstop"), Setting->bUseBackstop);
+	TestFalse(TEXT("Built-in preset keeps limit stretch"), Setting->bUseTethers);
+	TestEqual(TEXT("Built-in preset still matches"), UChiffonCookLibrary::FindMatchingTuningPreset(*Setting).ToString(), Presets[1].Key.ToString());
+	FChiffonTuningPreset Motion = Presets[1].Value;
+	Motion.Inertia = .6f; Motion.MaxSpeed = 0.f; Motion.AngularInertia = 2.f; Motion.MaxAngularSpeed = 90.f;
+	Motion.UseBackstop = EChiffonPresetSwitch::Off; Motion.UseTethers = EChiffonPresetSwitch::On; Motion.MaxStretch = .05f;
+	Motion.SoftLumpStrength = .5f;
+	UChiffonCookLibrary::ApplyTuningPreset(*Setting, Motion);
+	TestEqual(TEXT("Preset movement inertia"), Setting->Inertia, .6f);
+	TestEqual(TEXT("Preset max speed 0 (unlimited) is applied"), Setting->MaxSpeed, 0.f);
+	TestEqual(TEXT("Rotation inertia is clamped to the swing's range"), Setting->AngularInertia, 1.f);
+	TestEqual(TEXT("Preset max rotation speed"), Setting->MaxAngularSpeed, 90.f);
+	TestFalse(TEXT("Preset turns the backstop off"), Setting->bUseBackstop);
+	TestEqual(TEXT("Switching the backstop keeps its clearance"), Setting->BackstopDistance, 1.5f);
+	TestTrue(TEXT("Preset turns limit stretch on"), Setting->bUseTethers);
+	TestEqual(TEXT("Preset allowed stretch"), Setting->MaxStretch, .05f);
+	TestEqual(TEXT("Soft body values do not reach cloth swings"), Setting->SoftLumpStrength, 1.f);
+	// The built-in preset leaves the new values alone, so the swing still shows it.
+	TestEqual(TEXT("Values a preset keeps do not affect its match"), UChiffonCookLibrary::FindMatchingTuningPreset(*Setting).ToString(), Presets[1].Key.ToString());
+	UChiffonSetting* Soft = NewObject<UChiffonSetting>(Deformer);
+	Soft->Mode = EChiffonCardMode::SoftBody;
+	Motion.SoftBodyLump = EChiffonPresetSwitch::On;
+	UChiffonCookLibrary::ApplyTuningPreset(*Soft, Motion);
+	TestTrue(TEXT("Soft body swing takes whole-body swing"), Soft->bSoftBodyLump);
+	TestEqual(TEXT("Soft body swing takes swing strength"), Soft->SoftLumpStrength, .5f);
+	TestEqual(TEXT("Cloth-only values do not reach soft bodies"), Soft->ShapeStiffness, GetDefault<UChiffonSetting>()->ShapeStiffness);
 	return true;
 }
 

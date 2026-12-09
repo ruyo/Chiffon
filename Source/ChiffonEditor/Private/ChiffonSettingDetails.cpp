@@ -178,8 +178,17 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		const TAttribute<bool> On = TAttribute<bool>::CreateLambda([Setting, Flag]() { return Setting.IsValid() && (*Setting.Get()).*Flag; });
 		for (const FName Row : Rows) Group.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(On);
 	};
-	// How far it swings, then how stiff (cloth or soft body), how it returns to the skin, and the surroundings.
+	// How far it swings (outward, then inward), how stiff (cloth or soft body), how it returns to the skin,
+	// the surroundings, and how it lags behind the character.
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxDistance));
+	{
+		const FName Rows[] = {
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, BackstopDistance),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, BackstopRadius),
+		};
+		AddToggleGroup(TEXT("Backstop"), LOCTEXT("BackstopGroup", "Backstop"), GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseBackstop),
+			Rows, &UChiffonSetting::bUseBackstop);
+	}
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness));
 	const TAttribute<bool> BendMode = TAttribute<bool>::CreateLambda([Owner]() { return !Owner.IsValid() || (!Owner->bLightweightMode && Owner->bUseBendConstraints); });
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness)).IsEnabled(BendMode);
@@ -193,12 +202,24 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Gravity));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, WindResponse));
 	{
+		// Movement and turning of the character, each with its limit. Collapsed: the defaults suit most swings.
+		IDetailGroup& Inertia = Basic.AddGroup(TEXT("Inertia"), LOCTEXT("InertiaGroup", "Inertia"), false, false);
+		Inertia.HeaderRow()
+		.NameContent()[SNew(STextBlock).Text(LOCTEXT("InertiaGroup", "Inertia")).Font(IDetailLayoutBuilder::GetDetailFont())
+			.ToolTipText(LOCTEXT("InertiaGroupTooltip", "How much the swing lags behind when the character moves and turns."))]
+		.ValueContent()[SNew(STextBlock).Font(IDetailLayoutBuilder::GetDetailFont()).Text_Lambda([Setting]()
+		{
+			return Setting.IsValid()
+				? FText::Format(LOCTEXT("InertiaSummary", "Move {0}, Turn {1}"), FText::AsNumber(Setting->Inertia), FText::AsNumber(Setting->AngularInertia))
+				: FText::GetEmpty();
+		})];
 		const FName Rows[] = {
-			GET_MEMBER_NAME_CHECKED(UChiffonSetting, BackstopDistance),
-			GET_MEMBER_NAME_CHECKED(UChiffonSetting, BackstopRadius),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, Inertia),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxSpeed),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, AngularInertia),
+			GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxAngularSpeed),
 		};
-		AddToggleGroup(TEXT("Backstop"), LOCTEXT("BackstopGroup", "Backstop"), GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseBackstop),
-			Rows, &UChiffonSetting::bUseBackstop);
+		for (const FName Row : Rows) Inertia.AddPropertyRow(Layout.GetProperty(Row));
 	}
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Substeps), &FChiffonCardSolverCounts::Substeps, 1, 16, EPropertyLocation::Default);
 	{
@@ -218,14 +239,10 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpMaxDistance));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftLumpFeedback));
 
-	// Advanced: stretch limits, movement limits and the per-swing iteration counts (the Solver's Quality sets the defaults).
+	// Advanced: stretch limits and the per-swing iteration counts (the Solver's Quality sets the defaults).
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bUseTethers), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxStretch), EPropertyLocation::Advanced);
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, TetherAnchorMask), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Inertia), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxSpeed), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, AngularInertia), EPropertyLocation::Advanced);
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaxAngularSpeed), EPropertyLocation::Advanced);
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeIterations), &FChiffonCardSolverCounts::ShapeIterations, 0, 32, EPropertyLocation::Advanced);
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SkinPositionIterations), &FChiffonCardSolverCounts::SkinPositionIterations, 0, 32, EPropertyLocation::Advanced);
 	AddSolverOverride(GET_MEMBER_NAME_CHECKED(UChiffonSetting, LocalVolumeIterations), &FChiffonCardSolverCounts::LocalVolumeIterations, 0, 32, EPropertyLocation::Advanced);

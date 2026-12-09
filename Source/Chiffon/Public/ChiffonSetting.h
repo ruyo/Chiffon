@@ -81,6 +81,15 @@ enum class EChiffonWeldMask : uint8
 	Average UMETA(DisplayName="Average", ToolTip="Welded vertices (UV seams) use the average value.")
 };
 
+/** A switch in a motion preset: Keep leaves the swing's own value when the preset is applied. */
+UENUM(BlueprintType)
+enum class EChiffonPresetSwitch : uint8
+{
+	Keep UMETA(ToolTip="Leave the swing's own value."),
+	Off,
+	On
+};
+
 /** One layer of the pin mask. Values are 0 = pinned to the skin, 1 = free to swing. */
 USTRUCT(BlueprintType)
 struct CHIFFON_API FChiffonMaskLayer
@@ -143,7 +152,11 @@ struct CHIFFON_API FChiffonMaskLayer
 	EChiffonPieceRoot PieceRoot = EChiffonPieceRoot::RootBone;
 };
 
-/** A named set of the main motion values. */
+/**
+ * A named set of the main motion values. Each field copies to the UChiffonSetting property of the same name (or PresetTarget).
+ * Metadata read when a preset is applied, saved or matched: PresetKeepBelow (values below it leave the swing's own value),
+ * PresetMode (SoftBody or Cloth: only swings of that kind). Ranges come from the swing's property.
+ */
 USTRUCT(BlueprintType)
 struct FChiffonTuningPreset
 {
@@ -152,31 +165,31 @@ struct FChiffonTuningPreset
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Name"))
 	FString Name;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Max Swing Distance (cm)", ToolTip="Negative = keep the current value when the preset is applied."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Max Swing Distance (cm)", PresetKeepBelow="0", ToolTip="Negative = keep the current value when the preset is applied."))
 	float MaxDistance = -1;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", ToolTip="Negative keeps the current soft body softness."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", PresetKeepBelow="0", PresetMode="SoftBody", ToolTip="Negative keeps the current soft body softness."))
 	float SoftBodySoftness = -1.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", ToolTip="Negative keeps the current soft body volume preservation."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", PresetKeepBelow="0", PresetMode="SoftBody", ToolTip="Negative keeps the current soft body volume preservation."))
 	float VolumePreservation = -1.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-2", ClampMax="32", ToolTip="-2 keeps the card setting, -1 inherits the solver count, and 0 to 32 override it."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-2", ClampMax="32", PresetKeepBelow="-1", PresetMode="SoftBody", ToolTip="-2 keeps the card setting, -1 inherits the solver count, and 0 to 32 override it."))
 	int32 LocalVolumeIterations = -2;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", ToolTip="Negative keeps the current soft body cohesion."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="1", PresetKeepBelow="0", PresetMode="SoftBody", ToolTip="Negative keeps the current soft body cohesion."))
 	float SoftBodyViscosity = -1.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Stretch Stiffness", ClampMin="0", ClampMax="1", PresetMode="Cloth"))
 	float Stiffness = 0.9f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1", PresetMode="Cloth"))
 	float BendStiffness = 0.35f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1", PresetMode="Cloth"))
 	float ShapeStiffness = 0.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="32", ToolTip="Per-card override of Solver > Shape Iterations. -1 inherits the solver value; 0 disables this correction."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="-1", ClampMax="32", PresetMode="Cloth", ToolTip="Per-card override of Solver > Shape Iterations. -1 inherits the solver value; 0 disables this correction."))
 	int32 ShapeIterations = -1;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", ToolTip="Spring strength toward the animated skin position. 0 disables this spring; 1 follows the skin exactly at full strength."))
@@ -212,6 +225,53 @@ struct FChiffonTuningPreset
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Wind Response", ClampMin="0", UIMax="4", ToolTip="Scales wind on this swing. 0 ignores wind, 1 uses normal strength."))
 	float WindResponse = 1.f;
+
+	// Added after the first release: the defaults keep the swing's value, so older presets apply as before.
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Limit Stretch", PresetTarget="bUseTethers", PresetMode="Cloth"))
+	EChiffonPresetSwitch UseTethers = EChiffonPresetSwitch::Keep;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Allowed Stretch", ClampMin="-1", ClampMax="1", PresetKeepBelow="0", PresetMode="Cloth", ToolTip="Negative keeps the current value."))
+	float MaxStretch = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Movement Inertia", ClampMin="-1", PresetKeepBelow="0", ToolTip="Negative keeps the current value."))
+	float Inertia = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Max Speed (cm/s)", ClampMin="-1", PresetKeepBelow="0", ToolTip="Negative keeps the current value. 0 = unlimited."))
+	float MaxSpeed = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Rotation Inertia", ClampMin="-1", ClampMax="1", PresetKeepBelow="0", ToolTip="Negative keeps the current value."))
+	float AngularInertia = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Max Rotation Speed (deg/s)", ClampMin="-1", PresetKeepBelow="0", ToolTip="Negative keeps the current value. 0 = unlimited."))
+	float MaxAngularSpeed = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Backstop", PresetTarget="bUseBackstop"))
+	EChiffonPresetSwitch UseBackstop = EChiffonPresetSwitch::Keep;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Backstop Clearance (cm)", ClampMin="-1", PresetKeepBelow="0", ToolTip="Negative keeps the current value."))
+	float BackstopDistance = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Backstop Sphere Radius (cm)", ClampMin="-1", PresetKeepBelow="0", ToolTip="Negative keeps the current value."))
+	float BackstopRadius = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Whole-Body Swing", PresetTarget="bSoftBodyLump", PresetMode="SoftBody"))
+	EChiffonPresetSwitch SoftBodyLump = EChiffonPresetSwitch::Keep;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Strength", ClampMin="-1", ClampMax="1", PresetKeepBelow="0", PresetMode="SoftBody", ToolTip="Negative keeps the current value."))
+	float SoftLumpStrength = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Frequency", ClampMin="-1", ClampMax="10", Units="Hz", PresetKeepBelow="0", PresetMode="SoftBody", ToolTip="Negative keeps the current value."))
+	float SoftLumpFrequency = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Damping", ClampMin="-1", ClampMax="1", PresetKeepBelow="0", PresetMode="SoftBody", ToolTip="Negative keeps the current value."))
+	float SoftLumpDamping = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Limit (cm)", ClampMin="-1", PresetKeepBelow="0", PresetMode="SoftBody", ToolTip="Negative keeps the current value."))
+	float SoftLumpMaxDistance = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Deformation Feedback", ClampMin="-1", ClampMax="1", PresetKeepBelow="0", PresetMode="SoftBody", ToolTip="Negative keeps the current value."))
+	float SoftLumpFeedback = -1.f;
 };
 
 /**
@@ -265,42 +325,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Backing Direction", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides, CookInput))
 	FVector SoftBackingDirection = FVector::ZeroVector;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
 		ToolTip="Logarithmic softness from firm muscle (0) to very soft tissue (1). Higher values lower the natural frequency for slower, larger swings."))
 	float SoftBodySoftness = 0.5f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides))
 	float VolumePreservation = 0.9f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Local Volume Iterations", ClampMin="-1", ClampMax="32", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides, ToolTip="Inherit Solver > Local Volume Iterations, or override it for this soft body. 0 disables local volume correction."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Local Volume Iterations", ClampMin="-1", ClampMax="32", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides, ToolTip="Inherit Solver > Local Volume Iterations, or override it for this soft body. 0 disables local volume correction."))
 	int32 LocalVolumeIterations = -1;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Soft Body Cohesion", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Soft Body Cohesion", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
 		ToolTip="Damps relative velocity between neighboring tissue nodes so fine surface ripples disappear while whole-part swings continue freely."))
 	float SoftBodyViscosity = 0.4f;
 
 	/** Swing the whole soft body as one mass on a damped spring (a virtual jiggle bone). Off keeps the per-element motion only. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Whole-Body Swing", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Whole-Body Swing", EditCondition="Mode == EChiffonCardMode::SoftBody", EditConditionHides,
 		ToolTip="Moves the skin target of the whole region by one damped spring, weighted by the pin mask. The region then swings as one mass; local denting still comes from the soft body."))
 	bool bSoftBodyLump = false;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Strength", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Swing Strength", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
 		ToolTip="How much of the swing reaches the particles. 0 behaves as Whole-Body Swing off. Changes are eased in over a quarter second."))
 	float SoftLumpStrength = 1.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Frequency", ClampMin="0.2", ClampMax="10", Units="Hz", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Swing Frequency", ClampMin="0.2", ClampMax="10", Units="Hz", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
 		ToolTip="Natural frequency of the swing. Lower values swing slower and farther."))
 	float SoftLumpFrequency = 2.5f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Damping", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Swing Damping", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
 		ToolTip="Damping ratio. 0 keeps bouncing, 1 settles without overshoot."))
 	float SoftLumpDamping = 0.2f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Swing Limit (cm)", ClampMin="0", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Swing Limit (cm)", ClampMin="0", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
 		ToolTip="Largest distance the mass moves from the animated pose."))
 	float SoftLumpMaxDistance = 4.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Tuning", meta=(DisplayName="Deformation Feedback", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Deformation Feedback", ClampMin="0", ClampMax="1", EditCondition="Mode == EChiffonCardMode::SoftBody && bSoftBodyLump", EditConditionHides,
 		ToolTip="How much the average soft body deformation pushes the mass. 0 = one-way (contacts dent only locally); higher values let contacts move the whole region."))
 	float SoftLumpFeedback = 0.f;
 
@@ -465,35 +525,35 @@ public:
 		ToolTip="How far a fully free vertex (mask 1) may move away from its skinned position. Mask 0.5 allows half of it."))
 	float MaxDistance = 50;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(DisplayName="Reduction", CookInput,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(DisplayName="Reduction", CookInput,
 		ToolTip="Simulate a reduced mesh, set by the values below. Off simulates every welded vertex and keeps the values for later, so the two can be compared."))
 	bool bEnableReduction = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Method", CookInput,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Method", CookInput,
 		ToolTip="Collapse Edges removes vertices of the mesh. Remesh then rebuilds each piece it can as an even, coarser mesh on the same surface and keeps the collapsed mesh for the others (pieces too small or too narrow for the new triangles); the render mesh follows the new triangles, turning with them."))
 	EChiffonReductionMethod ReductionMethod = EChiffonReductionMethod::Collapse;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Simulation Reduction (%)", ClampMin="0", ClampMax="100", CookInput,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Simulation Reduction (%)", ClampMin="0", ClampMax="100", CookInput,
 		ToolTip="Target percentage removed from this swing's original welded particles. 0 = no reduction, 50 = target half remaining, 100 = maximum safe reduction. Pinned vertices, narrow features and, unless the options below allow them, stitched vertices and open edges are protected, so the target may not be reached; see the actual particle count. Render detail is kept through cached surface bindings. With Remesh, the new mesh aims at exactly the remaining share (at most 95% removed)."))
 	float SimulationReductionPercent = 25;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Mask Difference Tolerance (%)", ClampMin="0", ClampMax="100", CookInput,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Mask Difference Tolerance (%)", ClampMin="0", ClampMax="100", CookInput,
 		ToolTip="Higher values allow more reduction across differences in the pin mask. 0 = original protection (maximum mask difference 0.05); 100 = no mask difference limit. Pins and tether anchors remain protected."))
 	float SimulationMaskTolerancePercent = 0;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Reduce Stitched Vertices", CookInput,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Reduce Stitched Vertices", CookInput,
 		ToolTip="Let the reduction remove vertices that are stitched to another piece. The stitches move to the remaining vertices, so the pieces stay joined, with fewer stitches. Off keeps every stitched vertex."))
 	bool bReduceStitchedVertices = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Reduce Pinned Vertices", CookInput,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Reduce Pinned Vertices", CookInput,
 		ToolTip="Let the reduction remove pinned vertices (mask 0) whose neighbors are all pinned. Pinned render vertices still follow the skin exactly. The pinned vertices next to free ones, which the free cloth hangs from, always stay."))
 	bool bReducePinnedVertices = false;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Reduce Open Edges", CookInput,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Reduce Open Edges", CookInput,
 		ToolTip="Let the reduction remove vertices along open edges (hems, cuts) where the edge is nearly straight. Off keeps every open-edge vertex."))
 	bool bReduceOpenEdges = false;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", AdvancedDisplay, meta=(DisplayName="Open Edge Max Turn (deg)", ClampMin="0", ClampMax="90", CookInput,
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", AdvancedDisplay, meta=(DisplayName="Open Edge Max Turn (deg)", ClampMin="0", ClampMax="90", CookInput,
 		EditCondition="bReduceOpenEdges",
 		ToolTip="An open-edge vertex is removed only where the edge turns by this angle or less. Larger values remove more and round off corners."))
 	float OpenEdgeMaxTurnAngle = 20;
