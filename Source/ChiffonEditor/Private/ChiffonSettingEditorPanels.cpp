@@ -671,6 +671,17 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildPerformancePanel()
 						.OnClicked_Raw(this, &FChiffonSettingEditor::ToggleSolverComparison)
 					]
 				]
+				+ SWrapBox::Slot().VAlign(VAlign_Center)
+				[
+					SNew(SButton).Text(LOCTEXT("ClearSolverComparison", "Clear result"))
+					.Visibility_Lambda([this] { return !Comparison.Active() && !Comparison.Status.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
+					.OnClicked_Lambda([this]
+					{
+						Comparison = {};
+						RedrawPreview();
+						return FReply::Handled();
+					})
+				]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)
 			[

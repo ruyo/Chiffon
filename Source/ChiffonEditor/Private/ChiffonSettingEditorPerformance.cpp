@@ -43,6 +43,7 @@ FReply FChiffonSettingEditor::ToggleSolverComparison()
 	const auto Client = Viewport ? Viewport->GetClient() : nullptr;
 	if (!Instance || !Client || !Client->Viewport || !bShowPerformance || View != EChiffonMaskView::Model) return FReply::Handled();
 	Comparison = {};
+	if (!Comparison.Prepare(CookMesh.Vertices.Num())) return FReply::Handled();
 	Comparison.Run = GFrameCounter + 1;
 	Comparison.Step = 0;
 	Comparison.Instance = Instance;
@@ -60,8 +61,6 @@ FReply FChiffonSettingEditor::ToggleSolverComparison()
 	Comparison.SwayAmount = SwayAmplitude;
 	Comparison.RequestedMode = Deformer->SolverMode;
 	Comparison.RequestedQueue = Deformer->AsyncCompute;
-	Comparison.Gpu.Init(-1, Comparison.End);
-	Comparison.Wall.Init(-1, Comparison.End);
 	return FReply::Handled();
 }
 
@@ -95,9 +94,9 @@ void FChiffonSettingEditor::AdvanceComparison()
 		StopComparison(TEXT("Preview changed. Run comparison again."), false);
 		return;
 	}
-	if (Comparison.LastTick != MAX_uint64 && Comparison.Step < Comparison.End) ++Comparison.Step;
+	if (Comparison.LastTick != MAX_uint64 && Comparison.Step < Comparison.End()) ++Comparison.Step;
 	Comparison.LastTick = GFrameCounter;
-	if (Comparison.Step == Comparison.End)
+	if (Comparison.Step == Comparison.End())
 	{
 		Instance->SetPreviewComparison(0, INDEX_NONE);
 		if (Comparison.StartedAt == 0) Comparison.StartedAt = FPlatformTime::Seconds();
@@ -121,7 +120,7 @@ void FChiffonSettingEditor::AdvanceComparison()
 			Single->SetPosition(FMath::Fmod(Comparison.AnimationStart + T * AnimationSpeed + Length, Length), false);
 	}
 	SwayTime = Comparison.SwayStart + T;
-	Instance->SetPreviewComparison(Comparison.Run, Comparison.Step);
+	Instance->SetPreviewComparison(Comparison.Run, Comparison.Step, Comparison.Count);
 }
 
 void FChiffonSettingEditor::UpdatePerformanceHistory()
@@ -164,7 +163,7 @@ void FChiffonSettingEditor::UpdatePerformanceHistory()
 		const int32 S = P.ComparisonStep;
 		if (!Comparison.Active() || P.ComparisonRun != Comparison.Run || !Comparison.Gpu.IsValidIndex(S) ||
 			P.GpuMs < 0 || P.FrameMs < 0 || P.bReplayed != (S >= Comparison.Count)) continue;
-		if (S >= 12 && S < Comparison.Count)
+		if (S >= Comparison.Warmup && S < Comparison.Count)
 		{
 			if (Comparison.ActualMode.IsNone()) { Comparison.ActualMode = P.Solver; Comparison.bActualAsync = P.bAsync; }
 			if (Comparison.ActualMode != P.Solver || Comparison.bActualAsync != P.bAsync || P.Solver == FName(TEXT("Skin only")))
@@ -205,6 +204,8 @@ double FChiffonSettingEditor::DrawPerformanceGraph(FCanvas& Canvas, double Y, co
 	const int32 Rows = FMath::DivideAndRoundUp(bShowWaits ? int32(UE_ARRAY_COUNT(Series)) : 3, Columns);
 	const double Left = 56, Right = Width, Top = Y + 6 + Rows * 17, Bottom = Top + 90;
 	const double Height = Bottom - Y + 24;
+	// A docked controls tab can leave room for only one chart. Keep the comparison readable.
+	if (!Comparison.Delta.IsEmpty() && Y + Height > Canvas.GetRenderTarget()->GetSizeXY().Y / Canvas.GetDPIScale()) return 0;
 	const FLinearColor AxisColor(0.55f, 0.6f, 0.65f), TargetColor(0.9f, 0.85f, 0.35f);
 	Canvas.DrawTile(10.0, Y, Width, Height, 0, 0, 1, 1, FLinearColor(0.015f, 0.02f, 0.03f, 0.8f));
 	auto Label = [&](double X, double AtY, const FText& Text, const FLinearColor& Color)
@@ -327,9 +328,9 @@ FText FChiffonSettingEditor::GetPerformanceText() const
 	if (!Execution.Contains(TEXT("\n"))) Text += TEXT("\n ");
 	if (Comparison.Active())
 		Text += FString::Printf(TEXT("\nSolver ON/OFF 比較   %s   %d / %d"), Comparison.Step < Comparison.Count ? TEXT("ON") :
-			Comparison.Step < Comparison.End ? TEXT("OFF replay") : TEXT("Collecting"), FMath::Min(Comparison.Step+1,Comparison.End),Comparison.End);
+			Comparison.Step < Comparison.End() ? TEXT("OFF replay") : TEXT("Collecting"), FMath::Min(Comparison.Step+1,Comparison.End()),Comparison.End());
 	else if (!Comparison.Delta.IsEmpty())
-		Text += FString::Printf(TEXT("\nComparison: %s%s  |  OFF %.2f ms  |  ON %.2f ms\nViewport frame delta %+.2f ms"), *Comparison.ActualMode.ToString(), Comparison.bActualAsync ? TEXT(" (Async Compute)") : TEXT(""), Comparison.OffMedian, Comparison.OnMedian, Comparison.WallDelta);
+		Text += FString::Printf(TEXT("\nComparison: %s%s  |  OFF %.2f ms  |  ON %.2f ms\nViewport frame delta %+.2f ms  |  %d matched frames"), *Comparison.ActualMode.ToString(), Comparison.bActualAsync ? TEXT(" (Async Compute)") : TEXT(""), Comparison.OffMedian, Comparison.OnMedian, Comparison.WallDelta, Comparison.Delta.Num());
 	else if (!Comparison.Status.IsEmpty()) Text += TEXT("\n") + Comparison.Status;
 	return FText::FromString(Text);
 }

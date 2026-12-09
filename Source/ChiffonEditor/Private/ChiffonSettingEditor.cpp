@@ -7,6 +7,7 @@
 namespace
 {
 const FName ViewportTabId(TEXT("ChiffonSettingEditor_Viewport"));
+const FName ControlsTabId(TEXT("ChiffonSettingEditor_PreviewControls"));
 const FName InspectorTabId(TEXT("ChiffonSettingEditor_Inspector"));
 const FName SwingsTabId(TEXT("ChiffonSettingEditor_Swings"));
 }
@@ -96,11 +97,13 @@ void FChiffonSettingEditor::Init(EToolkitMode::Type Mode, const TSharedPtr<ITool
 	PropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(this, &FChiffonSettingEditor::OnObjectPropertyChanged);
 	RebuildPreviewCache();
 
-	const TSharedRef<FTabManager::FLayout> Layout = FTabManager::NewLayout(TEXT("ChiffonEditor_Layout_v1"))
+	const TSharedRef<FTabManager::FLayout> Layout = FTabManager::NewLayout(TEXT("ChiffonEditor_Layout_v2_1"))
 		->AddArea(FTabManager::NewPrimaryArea()->SetOrientation(Orient_Horizontal)
-			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.17f)->SetHideTabWell(true)->AddTab(SwingsTabId, ETabState::OpenedTab))
-			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.5f)->SetHideTabWell(true)->AddTab(ViewportTabId, ETabState::OpenedTab))
-			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.33f)->SetHideTabWell(true)->AddTab(InspectorTabId, ETabState::OpenedTab)));
+			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.245f)->SetHideTabWell(true)->AddTab(SwingsTabId, ETabState::OpenedTab))
+			->Split(FTabManager::NewSplitter()->SetOrientation(Orient_Vertical)->SetSizeCoefficient(0.48f)
+				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.64f)->SetHideTabWell(true)->AddTab(ViewportTabId, ETabState::OpenedTab))
+				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.36f)->AddTab(ControlsTabId, ETabState::OpenedTab)))
+			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.275f)->SetHideTabWell(true)->AddTab(InspectorTabId, ETabState::OpenedTab)));
 	InitAssetEditor(Mode, InToolkitHost, TEXT("ChiffonEditorApp"), Layout, true, true, Deformer);
 }
 
@@ -165,6 +168,9 @@ void FChiffonSettingEditor::RegisterTabSpawners(const TSharedRef<FTabManager>& I
 	InTabManager->RegisterTabSpawner(ViewportTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnViewportTab))
 		.SetDisplayName(LOCTEXT("ViewportTab", "Preview"))
 		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
+	InTabManager->RegisterTabSpawner(ControlsTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnControlsTab))
+		.SetDisplayName(LOCTEXT("ControlsTab", "Preview Controls"))
+		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
 	InTabManager->RegisterTabSpawner(SwingsTabId, FOnSpawnTab::CreateSP(this, &FChiffonSettingEditor::SpawnSwingsTab))
 		.SetDisplayName(LOCTEXT("SwingsTab", "Swings"))
 		.SetGroup(WorkspaceMenuCategory.ToSharedRef());
@@ -177,6 +183,7 @@ void FChiffonSettingEditor::UnregisterTabSpawners(const TSharedRef<FTabManager>&
 {
 	FAssetEditorToolkit::UnregisterTabSpawners(InTabManager);
 	InTabManager->UnregisterTabSpawner(ViewportTabId);
+	InTabManager->UnregisterTabSpawner(ControlsTabId);
 	InTabManager->UnregisterTabSpawner(InspectorTabId);
 	InTabManager->UnregisterTabSpawner(SwingsTabId);
 }
@@ -202,8 +209,20 @@ TSharedRef<SDockTab> FChiffonSettingEditor::SpawnViewportTab(const FSpawnTabArgs
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().FillHeight(1.0f)[Viewport.ToSharedRef()]
 		+ SVerticalBox::Slot().AutoHeight()[BuildRangePickBar()]
-		+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility_Lambda([this]() { return IsPickingRange() ? EVisibility::Collapsed : EVisibility::Visible; })[BuildPlaybackBar()]]
-		+ SVerticalBox::Slot().AutoHeight()[BuildIssuesBar()]
+	];
+}
+
+TSharedRef<SDockTab> FChiffonSettingEditor::SpawnControlsTab(const FSpawnTabArgs& Args)
+{
+	return SNew(SDockTab).Label(LOCTEXT("ControlsTab", "Preview Controls"))
+	[
+		SNew(SScrollBox)
+		+ SScrollBox::Slot()
+		[
+			SNew(SBox).Visibility_Lambda([this]() { return IsPickingRange() ? EVisibility::Collapsed : EVisibility::Visible; })
+			[BuildPlaybackBar()]
+		]
+		+ SScrollBox::Slot()[BuildIssuesBar()]
 	];
 }
 

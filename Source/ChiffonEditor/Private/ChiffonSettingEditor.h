@@ -246,6 +246,7 @@ private:
 	TSharedRef<SWidget> BuildTemplateMenu();
 	FReply FillPaint();
 
+	TSharedRef<SDockTab> SpawnControlsTab(const FSpawnTabArgs& Args);
 	TSharedRef<SDockTab> SpawnViewportTab(const FSpawnTabArgs& Args);
 	TSharedRef<SDockTab> SpawnInspectorTab(const FSpawnTabArgs& Args);
 	TSharedRef<SDockTab> SpawnSwingsTab(const FSpawnTabArgs& Args);

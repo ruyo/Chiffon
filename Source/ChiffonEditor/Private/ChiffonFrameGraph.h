@@ -22,8 +22,10 @@ struct FChiffonComparison
 {
 	uint64 Run = 0, LastTick = MAX_uint64;
 	int32 Step = INDEX_NONE;
-	static constexpr int32 Count = ChiffonComparisonLength;
-	static constexpr int32 End = 3 * Count;
+	static constexpr int32 Warmup = 12;
+	int32 Count = 0;
+	int32 End() const { return 3 * Count; }
+	bool Prepare(int32 VertexCount);
 	float AnimationStart = 0, SwayStart = 0, PlaySpeed = 0, SwaySpeed = 0, SavedFOV = 0;
 	bool bPlaying = false, bReference = false;
 	float SwayAmount = 0;

@@ -35,7 +35,8 @@ struct FChiffonPreviewFrame
 };
 
 // A measured live sequence and two replays of the exact same rendered positions and tangents.
-inline constexpr int32 ChiffonComparisonLength = 64;
+inline constexpr int32 ChiffonComparisonMaxFrames = 64;
+inline constexpr uint64 ChiffonComparisonBudget = 192ull * 1024 * 1024;
 #endif
 
 struct FChiffonFrameBindings;
@@ -107,9 +108,12 @@ public:
 	void SetCollectPreviewPerformance(bool bEnabled) { bCollectPreviewPerformance = bEnabled; }
 	FChiffonPreviewPerformance GetPreviewPerformance() const;
 	void TakePreviewFrames(TArray<FChiffonPreviewFrame>& Out);
-	void SetPreviewComparison(uint64 Run, int32 Step)
+	void SetPreviewComparison(uint64 Run, int32 Step, int32 FramesPerLeg = ChiffonComparisonMaxFrames)
 	{
-		ComparisonRun = Run; ComparisonStep = Step; ComparisonFrame = GFrameCounter;
+		ComparisonRun = Run;
+		ComparisonStep = Step;
+		ComparisonCount = FramesPerLeg;
+		ComparisonFrame = GFrameCounter;
 	}
 #endif
 	UFUNCTION(BlueprintPure, Category="Chiffon")
@@ -146,7 +150,7 @@ private:
 	FVector3f SnapshotGrabTarget = FVector3f::ZeroVector;
 	void CapturePreviewGrab(struct FChiffonFrame& Frame);
 	uint64 ComparisonRun = 0, ComparisonFrame = MAX_uint64;
-	int32 ComparisonStep = INDEX_NONE;
+	int32 ComparisonStep = INDEX_NONE, ComparisonCount = ChiffonComparisonMaxFrames;
 	bool bCollectPreviewPerformance = false;
 	bool bValidateEarly = false;
 	uint64 ValidationPoseQpc = 0;

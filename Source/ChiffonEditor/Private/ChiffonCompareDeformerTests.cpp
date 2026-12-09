@@ -13,6 +13,32 @@
 #include "ProceduralMeshComponent.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonComparisonBudgetTest, "Chiffon.Editor.SolverComparison",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonComparisonBudgetTest::RunTest(const FString& Parameters)
+{
+	FChiffonComparison Run;
+	TestFalse(TEXT("No geometry cannot be recorded"), Run.Prepare(0));
+	TestFalse(TEXT("Reject a run too short for warmup and plotting"), Run.Prepare(1000000));
+	TestTrue(TEXT("Small mesh keeps the full run"), Run.Prepare(50000));
+	TestEqual(TEXT("Full recording"), Run.Count, 64);
+	if (!TestTrue(TEXT("Large render LOD fits a shorter sequence"), Run.Prepare(149961))) return false;
+	TestEqual(TEXT("Frames within 192 MiB"), Run.Count, 47);
+	for (int32 I = Run.Warmup; I < Run.Count; ++I)
+	{
+		Run.Gpu[I] = 5;
+		Run.Gpu[Run.Count + I] = 3;
+		Run.Gpu[2 * Run.Count + I] = 3;
+		Run.Wall[I] = Run.Wall[Run.Count + I] = Run.Wall[2 * Run.Count + I] = 8;
+	}
+	TestTrue(TEXT("Both replays match the live frames"), Run.Summarize());
+	TestEqual(TEXT("Warmup excluded"), Run.Delta.Num(), 35);
+	TestEqual(TEXT("Live minus replay"), Run.Median, 2.0);
+	Run.Gpu.Last() = -1;
+	TestFalse(TEXT("An incomplete replay cannot report a result"), Run.Summarize());
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonCompareDeformerTest, "Chiffon.Editor.CompareDeformer",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
 

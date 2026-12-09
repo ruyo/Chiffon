@@ -178,7 +178,7 @@ struct FChiffonFrame
 	FVector3f PreviewGrabTarget = FVector3f::ZeroVector;
 	TSharedPtr<struct FChiffonPreviewGrabSurface> PreviewGrabSurface;
 	uint64 ComparisonRun = 0;
-	int32 ComparisonStep = INDEX_NONE;
+	int32 ComparisonStep = INDEX_NONE, ComparisonCount = 0;
 	bool bCollectPreviewPerformance = false;
 	bool bEditorPreviewWorld = false;
 	bool bValidateEarly = false;

@@ -1,4 +1,5 @@
 #include "ChiffonFrameGraph.h"
+#include "SkeletalMeshDeformerHelpers.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 
@@ -43,12 +44,31 @@ TSharedPtr<FChiffonWholeFrameTicket> MarkChiffonViewportFrame()
 #endif
 }
 
+bool FChiffonComparison::Prepare(int32 VertexCount)
+{
+	using Buffers = FSkeletalMeshDeformerHelpers;
+	constexpr uint64 BytesPerVertex = Buffers::PosBufferBytesPerElement * Buffers::PosBufferElementMultiplier
+		+ Buffers::TangentBufferBytesPerElement * Buffers::TangentBufferElementMultiplier;
+	// Each replay reuses the same recorded streams. Budget for the full render LOD, not just cloth particles.
+	Count = VertexCount > 0 ? int32(FMath::Min<uint64>(ChiffonComparisonMaxFrames,
+		ChiffonComparisonBudget / (BytesPerVertex * VertexCount))) : 0;
+	// The graph needs at least two matched samples after the transition.
+	if (Count < Warmup + 2)
+	{
+		Status = VertexCount > 0 ? TEXT("Mesh too large for the 192 MiB comparison recording.") : TEXT("No preview vertices to record.");
+		return false;
+	}
+	Gpu.Init(-1, End());
+	Wall.Init(-1, End());
+	return true;
+}
+
 bool FChiffonComparison::Summarize()
 {
 	TArray<double> Baseline, Live, Jitter, FrameDifference;
 	Delta.Reset();
 	// Discard the transition frames at the same positions in every leg.
-	for (int32 I = 12; I < Count; ++I)
+	for (int32 I = Warmup; I < Count; ++I)
 	{
 		if (Gpu[I] < 0 || Gpu[Count+I] < 0 || Gpu[2*Count+I] < 0 ||
 			Wall[I] < 0 || Wall[Count+I] < 0 || Wall[2*Count+I] < 0)

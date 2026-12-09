@@ -839,18 +839,20 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 		State.Recording.Reset();
 		State.RecordingRun = Work.Frame.ComparisonRun;
 	}
-	const int32 Slot = Step >= 0 ? Step % ChiffonComparisonLength : INDEX_NONE;
-	const bool bRecord = Step >= 0 && Step < ChiffonComparisonLength &&
-		uint64(ChiffonComparisonLength) * (Out.OutputPosition->Desc.GetSize() + Out.OutputTangent->Desc.GetSize()) <= 192ull * 1024 * 1024;
+	const int32 Count = Work.Frame.ComparisonCount;
+	const int32 Slot = Step >= 0 && Count > 0 ? Step % Count : INDEX_NONE;
+	// Check the actual factory streams even if the preview LOD changed after the editor sized the run.
+	const bool bRecord = Slot != INDEX_NONE && Step < Count && Count <= ChiffonComparisonMaxFrames &&
+		uint64(Count) * (uint64(Out.OutputPosition->Desc.GetSize()) + Out.OutputTangent->Desc.GetSize()) <= ChiffonComparisonBudget;
 	auto* FactoryPosition = Out.OutputPosition;
 	auto* FactoryTangent = Out.OutputTangent;
 	if (bRecord)
 	{
-		State.Recording.SetNum(ChiffonComparisonLength);
+		State.Recording.SetNum(Count);
 		Out.OutputPosition = GraphBuilder.CreateBuffer(FactoryPosition->Desc, TEXT("Chiffon.ComparePosition"));
 		Out.OutputTangent = GraphBuilder.CreateBuffer(FactoryTangent->Desc, TEXT("Chiffon.CompareTangent"));
 	}
-	bPreviewReplay = Step >= ChiffonComparisonLength && State.Recording.IsValidIndex(Slot) &&
+	bPreviewReplay = Step >= Count && State.Recording.IsValidIndex(Slot) &&
 		State.Recording[Slot].Position && State.Recording[Slot].Tangent;
 #endif
 	Out.Morph = FSkeletalMeshDeformerHelpers::GetMorphTargetBufferForReading(Mesh, LODIndex, false);

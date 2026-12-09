@@ -161,7 +161,7 @@ void UChiffonDeformerInstance::OnBonesFinalized()
 {
 	if (!IsInGameThread()) return;
 #if WITH_EDITOR
-	if (ComparisonFrame == GFrameCounter && ComparisonStep >= ChiffonComparisonLength) return;
+	if (ComparisonFrame == GFrameCounter && ComparisonStep >= ComparisonCount) return;
 	if (bValidateEarly) ValidationPoseQpc = FPlatformTime::Cycles64();
 #endif
 	auto* Deformer = SourceDeformer.Get();
@@ -342,6 +342,7 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 		if (ComparisonFrame == GFrameCounter)
 		{
 			Frame.ComparisonStep = ComparisonStep;
+			Frame.ComparisonCount = ComparisonCount;
 			Frame.ComparisonRun = ComparisonRun;
 		}
 		Frame.bCollectPreviewPerformance = bCollectPreviewPerformance;
@@ -354,7 +355,7 @@ void UChiffonDeformerInstance::EnqueueWork(const FEnqueueWorkDesc& InDesc)
 		const float DeltaSeconds = GetUpdateDelta(World);
 		bool bPrepareCpu = ResolveChiffonSolver(Frame.SolverMode, Frame.bUseMorphTargets) == EChiffonSolverMode::CPUAsync;
 #if WITH_EDITOR
-		bPrepareCpu &= Frame.ComparisonStep < ChiffonComparisonLength;
+		bPrepareCpu &= Frame.ComparisonStep < Frame.ComparisonCount;
 #endif
 		if (bPrepareCpu && Component && SimulationInput)
 			PrepareChiffonCpu(CpuContext, *Component, *SimulationInput, Frame, DeltaSeconds, true);

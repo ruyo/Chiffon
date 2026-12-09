@@ -572,8 +572,8 @@ void FChiffonSettingEditor::DrawHud(FCanvas& Canvas, FViewport& InViewport)
 		TArray<FString> Lines;
 		GetPerformanceText().ToString().ParseIntoArrayLines(Lines);
 		for (const FString& Text : Lines) Line(FText::FromString(Text));
-		Y += DrawPerformanceGraph(Canvas, Y + 4.0, Font);
-		Y += DrawComparison(Canvas, Y + 6.0, Font);
+		Y += DrawComparison(Canvas, Y + 4.0, Font);
+		Y += DrawPerformanceGraph(Canvas, Y + 6.0, Font);
 		Y += 8.0;
 	}
 	if (!IsPickingRange() && bPreviewValid && Setting && !Setting->IsFollower() && Preview.Selected.IsValidIndex(HoverVertex))
