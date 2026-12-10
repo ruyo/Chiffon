@@ -20,25 +20,58 @@ Partial selections use vertex indices from the displayed LOD. Choose whole mater
 
 ## Generate cloth swings from bone chains
 
-In the swing list, choose **Add → Generate from Bone Chains...**. The dialog detects weighted accessory branches on the first simulated LOD. The default excludes vertices claimed by enabled swings and requires at least two bones and eight vertices per branch. Set Minimum chain bones to one to include single-bone accessories.
+1. In the swing list, choose **Add → Generate from Bone Chains...**. Accessory branches on the first simulated LOD are detected from the skin weights.
+2. Choose how to group them: by region and connectivity, by parent and material, or by individual chain.
+3. Use **Preview** to highlight a row, then edit its name and check the swings you want.
+4. Choose **Create Swings**. The cloth cards are added after the existing ones.
+5. Preview the motion and save.
 
-Group by region and connectivity, parent and material, or individual chain. Use **Preview** to highlight a row, edit its name and check the swings you want. **Create Swings** appends the selected cloth cards and rebuilds all simulated LODs in one undo step. Each card starts with a skin-weight root pin and a per-piece distance fade scaled to its branch length. Preview its motion before saving.
+By default, vertices claimed by enabled swings are excluded, and only branches with at least two bones and eight vertices are listed. Set Minimum chain bones to one to include single-bone accessories. Each new card starts with a skin-weight root pin and a per-piece distance fade scaled to its branch length. One undo removes the whole generation.
+
+In Python and the MCP ChiffonTools, pick candidates from the result of `detect_bone_chain_candidates` and pass them to `generate_swings_from_bone_chains`. Detect again if the target range changes.
 
 ## Grab cloth in the preview
 
-**Grab Cloth** is on by default. In the **With Cloth** preview, left-drag a movable part of the cloth. The surrounding cloth continues to simulate while you hold it. Release the mouse button to let go.
+1. In Model view, enable **With Cloth**. **Grab Cloth** is on by default.
+2. Left-drag a movable part of the cloth. The surrounding cloth keeps simulating while you hold it.
+3. While holding, scroll up to widen the grab or down to narrow it.
+4. Release the mouse button to let go.
 
-While holding the cloth, scroll up to widen the grab or down to narrow it. The default radius of 0 cm grabs a single point. You can also enter a value in **Radius (cm)**. A hint appears beside the cursor on your first grab in the project. The radius briefly appears there when you scroll.
+The default radius of 0 cm grabs a single point. You can also enter a value in **Radius (cm)**. A hint appears beside the cursor on your first grab in the project. The radius briefly appears there when you scroll.
 
 ## Preview wind
 
-In Model view with With Cloth enabled, turn on **Wind** beside the grab controls. Wind speed rises and falls over a few seconds around the selected speed, initially 3 m/s. Click the rotation icon next to Wind to adjust it. A notch on the horizontal ring marks the front of the mesh (+X), and the cyan arrow points downstream. Left-drag anywhere in the preview to rotate horizontally or tilt up and down. Scroll to change strength. A longer arrow means stronger wind. Release the drag or click the icon again to hide the guides and keep the wind blowing. **One gust** adds a one-second pulse, even when steady wind is off.
+### Wind in the preview
 
-**Character → Overall Wind Multiplier** scales every swing. **Motion → Wind Response** scales the selected swing. The overall multiplier defaults to 1. Wind Response starts at 0.2 for new soft bodies and 1 for cloth. The two values multiply together. Set the overall multiplier to 0 to suppress wind while keeping individual responses. Both multipliers are saved in the asset. Preview speed and direction last for the current editor session.
+1. In Model view with **With Cloth** enabled, turn on **Wind** beside the grab controls. Wind speed rises and falls over a few seconds around the selected speed, initially 3 m/s.
+2. Click the rotation icon next to Wind. A wind arrow and a horizontal ring appear on the model. The notch on the ring marks the front of the mesh (+X), and the cyan arrow points downstream.
+3. Left-drag anywhere in the preview to change the direction. Drag sideways to rotate horizontally, or up and down to tilt. Scroll to change strength. A longer arrow means stronger wind.
+4. Release the drag or click the icon again to hide the guides. The wind keeps blowing.
 
-Place a **Wind Directional Source** in the level. Chiffon automatically samples wind at each mesh. Orient the source arrow downstream and set **Speed** (3 gives 3 m/s). UE blends sources by **Strength** and applies distance falloff within the radius of a point source. Animate **Speed** to vary level wind over time. The overall and per-swing multipliers scale this wind as well.
+**One gust** adds a one-second pulse, even when steady wind is off. Preview speed and direction last for the current editor session.
 
-To override wind for one character, call **Get Mesh Deformer Instance** on the skeletal mesh component, cast to **ChiffonDeformerInstance**, and pass a world-space velocity in m/s to **Set Wind Velocity**. A zero vector keeps that instance in still air. Call **Use Level Wind** on the same instance to resume automatic wind.
+### Wind multipliers
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| Character → Overall Wind Multiplier | 1 | Scales every swing. Set it to 0 to stop wind while keeping each swing's setting |
+| Motion → Wind Response | 1 for cloth, 0.2 for new soft bodies | Scales the selected swing |
+
+The two values multiply together. Both are saved in the asset and also scale level wind.
+
+### Level wind
+
+1. Place a **Wind Directional Source** in the level. Chiffon samples wind at each mesh automatically.
+2. Point the source arrow downstream and set **Speed**. A Speed of 3 gives 3 m/s.
+3. Animate **Speed** to vary the wind over time.
+
+UE blends sources by **Strength** and applies distance falloff within the radius of a point source.
+
+### Override wind for one character
+
+1. Call **Get Mesh Deformer Instance** on the skeletal mesh component and cast it to **ChiffonDeformerInstance**.
+2. Pass a world-space velocity in m/s to **Set Wind Velocity**. A zero vector keeps that character in still air.
+3. To return to level wind, call **Use Level Wind** on the same instance.
 
 ## Mask
 
@@ -78,26 +111,50 @@ Build it by stacking layers such as height, distance from bones, and hand painti
 
 ## Arms, chest and thick garments
 
-1. Set the swing mode to **Soft Body**. For an upper arm, select the skin material and upper-arm bone. Use **Use Capsule Region** to fit a radius and axis along the limb. Check the selection overlay to exclude the sleeve.
-2. For a chest without dedicated bones, Ctrl-click the skin in the selection view to place an ellipsoid. Adjust its radii, then use **Create mirrored region** with the model's left/right axis to create the other side. Edit bone filters and pin masks independently.
-3. **Soft Body Depth** sets the inward thickness in centimetres. The cooker shortens columns where curvature requires it. For folded chest surfaces, set **Backing Direction** toward the rib cage. Inspect the result with **Show cooked volume in selection view**. Pin boundaries such as the shoulder and elbow. A skirt uses the same inward layers along the selected fabric.
-4. Adjust **Soft Body Softness**, **Volume Preservation** and damping. Enable the press sphere, drag in model view, resize it with the mouse wheel and release to check recovery.
-5. To have the body push a shirt, select the body as a collision partner on the shirt. Enable **Two-way contact** for arm/chest interaction or to let a taut shirt push back on skin. Selecting **CPU Async** on a deformer with active soft bodies runs the simulation in **GPU Normal**.
+Set the swing **Mode** to **Soft Body** to build thickness inward from the skin and jiggle it while preserving volume.
+
+### Range and thickness
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| Limit to Region | Off | Only vertices inside an ellipsoid are used. Ctrl-click the skin in the selection view to place its center |
+| Use Capsule Region | Off | Uses a capsule instead of an ellipsoid. Suited to arms |
+| Soft Body Depth | 2 cm | Thickness taken inward from the skin |
+| Backing Direction | 0 | Direction of the thickness. 0 follows the surface normal. For a wrinkled chest, point it toward the rib cage |
+
+For an upper arm, select the skin material and upper-arm bone, and check the selection overlay to exclude the sleeve. **Create mirrored region** creates the region on the other side. **Show cooked volume in selection view** shows the shape of the thickness. Pin boundaries such as the shoulder and elbow to the bones with the pin mask.
+
+### Motion
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| Soft Body Softness | 0.5 | 0 is firm like muscle, 1 is very soft |
+| Volume Preservation | 0.9 | Higher keeps more volume when pressed |
+| Soft Body Cohesion | 0.4 | Higher removes small surface ripples |
+
+Enable the press sphere to push the surface by dragging in the model view.
+
+### Contact with clothes
+
+1. Under the garment's **Collide With Groups**, select the body's soft body. The body then pushes the garment.
+2. To let the garment push back on the body, turn on **Two-way contact** below it.
+
+A deformer with soft bodies runs in **GPU Normal** even when **CPU Async** is selected.
 
 ### Swing a whole region with a virtual jiggle bone
 
-Enable **Whole-Body Swing** in the **Motion** tab of a **Soft Body** card. One spring per card follows the center of its movable vertices. The region lags as the character accelerates and settles after a stop. Vertices with a zero pin mask stay on the skin. More freely moving vertices receive more of the shared offset.
+Swings the whole region with one virtual bone. The region lags as the character starts moving and settles after a stop. Vertices with a zero pin mask do not move.
 
-| Setting | Default | Adjustment |
+| Setting | Default | Effect |
 | --- | ---: | --- |
-| Whole-Body Swing | Off | Adds motion to the whole card. Use separate cards for independent left and right motion |
-| Swing Strength | 1 | Fraction of the shared offset to apply (0–1). A change from 0 to 1 takes about 0.25 seconds |
-| Swing Frequency | 2.5 Hz | Lower values produce slower, wider swings. Higher values follow the pose sooner (0.2–10 Hz) |
-| Swing Damping | 0.2 | Damping ratio of the virtual spring (0–1). Raise it to reduce oscillation after a stop |
-| Swing Limit (cm) | 4 cm | Maximum virtual spring displacement. The visible surface also receives local soft body deformation |
-| Deformation Feedback | 0 | Fraction of the average deformation fed back into the spring (0–1). At 0, character motion drives the spring |
+| Whole-Body Swing | Off | Swings the whole region |
+| Swing Strength | 1 | Strength of the swing (0–1) |
+| Swing Frequency | 2.5 Hz | Lower is slower and wider; higher follows sooner |
+| Swing Damping | 0.2 | Higher shortens the oscillation after a stop |
+| Swing Limit (cm) | 4 cm | Maximum swing distance |
+| Deformation Feedback | 0 | How much of the pressed deformation feeds back into the swing |
 
-Include disconnected surfaces in one card to give both the same translation. Their seam can still open as the surfaces deform locally. For a dressed character, check the garment’s **Follow** setup. Compare the same jog and stop with the switch on and off, watching the skin, garment, pinned edge and settling motion. If the surface folds during a sudden stop, reduce **Swing Strength** or **Swing Limit (cm)** and repeat the same motion.
+If the surface folds during a sudden stop, lower **Swing Strength** or **Swing Limit (cm)**.
 
 ## Solver (whole character)
 
