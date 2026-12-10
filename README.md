@@ -35,7 +35,7 @@ https://github.com/ruyo/Chiffon と https://github.com/ruyo/VRM4U 導入して�
 
 ## 導入方法
 
-1. UnrealEngine5.8以降（5.8で確認）をインストールする
+1. Unreal Engine 5.8.4 または 5.9.0 をインストールする。Win64 のビルド済み版は [Releases](https://github.com/ruyo/Chiffon/releases) からエンジンに合う ZIP を選び、展開した `Chiffon` フォルダをプロジェクトの `Plugins` に配置する
 2. AIエージェントに依頼して、対象プロジェクトに導入してもらう
 
 ```

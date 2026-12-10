@@ -13,7 +13,12 @@ public class Chiffon : ModuleRules
 			AddEngineThirdPartyPrivateStaticDependencies(Target, "DX12");
 			string Generator = Path.Combine(ModuleDirectory, "BuildQueueShaders.py");
 			string Shaders = Path.Combine(PluginDirectory, "Shaders", "Private");
+#if UE_5_9_OR_LATER
+			string Python = EnginePythonLocation.GetHostInterpreter()?.FullName
+				?? throw new BuildException("Chiffon requires the engine Python interpreter to compile queue shaders.");
+#else
 			string Python = Path.Combine(EngineDirectory, "Binaries", "ThirdParty", "Python3", "Win64", "python.exe");
+#endif
 			string Dxc = Path.Combine(Target.WindowsPlatform.WindowsSdkDir!, "bin", Target.WindowsPlatform.WindowsSdkVersion!, "x64", "dxc.exe");
 			ExternalDependencies.Add(Generator);
 			ExternalDependencies.Add(Path.Combine(ModuleDirectory, "Private", "ChiffonSimulationPasses.h"));

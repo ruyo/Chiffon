@@ -35,7 +35,7 @@ Install https://github.com/ruyo/Chiffon and https://github.com/ruyo/VRM4U, impor
 
 ## Installation
 
-1. Install UnrealEngine 5.8 or later (tested with 5.8)
+1. Install Unreal Engine 5.8.4 or 5.9.0. For a prebuilt Win64 installation, download the ZIP for your engine version from [Releases](https://github.com/ruyo/Chiffon/releases) and place the extracted `Chiffon` folder in your project’s `Plugins` directory.
 2. Ask an AI agent to install Chiffon in your project
 
 ```
