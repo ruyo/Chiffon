@@ -98,15 +98,17 @@ void FChiffonSettingEditor::Init(EToolkitMode::Type Mode, const TSharedPtr<ITool
 	PropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(this, &FChiffonSettingEditor::OnObjectPropertyChanged);
 	RebuildPreviewCache();
 
-	const TSharedRef<FTabManager::FLayout> Layout = FTabManager::NewLayout(TEXT("ChiffonEditor_Layout_v2_2"))
+	const TSharedRef<FTabManager::FLayout> Layout = FTabManager::NewLayout(TEXT("ChiffonEditor_Layout_v2_3"))
 		->AddArea(FTabManager::NewPrimaryArea()->SetOrientation(Orient_Horizontal)
 			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.245f)->SetHideTabWell(true)->AddTab(SwingsTabId, ETabState::OpenedTab))
 			->Split(FTabManager::NewSplitter()->SetOrientation(Orient_Vertical)->SetSizeCoefficient(0.48f)
 				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.64f)->SetHideTabWell(true)->AddTab(ViewportTabId, ETabState::OpenedTab))
 				->Split(FTabManager::NewStack()->SetSizeCoefficient(0.36f)
-					->AddTab(ControlsTabId, ETabState::OpenedTab)->AddTab(MorphTabId, ETabState::OpenedTab)
-					->SetForegroundTab(ControlsTabId)))
-			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.275f)->SetHideTabWell(true)->AddTab(InspectorTabId, ETabState::OpenedTab)));
+					->AddTab(ControlsTabId, ETabState::OpenedTab)))
+			->Split(FTabManager::NewStack()->SetSizeCoefficient(0.275f)
+				->AddTab(InspectorTabId, ETabState::OpenedTab)
+				->AddTab(MorphTabId, ETabState::OpenedTab)
+				->SetForegroundTab(InspectorTabId)));
 	InitAssetEditor(Mode, InToolkitHost, TEXT("ChiffonEditorApp"), Layout, true, true, Deformer);
 }
 
