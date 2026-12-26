@@ -1,4 +1,5 @@
 #include "ChiffonCooker.h"
+#include "ChiffonProxy.h"
 #include "ChiffonSetting.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -180,6 +181,59 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("Remesh: %d -> %d particles (collapse %d), rest error %.6f cm"), All, Remeshed.Particles.Num(), Collapsed.Particles.Num(), WorstRest));
 	}
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSurfaceBindingTest, "Chiffon.Cook.ProxySurfaceBinding",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonSurfaceBindingTest::RunTest(const FString& Parameters)
+{
+	// A single folded strip. Its two layers nearly touch in space, but the only
+	// path between them goes through a pinned row. Each side has a mask ramp.
+	constexpr int32 Width = 11, Fold = 18;
+	FChiffonCookedData Data;
+	for (int32 Y = 0; Y <= 2 * Fold; ++Y)
+	{
+		for (int32 X = 0; X < Width; ++X)
+		{
+			const int32 V = Data.Particles.Num();
+			FChiffonParticle& P = Data.Particles.AddDefaulted_GetRef();
+			P.Group = 0;
+			P.RenderVertex = V;
+			P.Position = FVector3f(X, FMath::Abs(Y - Fold), Y > Fold ? 0.01f : 0.f);
+			P.Mask = Y == Fold ? 0.f : 0.2f + 0.04f * FMath::Abs(Y - Fold);
+			Data.RenderToParticle.Add(V);
+			if (X == 0 || Y == 0) continue;
+			Data.Triangles.Emplace(V - Width - 1, V - Width, V - 1);
+			Data.Triangles.Emplace(V - Width, V, V - 1);
+		}
+	}
+	UChiffonSetting* Setting = NewObject<UChiffonSetting>();
+	Setting->SimulationReductionPercent = 80.f;
+	Setting->SimulationMaskTolerancePercent = 0.f;
+	const auto Original = Data.Particles;
+	FString Error;
+	if (!TestTrue(TEXT("Folded strip reduces"), BuildChiffonProxy(Data, {Setting}, Error))) return false;
+	if (!TestTrue(TEXT("Surface weights generated"), Data.RenderBindingWeights.Num() == Original.Num())) return false;
+	int32 Mixed = 0;
+	for (int32 V = 0; V < Original.Num(); ++V)
+	{
+		const auto& Owner = Data.Particles[Data.RenderToParticle[V]];
+		TestTrue(TEXT("Repeated collapses respect the mask tolerance"), FMath::Abs(Owner.Mask - Original[V].Mask) <= 0.05f);
+		const FVector4f W = Data.RenderBindingWeights[V];
+		TestTrue(TEXT("Translation preserved"), FMath::IsNearlyEqual(W.X + W.Y + W.Z, 1.f, 1.e-5f));
+		if (W.Y > 0) ++Mixed;
+		for (int32 K = 0; K < 3; ++K)
+		{
+			if (W[K] <= 0) continue;
+			const int32 Source = Data.Particles[Data.RenderBindingParticles[V][K]].RenderVertex;
+			if (V / Width == Fold || Owner.RenderVertex == V)
+				TestEqual(TEXT("Pinned and retained vertices follow themselves"), Source, V);
+			else
+				TestTrue(TEXT("No binding jumps across the pinned fold"), (Source / Width - Fold) * (V / Width - Fold) > 0);
+		}
+	}
+	TestTrue(TEXT("Removed vertices interpolate multiple surface neighbors"), Mixed > 0);
 	return true;
 }
 

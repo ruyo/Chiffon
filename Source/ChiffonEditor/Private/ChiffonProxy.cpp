@@ -12,17 +12,153 @@ namespace
 /** Why an edge was not collapsed in a round. Only the first failing check is counted. */
 enum class EProxyBlock : uint8
 {
-	Pinned, PinnedFront, Tether, Stitch, Boundary, OpenEdgeJoint, Corner, NonManifold, Neighbor, CrossGroup, Mask, Target, Link, Flip, Duplicate, Count
+	Pinned, PinnedFront, Tether, Stitch, Boundary, OpenEdgeJoint, Corner, NonManifold, Neighbor, CrossGroup, Mask, Extent, Target, Link, Flip, Duplicate, Count
 };
 const TCHAR* const ProxyBlockNames[] = {
 	TEXT("pinned"), TEXT("pinnedFront"), TEXT("tether"), TEXT("stitch"), TEXT("boundary"), TEXT("openEdgeJoint"), TEXT("corner"), TEXT("nonManifold"),
-	TEXT("neighbor"), TEXT("crossGroup"), TEXT("mask"), TEXT("target"), TEXT("link"), TEXT("flip"),
+	TEXT("neighbor"), TEXT("crossGroup"), TEXT("mask"), TEXT("extent"), TEXT("target"), TEXT("link"), TEXT("flip"),
 	TEXT("duplicate")
 };
 static_assert(UE_ARRAY_COUNT(ProxyBlockNames) == int32(EProxyBlock::Count), "Name every proxy block reason");
 enum class EProxyLock : uint8 { None, Pinned, Tether, Stitch };
 
-struct FProxyEdge { int32 A=0, B=0; TArray<int32> Faces; };
+struct FProxyEdge
+{
+	int32 A = 0, B = 0;
+	TArray<int32> Faces;
+	float Cost = 0;
+};
+
+// Bounds include every original vertex absorbed by a survivor, across all rounds.
+struct FCollapseBounds
+{
+	FVector3f Low, High;
+	float MinMask, MaxMask;
+
+	FCollapseBounds Merge(const FCollapseBounds& Other) const
+	{
+		return {Low.ComponentMin(Other.Low), High.ComponentMax(Other.High),
+			FMath::Min(MinMask, Other.MinMask), FMath::Max(MaxMask, Other.MaxMask)};
+	}
+
+	float RadiusSquared(const FVector3f& Center) const
+	{
+		return (High - Center).ComponentMax(Center - Low).SizeSquared();
+	}
+};
+
+struct FSurfaceStep
+{
+	float Distance;
+	int32 Vertex, Source;
+
+	bool operator<(const FSurfaceStep& Other) const
+	{
+		if (Distance != Other.Distance) return Distance < Other.Distance;
+		if (Source != Other.Source) return Source < Other.Source;
+		return Vertex < Other.Vertex;
+	}
+};
+
+// A single multi-source search over the original surface. Stitches, adjacent sheets
+// and the opposite side of a pin boundary must not provide shortcuts.
+void BindAlongSurface(const TArray<FChiffonParticle>& Original, const TArray<FIntVector>& Faces,
+	const TArray<int32>& Remap, const TArray<FChiffonParticle>& Reduced, const TArray<int32>& OriginalIndex,
+	const TArray<bool>& UseSurface,
+	TArray<FIntVector>& Bindings, TArray<FVector3f>& Weights)
+{
+	struct FNeighborhood
+	{
+		int32 Num = 0;
+		int32 Sources[4];
+		float Distances[4];
+	};
+	TArray<TArray<int32>> Neighbors;
+	Neighbors.SetNum(Original.Num());
+	for (const FIntVector& T : Faces)
+	{
+		for (int32 K = 0; K < 3; ++K)
+		{
+			const int32 A = T[K], B = T[(K + 1) % 3];
+			if (!UseSurface[Original[A].Group] || Original[A].Group != Original[B].Group ||
+				Original[A].Mask <= 0 || Original[B].Mask <= 0) continue;
+			Neighbors[A].AddUnique(B);
+			Neighbors[B].AddUnique(A);
+		}
+	}
+	TArray<FNeighborhood> Nearby;
+	Nearby.SetNum(Original.Num());
+	TArray<FSurfaceStep> Queue;
+	for (int32 P = 0; P < Reduced.Num(); ++P)
+	{
+		const auto& Particle = Reduced[P];
+		if (UseSurface[Particle.Group] && Particle.Mask > 0)
+			Queue.HeapPush(FSurfaceStep{0, OriginalIndex[P], P});
+	}
+	while (!Queue.IsEmpty())
+	{
+		FSurfaceStep S;
+		Queue.HeapPop(S, EAllowShrinking::No);
+		FNeighborhood& N = Nearby[S.Vertex];
+		if (N.Num == 4) continue;
+		bool bSeen = false;
+		for (int32 K = 0; K < N.Num; ++K) bSeen |= N.Sources[K] == S.Source;
+		if (bSeen) continue;
+		N.Sources[N.Num] = S.Source;
+		N.Distances[N.Num++] = S.Distance;
+		const auto& A = Original[S.Vertex];
+		for (int32 V : Neighbors[S.Vertex])
+		{
+			if (Nearby[V].Num == 4) continue;
+			const auto& B = Original[V];
+			const float Cost = FVector3f::Distance(A.Position, B.Position) * (1.f + 2.f * FMath::Abs(A.Mask - B.Mask));
+			Queue.HeapPush(FSurfaceStep{S.Distance + Cost, V, S.Source});
+		}
+	}
+	for (int32 I = 0; I < Original.Num(); ++I)
+	{
+		const FNeighborhood& N = Nearby[I];
+		if (N.Num < 2 || OriginalIndex[Remap[I]] == I) continue;
+		// Compact inverse-distance interpolation. A source fading out of the
+		// three GPU slots approaches zero weight at the fourth source's distance.
+		const float Cutoff = N.Num == 4 ? N.Distances[3] : FLT_MAX;
+		FVector3f W = FVector3f::ZeroVector;
+		FIntVector B(N.Sources[0]);
+		for (int32 K = 0; K < FMath::Min(N.Num, 3); ++K)
+		{
+			B[K] = N.Sources[K];
+			const float D = N.Distances[K];
+			const float Falloff = Cutoff > 0 ? 1.f - D / Cutoff : 0;
+			W[K] = Falloff / FMath::Max(D, 1.e-6f);
+		}
+		const float Sum = W.X + W.Y + W.Z;
+		Bindings[I] = B;
+		Weights[I] = Sum > 0 ? W / Sum : FVector3f(1, 0, 0);
+	}
+	// Relax the weights along short surface edges, with the retained particles
+	// as fixed boundary values. Project onto the existing three slots each pass.
+	TArray<FVector3f> Next = Weights;
+	constexpr int32 RelaxationPasses = 8;
+	for (int32 Pass = 0; Pass < RelaxationPasses; ++Pass)
+	{
+		for (int32 I = 0; I < Original.Num(); ++I)
+		{
+			if (Nearby[I].Num < 2 || OriginalIndex[Remap[I]] == I) continue;
+			FVector3f Sum = FVector3f::ZeroVector;
+			for (int32 J : Neighbors[I])
+			{
+				const float D = FVector3f::Distance(Original[I].Position, Original[J].Position);
+				const float Weight = 1.f / FMath::Max(D, 1.e-6f);
+				for (int32 A = 0; A < FMath::Min(3, Nearby[I].Num); ++A)
+					for (int32 B = 0; B < 3; ++B)
+						if (Bindings[I][A] == Bindings[J][B]) Sum[A] += Weight * Weights[J][B];
+			}
+			const float Total = Sum.X + Sum.Y + Sum.Z;
+			Next[I] = Total > 0 ? 0.5f * (Weights[I] + Sum / Total) : Weights[I];
+		}
+		Swap(Next, Weights);
+	}
+}
 }
 
 bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>& Settings, FString& Error)
@@ -43,6 +179,35 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 		Enabled |= Remaining[Group] > Targets[Group];
 	}
 	if (!Enabled || Count<4) return true;
+	TArray<bool> UseSurface;
+	TArray<float> Spacing;
+	TArray<int32> Samples;
+	Spacing.Init(0, Settings.Num());
+	Samples.Init(0, Settings.Num());
+	for (int32 G = 0; G < Settings.Num(); ++G)
+	{
+		const UChiffonSetting* S = Settings[G];
+		UseSurface.Add(S && S->CollapsesMesh() && S->Mode == EChiffonCardMode::Simulate && Targets[G] < Remaining[G]);
+	}
+	for (const FIntVector& T : Data.Triangles)
+	{
+		const int32 G = Data.Particles[T.X].Group;
+		for (int32 K = 0; K < 3; ++K)
+		{
+			Spacing[G] += FVector3f::Distance(Data.Particles[T[K]].Position, Data.Particles[T[(K + 1) % 3]].Position);
+			++Samples[G];
+		}
+	}
+	for (int32 G = 0; G < Settings.Num(); ++G)
+	{
+		if (!UseSurface[G]) continue;
+		// Surface sample spacing scales with the square root of the area per sample.
+		// Cap the scale at 4 even when the user asks for 100% reduction.
+		Spacing[G] /= FMath::Max(1, Samples[G]);
+		Spacing[G] *= FMath::Sqrt(FMath::Min(16.f, float(Remaining[G]) / Targets[G]));
+	}
+	TArray<FCollapseBounds> Bounds;
+	for (const auto& P : Data.Particles) Bounds.Add({P.Position, P.Position, P.Mask, P.Mask});
 	const auto Original=Data.Particles;
 	const auto OriginalMap=Data.RenderToParticle;
 	const auto OriginalDistances=Data.Distances;
@@ -115,13 +280,26 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			if (E.Faces.Num()==1) { OpenNeighbors[E.A].Add(E.B); OpenNeighbors[E.B].Add(E.A); }
 			else { Junction[E.A]=true; Junction[E.B]=true; }
 		}
-		TArray<uint64> Order; Edges.GetKeys(Order);
-		Order.Sort([&](uint64 L,uint64 R)
+		for (auto& Pair : Edges)
 		{
-			const auto& A=Edges[L]; const auto& B=Edges[R];
-			const float DL=FVector3f::DistSquared(Original[A.A].Position,Original[A.B].Position);
-			const float DR=FVector3f::DistSquared(Original[B.A].Position,Original[B.B].Position);
-			return DL==DR ? L<R : DL<DR;
+			FProxyEdge& E = Pair.Value;
+			const int32 G = Original[E.A].Group;
+			E.Cost = FVector3f::DistSquared(Original[E.A].Position, Original[E.B].Position);
+			if (!UseSurface[G]) continue;
+			const FCollapseBounds Both = Bounds[E.A].Merge(Bounds[E.B]);
+			const float RadiusA = Both.RadiusSquared(Original[E.A].Position);
+			const float RadiusB = Both.RadiusSquared(Original[E.B].Position);
+			if (RadiusB < RadiusA) Swap(E.A, E.B);
+			// A full mask transition costs as much as travelling two sample spacings.
+			const float MaskError = Spacing[G] * (Both.MaxMask - Both.MinMask);
+			E.Cost += FMath::Min(RadiusA, RadiusB) + 4.f * MaskError * MaskError;
+		}
+		TArray<uint64> Order;
+		Edges.GetKeys(Order);
+		Order.Sort([&](uint64 L, uint64 R)
+		{
+			const float DL = Edges[L].Cost, DR = Edges[R].Cost;
+			return DL == DR ? L < R : DL < DR;
 		});
 		TSet<int32> Touched; int32 Collapsed=0;
 		for (uint64 OrderKey:Order)
@@ -170,6 +348,13 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			const float MaskPercent = FMath::IsFinite(Setting->SimulationMaskTolerancePercent) ? FMath::Clamp(Setting->SimulationMaskTolerancePercent, 0.f, 100.f) : 0.f;
 			const float MaskTolerance = FMath::Lerp(0.05f, 1.0f, MaskPercent / 100.f);
 			if (FMath::Abs(Original[A].Mask - Original[B].Mask) > MaskTolerance) { Block(Group, EProxyBlock::Mask); continue; }
+			const FCollapseBounds Both = Bounds[A].Merge(Bounds[B]);
+			if (UseSurface[Group])
+			{
+				if (Both.MaxMask - Both.MinMask > MaskTolerance) { Block(Group, EProxyBlock::Mask); continue; }
+				const float Limit = 2.f * Spacing[Group];
+				if (Both.RadiusSquared(Original[A].Position) > Limit * Limit) { Block(Group, EProxyBlock::Extent); continue; }
+			}
 			if (Remaining[Group] <= Targets[Group]) { Block(Group, EProxyBlock::Target); continue; }
 			// Link condition: only the opposite corners of the edge's faces (two inside, one on an open edge) may be shared neighbors.
 			int32 Shared=0; for (int32 V:Neighbors[A]) Shared+=Neighbors[B].Contains(V)?1:0;
@@ -190,6 +375,7 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 				if (NewN.SizeSquared()<SMALL_NUMBER || FVector3f::DotProduct(OldN,NewN)<0.5f*OldN.Size()*NewN.Size()) { Safe=false; break; }
 			}
 			if (!Safe) { Block(Group, bDuplicate ? EProxyBlock::Duplicate : EProxyBlock::Flip); continue; }
+			Bounds[A] = Both;
 			Parent[B]=A;
 			Touched.Add(A); Touched.Add(B); for (int32 V:Neighbors[A]) Touched.Add(V); for (int32 V:Neighbors[B]) Touched.Add(V);
 			--Remaining[Group];
@@ -245,14 +431,25 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	}
 	TArray<int32> Remap; Remap.Init(INDEX_NONE,Count);
 	TArray<FChiffonParticle> Particles;
-	for (int32 I=0; I<Count; ++I) if (Root(Parent,I)==I) { Remap[I]=Particles.Add(Original[I]); }
+	TArray<int32> OriginalIndex;
+	for (int32 I = 0; I < Count; ++I)
+	{
+		if (Root(Parent, I) != I) continue;
+		Remap[I] = Particles.Add(Original[I]);
+		OriginalIndex.Add(I);
+	}
 	if (Particles.Num()==Count) return true;
 	for (int32 I=0; I<Count; ++I) Remap[I]=Remap[Root(Parent,I)];
 	for (auto& P:Particles) if (P.TetherAnchor!=INDEX_NONE) P.TetherAnchor=Remap[P.TetherAnchor];
 	for (auto& T:Triangles) for (int32 K=0; K<3; ++K) T[K]=Remap[T[K]];
-	// A removed particle follows the closest remaining triangle of its own piece.
+	// Keep the original nearest-triangle fallback for non-collapse modes.
 	TMap<int32,TArray<int32>> PieceTriangles;
-	for (int32 F=0; F<Triangles.Num(); ++F) PieceTriangles.FindOrAdd(Root(Component,OriginalMap[Particles[Triangles[F].X].RenderVertex])).Add(F);
+	for (int32 F = 0; F < Triangles.Num(); ++F)
+	{
+		const auto& First = Particles[Triangles[F].X];
+		if (!UseSurface[First.Group])
+			PieceTriangles.FindOrAdd(Root(Component, OriginalMap[First.RenderVertex])).Add(F);
+	}
 	TMap<int32,TUniquePtr<FTriangleTree>> Trees;
 	for (auto& Pair:PieceTriangles) Trees.Add(Pair.Key,MakeUnique<FTriangleTree>(Particles,Triangles,MoveTemp(Pair.Value)));
 	TArray<FIntVector> Bindings; Bindings.SetNum(Count);
@@ -260,12 +457,14 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	for (int32 I=0; I<Count; ++I)
 	{
 		const int32 P=Remap[I]; Bindings[I]=FIntVector(P,P,P); Weights[I]=FVector3f(1,0,0);
-		if (Root(Parent,I)==I) continue;
+		if (Root(Parent,I)==I || UseSurface[Original[I].Group]) continue;
 		const TUniquePtr<FTriangleTree>* Tree=Trees.Find(Root(Component,I));
 		FVector3f W=FVector3f::ZeroVector;
 		const int32 Nearest=Tree ? (*Tree)->Nearest(Original[I].Position,W) : INDEX_NONE;
 		if (Nearest!=INDEX_NONE) { Bindings[I]=Triangles[Nearest]; Weights[I]=W; }
 	}
+	if (UseSurface.Contains(true))
+		BindAlongSurface(Original, Data.Triangles, Remap, Particles, OriginalIndex, UseSurface, Bindings, Weights);
 	Data.RenderNormalGroups=OriginalMap;
 	Data.RenderBindingParticles.SetNum(OriginalMap.Num()); Data.RenderBindingWeights.SetNum(OriginalMap.Num());
 	for (int32 V=0; V<OriginalMap.Num(); ++V)
