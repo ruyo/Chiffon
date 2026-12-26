@@ -121,6 +121,8 @@ Build it by stacking layers such as height, distance from bones, and hand painti
 | Method | Collapse Edges | Choose Collapse Edges or Remesh |
 | Simulation Reduction | 25 % | Target share of simulated vertices to remove |
 
+For **Simulate** swings, **Collapse Edges** keeps every particle whose pin mask is strictly between 0 and 1. This lets neighboring vertices move independently through the transition from pinned to free. A wide transition can prevent the mesh from reaching the target reduction. Mask Difference Tolerance applies to Remesh and Soft Body and is hidden for Simulate with Collapse Edges.
+
 The existing pin mask scales movement inertia, rotation inertia, steady wind and Stylized Wind. A value of 0 pins the particle, 0.5 halves the inertial shift, resisted angle and wind acceleration, and 1 gives full response. Gravity and damping stay unchanged.
 
 ## Skin collision mesh reduction

@@ -108,13 +108,13 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Protected gradient cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Full, Error));
 		Setting->SimulationMaskTolerancePercent = 100;
 		TestTrue(TEXT("Relaxed gradient cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Reduced, Error));
-		TestTrue(TEXT("Relaxing mask tolerance reduces gradient mesh further"), Reduced.Particles.Num() < Full.Particles.Num());
+		TestEqual(TEXT("An all-gradient sheet keeps every particle"), Reduced.Particles.Num(), Mesh.Vertices.Num());
+		TestEqual(TEXT("Mask tolerance cannot remove fade hinges"), Reduced.Bends.Num(), Full.Bends.Num());
 		TestTrue(TEXT("Relaxed topology validates"), FChiffonCooker::Validate(Reduced, Error));
 		for (int32 V = 0; V < Mesh.Vertices.Num(); ++V)
 		{
 			const FVector3f Position = Mesh.Vertices[V].Position;
-			if (Position.X == 0 || Position.X == (Side - 1) * .5f || Position.Z == 0 || Position.Z == (Side - 1) * .5f)
-				TestTrue(TEXT("Relaxation retains pins and boundaries"), Reduced.Particles[Reduced.RenderToParticle[V]].Position.Equals(Position, 1.e-6f));
+			TestTrue(TEXT("Every fade sample retains its location"), Reduced.Particles[Reduced.RenderToParticle[V]].Position.Equals(Position, 1.e-6f));
 		}
 		Setting->SimulationMaskTolerancePercent = 0;
 		TestTrue(TEXT("Restored protection cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Again, Error));
@@ -201,7 +201,7 @@ bool FChiffonSurfaceBindingTest::RunTest(const FString& Parameters)
 			P.Group = 0;
 			P.RenderVertex = V;
 			P.Position = FVector3f(X, FMath::Abs(Y - Fold), Y > Fold ? 0.01f : 0.f);
-			P.Mask = Y == Fold ? 0.f : 0.2f + 0.04f * FMath::Abs(Y - Fold);
+			P.Mask = FMath::Min(1.f, 0.2f * FMath::Abs(Y - Fold));
 			Data.RenderToParticle.Add(V);
 			if (X == 0 || Y == 0) continue;
 			Data.Triangles.Emplace(V - Width - 1, V - Width, V - 1);
@@ -210,7 +210,7 @@ bool FChiffonSurfaceBindingTest::RunTest(const FString& Parameters)
 	}
 	UChiffonSetting* Setting = NewObject<UChiffonSetting>();
 	Setting->SimulationReductionPercent = 80.f;
-	Setting->SimulationMaskTolerancePercent = 0.f;
+	Setting->SimulationMaskTolerancePercent = 100.f;
 	const auto Original = Data.Particles;
 	FString Error;
 	if (!TestTrue(TEXT("Folded strip reduces"), BuildChiffonProxy(Data, {Setting}, Error))) return false;
@@ -219,7 +219,9 @@ bool FChiffonSurfaceBindingTest::RunTest(const FString& Parameters)
 	for (int32 V = 0; V < Original.Num(); ++V)
 	{
 		const auto& Owner = Data.Particles[Data.RenderToParticle[V]];
-		TestTrue(TEXT("Repeated collapses respect the mask tolerance"), FMath::Abs(Owner.Mask - Original[V].Mask) <= 0.05f);
+		TestEqual(TEXT("Collapse never crosses a pin fade"), Owner.Mask, Original[V].Mask);
+		if (Original[V].Mask > 0.f && Original[V].Mask < 1.f)
+			TestEqual(TEXT("Partial pins remain independent"), Owner.RenderVertex, V);
 		const FVector4f W = Data.RenderBindingWeights[V];
 		TestTrue(TEXT("Translation preserved"), FMath::IsNearlyEqual(W.X + W.Y + W.Z, 1.f, 1.e-5f));
 		if (W.Y > 0) ++Mixed;
@@ -234,6 +236,13 @@ bool FChiffonSurfaceBindingTest::RunTest(const FString& Parameters)
 		}
 	}
 	TestTrue(TEXT("Removed vertices interpolate multiple surface neighbors"), Mixed > 0);
+	// A continuous strip of triangles inside the fade must still carry its hinges.
+	const int32 Center = (Fold + 2) * Width + Width / 2;
+	const int32 A = Data.RenderToParticle[Center], B = Data.RenderToParticle[Center + Width];
+	bool bFoundHinge = false;
+	for (const auto& Hinge : Data.Bends)
+		bFoundHinge |= (Hinge.A == A && Hinge.B == B) || (Hinge.A == B && Hinge.B == A);
+	TestTrue(TEXT("Interior fade edge retains its bend constraint"), bFoundHinge);
 	return true;
 }
 

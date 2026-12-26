@@ -248,17 +248,25 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		const TAttribute<EVisibility> NotFollower = TAttribute<EVisibility>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->IsFollower() ? EVisibility::Collapsed : EVisibility::Visible; });
 		Reduction.HeaderProperty(Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableReduction))).Visibility(NotFollower);
 		const TAttribute<bool> ReductionOn = TAttribute<bool>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->bEnableReduction; });
-		// Remesh also collapses first, and keeps that result for the pieces it cannot rebuild, so all rows apply to both.
+		// Simulate + Collapse Edges protects every pin fade regardless of mask tolerance.
+		const FName MaskTolerance = GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationMaskTolerancePercent);
+		const auto ShowTolerance = TAttribute<EVisibility>::CreateLambda([Setting]()
+		{
+			return Setting.IsValid() && !Setting->IsFollower() &&
+				(Setting->Mode != EChiffonCardMode::Simulate || Setting->ReductionMethod != EChiffonReductionMethod::Collapse)
+				? EVisibility::Visible : EVisibility::Collapsed;
+		});
 		const FName Rows[] = {
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, ReductionMethod),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationReductionPercent),
-			GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationMaskTolerancePercent),
+			MaskTolerance,
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReduceStitchedVertices),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReducePinnedVertices),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, bReduceOpenEdges),
 			GET_MEMBER_NAME_CHECKED(UChiffonSetting, OpenEdgeMaxTurnAngle),
 		};
-		for (const FName Row : Rows) Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn).Visibility(NotFollower);
+		for (const FName Row : Rows)
+			Reduction.AddPropertyRow(Layout.GetProperty(Row)).IsEnabled(ReductionOn).Visibility(Row == MaskTolerance ? ShowTolerance : NotFollower);
 	}
 
 	// Advanced: stretch limits and the per-swing iteration counts (the Solver's Quality sets the defaults).

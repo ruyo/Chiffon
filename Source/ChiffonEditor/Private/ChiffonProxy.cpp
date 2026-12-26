@@ -12,15 +12,15 @@ namespace
 /** Why an edge was not collapsed in a round. Only the first failing check is counted. */
 enum class EProxyBlock : uint8
 {
-	Pinned, PinnedFront, Tether, Stitch, Boundary, OpenEdgeJoint, Corner, NonManifold, Neighbor, CrossGroup, Mask, Extent, Target, Link, Flip, Duplicate, Count
+	Pinned, PinnedFront, PinFade, Tether, Stitch, Boundary, OpenEdgeJoint, Corner, NonManifold, Neighbor, CrossGroup, Mask, Extent, Target, Link, Flip, Duplicate, Count
 };
 const TCHAR* const ProxyBlockNames[] = {
-	TEXT("pinned"), TEXT("pinnedFront"), TEXT("tether"), TEXT("stitch"), TEXT("boundary"), TEXT("openEdgeJoint"), TEXT("corner"), TEXT("nonManifold"),
+	TEXT("pinned"), TEXT("pinnedFront"), TEXT("pinFade"), TEXT("tether"), TEXT("stitch"), TEXT("boundary"), TEXT("openEdgeJoint"), TEXT("corner"), TEXT("nonManifold"),
 	TEXT("neighbor"), TEXT("crossGroup"), TEXT("mask"), TEXT("extent"), TEXT("target"), TEXT("link"), TEXT("flip"),
 	TEXT("duplicate")
 };
 static_assert(UE_ARRAY_COUNT(ProxyBlockNames) == int32(EProxyBlock::Count), "Name every proxy block reason");
-enum class EProxyLock : uint8 { None, Pinned, Tether, Stitch };
+enum class EProxyLock : uint8 { None, Pinned, PinFade, Tether, Stitch };
 
 struct FProxyEdge
 {
@@ -33,12 +33,10 @@ struct FProxyEdge
 struct FCollapseBounds
 {
 	FVector3f Low, High;
-	float MinMask, MaxMask;
 
 	FCollapseBounds Merge(const FCollapseBounds& Other) const
 	{
-		return {Low.ComponentMin(Other.Low), High.ComponentMax(Other.High),
-			FMath::Min(MinMask, Other.MinMask), FMath::Max(MaxMask, Other.MaxMask)};
+		return {Low.ComponentMin(Other.Low), High.ComponentMax(Other.High)};
 	}
 
 	float RadiusSquared(const FVector3f& Center) const
@@ -207,7 +205,7 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 		Spacing[G] *= FMath::Sqrt(FMath::Min(16.f, float(Remaining[G]) / Targets[G]));
 	}
 	TArray<FCollapseBounds> Bounds;
-	for (const auto& P : Data.Particles) Bounds.Add({P.Position, P.Position, P.Mask, P.Mask});
+	for (const auto& P : Data.Particles) Bounds.Add({P.Position, P.Position});
 	const auto Original=Data.Particles;
 	const auto OriginalMap=Data.RenderToParticle;
 	const auto OriginalDistances=Data.Distances;
@@ -220,8 +218,14 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	auto ReducesPinned=[&](int32 Group) { return Reduces(Group) && Settings[Group]->bReducePinnedVertices; };
 	for (int32 I=0; I<Count; ++I)
 	{
-		Parent.Add(I); Component.Add(I); Locked[I]=Original[I].Mask<=0 && !ReducesPinned(Original[I].Group);
-		if (Locked[I]) LockReason[I]=EProxyLock::Pinned;
+		Parent.Add(I);
+		Component.Add(I);
+		const FChiffonParticle& P = Original[I];
+		if (P.Mask <= 0 && !ReducesPinned(P.Group)) LockReason[I] = EProxyLock::Pinned;
+		// Each fade sample needs its own motion and adjacent hinges. Protect both
+		// ends of a collapse from changing the fade, even with a relaxed tolerance.
+		if (UseSurface[P.Group] && P.Mask > 0.f && P.Mask < 1.f) LockReason[I] = EProxyLock::PinFade;
+		Locked[I] = LockReason[I] != EProxyLock::None;
 	}
 	auto Root=[](TArray<int32>& Set,int32 I) { while (Set[I]!=I) { Set[I]=Set[Set[I]]; I=Set[I]; } return I; };
 	for (const auto& T:Data.Triangles) for (int32 K=1; K<3; ++K) Component[Root(Component,T[K])]=Root(Component,T[0]);
@@ -253,6 +257,7 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 		auto LockBlock=[&](int32 A, int32 B)
 		{
 			const EProxyLock L = LockReason[Locked[A] ? A : B];
+			if (L == EProxyLock::PinFade) return EProxyBlock::PinFade;
 			return L==EProxyLock::Tether ? EProxyBlock::Tether : L==EProxyLock::Stitch ? EProxyBlock::Stitch : EProxyBlock::Pinned;
 		};
 		TMap<uint64,FProxyEdge> Edges;
@@ -290,9 +295,7 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			const float RadiusA = Both.RadiusSquared(Original[E.A].Position);
 			const float RadiusB = Both.RadiusSquared(Original[E.B].Position);
 			if (RadiusB < RadiusA) Swap(E.A, E.B);
-			// A full mask transition costs as much as travelling two sample spacings.
-			const float MaskError = Spacing[G] * (Both.MaxMask - Both.MinMask);
-			E.Cost += FMath::Min(RadiusA, RadiusB) + 4.f * MaskError * MaskError;
+			E.Cost += FMath::Min(RadiusA, RadiusB);
 		}
 		TArray<uint64> Order;
 		Edges.GetKeys(Order);
@@ -345,15 +348,17 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			const int32 Group = Original[A].Group;
 			const UChiffonSetting* Setting = Settings[Group];
 			if (!Setting) continue;
-			const float MaskPercent = FMath::IsFinite(Setting->SimulationMaskTolerancePercent) ? FMath::Clamp(Setting->SimulationMaskTolerancePercent, 0.f, 100.f) : 0.f;
-			const float MaskTolerance = FMath::Lerp(0.05f, 1.0f, MaskPercent / 100.f);
-			if (FMath::Abs(Original[A].Mask - Original[B].Mask) > MaskTolerance) { Block(Group, EProxyBlock::Mask); continue; }
 			const FCollapseBounds Both = Bounds[A].Merge(Bounds[B]);
 			if (UseSurface[Group])
 			{
-				if (Both.MaxMask - Both.MinMask > MaskTolerance) { Block(Group, EProxyBlock::Mask); continue; }
 				const float Limit = 2.f * Spacing[Group];
 				if (Both.RadiusSquared(Original[A].Position) > Limit * Limit) { Block(Group, EProxyBlock::Extent); continue; }
+			}
+			else
+			{
+				const float MaskPercent = FMath::IsFinite(Setting->SimulationMaskTolerancePercent) ? FMath::Clamp(Setting->SimulationMaskTolerancePercent, 0.f, 100.f) : 0.f;
+				const float MaskTolerance = FMath::Lerp(0.05f, 1.0f, MaskPercent / 100.f);
+				if (FMath::Abs(Original[A].Mask - Original[B].Mask) > MaskTolerance) { Block(Group, EProxyBlock::Mask); continue; }
 			}
 			if (Remaining[Group] <= Targets[Group]) { Block(Group, EProxyBlock::Target); continue; }
 			// Link condition: only the opposite corners of the edge's faces (two inside, one on an open edge) may be shared neighbors.
