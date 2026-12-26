@@ -248,12 +248,12 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 		const TAttribute<EVisibility> NotFollower = TAttribute<EVisibility>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->IsFollower() ? EVisibility::Collapsed : EVisibility::Visible; });
 		Reduction.HeaderProperty(Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bEnableReduction))).Visibility(NotFollower);
 		const TAttribute<bool> ReductionOn = TAttribute<bool>::CreateLambda([Setting]() { return Setting.IsValid() && Setting->bEnableReduction; });
-		// Simulate + Collapse Edges protects every pin fade regardless of mask tolerance.
+		// Simulate uses a fixed fade policy per reduction method.
 		const FName MaskTolerance = GET_MEMBER_NAME_CHECKED(UChiffonSetting, SimulationMaskTolerancePercent);
 		const auto ShowTolerance = TAttribute<EVisibility>::CreateLambda([Setting]()
 		{
 			return Setting.IsValid() && !Setting->IsFollower() &&
-				(Setting->Mode != EChiffonCardMode::Simulate || Setting->ReductionMethod != EChiffonReductionMethod::Collapse)
+				Setting->Mode != EChiffonCardMode::Simulate
 				? EVisibility::Visible : EVisibility::Collapsed;
 		});
 		const FName Rows[] = {

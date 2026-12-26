@@ -165,7 +165,13 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	Data.OriginalParticleCount=Count;
 	TArray<int32> Remaining, Targets;
 	Remaining.Init(0, Settings.Num());
-	for (const auto& Particle : Data.Particles) ++Remaining[Particle.Group];
+	TArray<bool> HasFade;
+	HasFade.Init(false, Settings.Num());
+	for (const auto& Particle : Data.Particles)
+	{
+		++Remaining[Particle.Group];
+		if (Particle.Mask > 0.f && Particle.Mask < 1.f) HasFade[Particle.Group] = true;
+	}
 	Targets = Remaining;
 	bool Enabled = false;
 	for (int32 Group = 0; Group < Settings.Num(); ++Group)
@@ -178,6 +184,7 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	}
 	if (!Enabled || Count<4) return true;
 	TArray<bool> UseSurface;
+	TArray<bool> DeferFade;
 	TArray<float> Spacing;
 	TArray<int32> Samples;
 	Spacing.Init(0, Settings.Num());
@@ -185,7 +192,10 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	for (int32 G = 0; G < Settings.Num(); ++G)
 	{
 		const UChiffonSetting* S = Settings[G];
-		UseSurface.Add(S && S->CollapsesMesh() && S->Mode == EChiffonCardMode::Simulate && Targets[G] < Remaining[G]);
+		// Remesh can keep any piece of this proxy. Preserve its existing behavior on swings without a fade.
+		UseSurface.Add(S && S->Mode == EChiffonCardMode::Simulate && Targets[G] < Remaining[G] &&
+			(S->CollapsesMesh() || HasFade[G]));
+		DeferFade.Add(UseSurface[G] && S->RemeshesMesh());
 	}
 	for (const FIntVector& T : Data.Triangles)
 	{
@@ -222,9 +232,9 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 		Component.Add(I);
 		const FChiffonParticle& P = Original[I];
 		if (P.Mask <= 0 && !ReducesPinned(P.Group)) LockReason[I] = EProxyLock::Pinned;
-		// Each fade sample needs its own motion and adjacent hinges. Protect both
-		// ends of a collapse from changing the fade, even with a relaxed tolerance.
-		if (UseSurface[P.Group] && P.Mask > 0.f && P.Mask < 1.f) LockReason[I] = EProxyLock::PinFade;
+		// Only Collapse Edges locks fade samples. Remesh can use them in a second phase.
+		if (UseSurface[P.Group] && !DeferFade[P.Group] && P.Mask > 0.f && P.Mask < 1.f)
+			LockReason[I] = EProxyLock::PinFade;
 		Locked[I] = LockReason[I] != EProxyLock::None;
 	}
 	auto Root=[](TArray<int32>& Set,int32 I) { while (Set[I]!=I) { Set[I]=Set[Set[I]]; I=Set[I]; } return I; };
@@ -252,6 +262,7 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	for (int32 Round=0; Round<64; ++Round)
 	{
 		++Rounds;
+		const TArray<int32> BeforeRound = Remaining;
 		for (auto& Group:Blocks) Group.Init(0, int32(EProxyBlock::Count));
 		auto Block=[&](int32 Group, EProxyBlock Reason) { if (Blocks.IsValidIndex(Group)) ++Blocks[Group][int32(Reason)]; };
 		auto LockBlock=[&](int32 A, int32 B)
@@ -296,6 +307,9 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			const float RadiusB = Both.RadiusSquared(Original[E.B].Position);
 			if (RadiusB < RadiusA) Swap(E.A, E.B);
 			E.Cost += FMath::Min(RadiusA, RadiusB);
+			// Once fade edges compete, prefer similar pin values over crossing the gradient.
+			if (Settings[G]->RemeshesMesh())
+				E.Cost *= 1.f + 4.f * FMath::Abs(Original[E.A].Mask - Original[E.B].Mask);
 		}
 		TArray<uint64> Order;
 		Edges.GetKeys(Order);
@@ -310,6 +324,8 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			const auto& E=Edges[OrderKey]; int32 A=E.A,B=E.B;
 			const int32 EdgeGroup = Original[A].Group;
 			if (!Reduces(EdgeGroup)) continue;
+			if (DeferFade[EdgeGroup] && ((Original[A].Mask > 0.f && Original[A].Mask < 1.f) ||
+				(Original[B].Mask > 0.f && Original[B].Mask < 1.f))) continue;
 			if (Locked[A] || Locked[B]) { Block(EdgeGroup, LockBlock(A, B)); continue; }
 			// Reduced pinned particles merge only with each other, and B, which disappears, must touch no free particle:
 			// a free particle merged into a pinned one would be held to the skin, and the front must keep its anchors.
@@ -386,7 +402,17 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 			--Remaining[Group];
 			++Collapsed;
 		}
-		if (!Collapsed) break;
+		// Release a swing independently once it runs out of non-fade edges.
+		bool bReleasedFade = false;
+		for (int32 G = 0; G < Settings.Num(); ++G)
+		{
+			if (DeferFade[G] && Remaining[G] > Targets[G] && Remaining[G] == BeforeRound[G])
+			{
+				DeferFade[G] = false;
+				bReleasedFade = true;
+			}
+		}
+		if (!Collapsed && !bReleasedFade) break;
 		bRoundCap = Round == 63;
 		TArray<FIntVector> Next;
 		for (auto T:Triangles)
@@ -447,7 +473,7 @@ bool BuildChiffonProxy(FChiffonCookedData& Data, const TArray<UChiffonSetting*>&
 	for (int32 I=0; I<Count; ++I) Remap[I]=Remap[Root(Parent,I)];
 	for (auto& P:Particles) if (P.TetherAnchor!=INDEX_NONE) P.TetherAnchor=Remap[P.TetherAnchor];
 	for (auto& T:Triangles) for (int32 K=0; K<3; ++K) T[K]=Remap[T[K]];
-	// Keep the original nearest-triangle fallback for non-collapse modes.
+	// Keep the original nearest-triangle fallback for non-surface modes.
 	TMap<int32,TArray<int32>> PieceTriangles;
 	for (int32 F = 0; F < Triangles.Num(); ++F)
 	{

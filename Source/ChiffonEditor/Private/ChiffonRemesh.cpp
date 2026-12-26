@@ -87,6 +87,7 @@ struct FRemeshPiece
 	TUniquePtr<FDynamicMeshAABBTree3> Spatial;
 	FDynamicMesh3 Result;
 	bool bRemeshed = false;
+	bool bHasFade = false;
 };
 
 /** One swing: the new particles and triangles of its remeshed pieces (swing-local ids). */
@@ -127,7 +128,7 @@ void SetupRemesher(FQueueRemesher& Remesher, FDynamicMesh3& Work, double Length)
  * triangles, which collapse). Other pieces keep the collapse result.
  */
 bool RemeshGroup(const FChiffonCookedData& Source, const TArray<int32>& Ids, const TArray<int32>& Local, const TArray<int32>& CollapsedPerComponent,
-	const TArray<int32>& Component, float Percent, int32 Group, FRemeshGroup& Out)
+	const TArray<int32>& Component, float Percent, int32 Group, bool bPreferFade, FRemeshGroup& Out)
 {
 	const TArray<FChiffonParticle>& Old = Source.Particles;
 	// Each piece is remeshed on its own surface: projecting onto the whole swing would pull a layer onto the one under it.
@@ -150,7 +151,13 @@ bool RemeshGroup(const FChiffonCookedData& Source, const TArray<int32>& Ids, con
 		FIndex3i PieceTri;
 		for (int32 K = 0; K < 3; ++K)
 		{
-			if (PieceVertex[Tri[K]] == INDEX_NONE) { PieceVertex[Tri[K]] = Piece.Mesh.AppendVertex(FVector3d(Old[Ids[Tri[K]]].Position)); Piece.Vertices.Add(Tri[K]); }
+			const FChiffonParticle& P = Old[Ids[Tri[K]]];
+			Piece.bHasFade |= bPreferFade && P.Mask > 0.f && P.Mask < 1.f;
+			if (PieceVertex[Tri[K]] == INDEX_NONE)
+			{
+				PieceVertex[Tri[K]] = Piece.Mesh.AppendVertex(FVector3d(P.Position));
+				Piece.Vertices.Add(Tri[K]);
+			}
 			PieceTri[K] = PieceVertex[Tri[K]];
 		}
 		// Triangles on non-manifold edges stay out of the piece surface; their vertices still bind to it.
@@ -173,6 +180,29 @@ bool RemeshGroup(const FChiffonCookedData& Source, const TArray<int32>& Ids, con
 		Piece.Result = Piece.Mesh;
 		FQueueRemesher Remesher(&Piece.Result);
 		SetupRemesher(Remesher, Piece.Result, L);
+		if (Piece.bHasFade)
+		{
+			// The working mesh changes IDs as it splits and collapses. Sample the original
+			// surface at the edge midpoint so new edges get the same local density bias.
+			Remesher.CustomEdgeLengthScaleF = [&](const FDynamicMesh3& Mesh, int A, int B)
+			{
+				const FVector3d Mid = (Mesh.GetVertex(A) + Mesh.GetVertex(B)) * 0.5;
+				double DistanceSquared = 0;
+				const int32 T = Piece.Spatial->FindNearestTriangle(Mid, DistanceSquared);
+				if (T < 0) return 1.0;
+				const FIndex3i Tri = Piece.Mesh.GetTriangle(T);
+				const FVector3f W = ClosestWeights(FVector3f(Mid), FVector3f(Piece.Mesh.GetVertex(Tri.A)),
+					FVector3f(Piece.Mesh.GetVertex(Tri.B)), FVector3f(Piece.Mesh.GetVertex(Tri.C)));
+				double Fade = 0;
+				for (int32 K = 0; K < 3; ++K)
+				{
+					const float Mask = Old[Ids[Piece.Vertices[Tri[K]]]].Mask;
+					if (Mask > 0.f && Mask < 1.f) Fade += W[K];
+				}
+				// A fully fading region aims for 2/3 the usual spacing, never a fixed vertex.
+				return 1.0 + 0.5 * Fade;
+			};
+		}
 		FMeshProjectionTarget Target(&Piece.Mesh, Piece.Spatial.Get());
 		Remesher.SetProjectionTarget(&Target);
 		Remesher.BasicRemeshPass();
@@ -325,7 +355,9 @@ bool BuildChiffonRemesh(FChiffonCookedData& Data, const FChiffonCookedData& Sour
 		if (!Remesh[G]) continue;
 		TArray<int32> CollapsedPerComponent; CollapsedPerComponent.Init(0, Ids[G].Num());
 		for (int32 P = 0; P < Old.Num(); ++P) if (Old[P].Group == G) ++CollapsedPerComponent[PieceOfCollapsed(P)];
-		if (!RemeshGroup(Source, Ids[G], Local, CollapsedPerComponent, Components[G], Settings[G]->SimulationReductionPercent, G, Built[G]) || Built[G].RemeshedComponents.IsEmpty())
+		const bool bPreferFade = Settings[G]->Mode == EChiffonCardMode::Simulate;
+		if (!RemeshGroup(Source, Ids[G], Local, CollapsedPerComponent, Components[G], Settings[G]->SimulationReductionPercent,
+			G, bPreferFade, Built[G]) || Built[G].RemeshedComponents.IsEmpty())
 		{
 			UE_LOG(LogChiffonRemesh, Display, TEXT("Remesh group=%d (%s): no piece gains from remeshing; the swing keeps the collapsed mesh"), G, *Settings[G]->GetName());
 			Remesh[G] = false;

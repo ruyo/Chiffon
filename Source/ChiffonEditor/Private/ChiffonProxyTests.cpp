@@ -116,10 +116,44 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 			const FVector3f Position = Mesh.Vertices[V].Position;
 			TestTrue(TEXT("Every fade sample retains its location"), Reduced.Particles[Reduced.RenderToParticle[V]].Position.Equals(Position, 1.e-6f));
 		}
+		Setting->ReductionMethod = EChiffonReductionMethod::Remesh;
+		if (!TestTrue(TEXT("All-fade remesh cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Again, Error))) return false;
+		TestTrue(TEXT("Remesh may remove fade samples"), Again.Particles.Num() < Full.Particles.Num());
+		TestTrue(TEXT("Reduced fade validates"), FChiffonCooker::Validate(Again, Error));
+		Setting->ReductionMethod = EChiffonReductionMethod::Collapse;
 		Setting->SimulationMaskTolerancePercent = 0;
 		TestTrue(TEXT("Restored protection cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Again, Error));
 		TestTrue(TEXT("Zero restores original protected result"), FChiffonCookedData::StaticStruct()->CompareScriptStruct(&Full, &Again, 0));
 		AddInfo(FString::Printf(TEXT("Mask tolerance: 0%% = %d, 100%% = %d particles"), Full.Particles.Num(), Reduced.Particles.Num()));
+	}
+
+	// Test the remesh fallback on its own. A small reduction fits in the free region,
+	// while an all-fade interior forces the second pass to run even with no first-pass edits.
+	{
+		Setting->ReductionMethod = EChiffonReductionMethod::Remesh;
+		Setting->SimulationReductionPercent = 25;
+		for (float Range : {2.f, 7.5f})
+		{
+			Setting->MaskLayers[0].RangeMax = Range;
+			Setting->bEnableReduction = false;
+			if (!TestTrue(TEXT("Source for remesh fallback cooks"), FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Full, Error))) return false;
+			Setting->bEnableReduction = true;
+			Reduced = Full;
+			if (!TestTrue(TEXT("Remesh proxy builds"), BuildChiffonProxy(Reduced, {Setting}, Error))) return false;
+			if (!TestEqual(TEXT("Remesh fallback reaches a feasible target"), Reduced.Particles.Num(), Full.Particles.Num() * 3 / 4)) return false;
+			if (!TestEqual(TEXT("Every vertex has a binding"), Reduced.RenderBindingWeights.Num(), Full.RenderToParticle.Num())) return false;
+			int32 Lost = 0;
+			for (const auto& P : Full.Particles)
+			{
+				if (P.Mask <= 0.f || P.Mask >= 1.f) continue;
+				const int32 V = P.RenderVertex;
+				if (Reduced.Particles[Reduced.RenderToParticle[V]].RenderVertex != V) ++Lost;
+				TestEqual(TEXT("The render mask survives reduction"), Reduced.RenderBindingWeights[V].W, P.Mask);
+			}
+			if (Range == 2.f) TestEqual(TEXT("Free edges are used first"), Lost, 0);
+			else TestTrue(TEXT("Fade edges are available when necessary"), Lost > 0);
+		}
+		Setting->ReductionMethod = EChiffonReductionMethod::Collapse;
 	}
 
 	// Remesh: an even, coarser mesh on each sheet. The render mesh is rebuilt exactly at rest, and switching back to
