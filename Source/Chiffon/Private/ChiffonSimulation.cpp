@@ -31,7 +31,6 @@ TAutoConsoleVariable<int32> CVarFusePasses(TEXT("chiffon.FusePasses"), 0, TEXT("
 TAutoConsoleVariable<int32> CVarFuseMask(TEXT("chiffon.FuseMask"), 15, TEXT("Debug, with chiffon.FusePasses 1: 1 Verlet with the multiplier reset, 2 pins with the pose spring, 4 also the Jacobi gather, 8 also triangle contacts; 16 keeps the pose spring a separate pass (only without 8)."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarLogDispatches(TEXT("chiffon.LogDispatches"), 0, TEXT("Increment to log the number of solver dispatches of each simulated mesh once."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarStrainLimit(TEXT("chiffon.StrainLimit"), 1, TEXT("Debug: 1 shorten over-stretched edges after the pins each iteration (settings with Limit Stretch), 0 off"), ECVF_RenderThreadSafe);
-TAutoConsoleVariable<int32> CVarProxySweeps(TEXT("chiffon.ProxyStrainIterations"), 4, TEXT("Reduced cloth binding constraint sweeps per solver iteration (0 disables, 1-16)."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarIterations(TEXT("chiffon.Iterations"), 0, TEXT("Debug: 0 use the deformer's iterations, otherwise override (1-32)"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarSimulate(TEXT("chiffon.Simulate"), 1, TEXT("0 resets particles to skin targets; 1 runs the M3 solver"), ECVF_RenderThreadSafe);
 
@@ -522,19 +521,6 @@ void FChiffonSolverRecorder::ChooseSolver()
 	Common.AdaptiveStretch = Frame.MaxStretchIterations > 0;
 	Common.StretchSweep = 0;
 	bStrainEnabled &= StretchSweeps > 0;
-	if (bStrainEnabled && Common.HasRenderBindings && !Data->ProxyEdges.IsEmpty())
-		ProxySweeps = FMath::Clamp(CVarProxySweeps.GetValueOnRenderThread(), 0, 16);
-	if (ProxySweeps)
-	{
-		Common.ProxyOffsets = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(
-			FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), ParticleCount), TEXT("Chiffon.ProxyOffsets")));
-		Common.ProxyEdges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->ProxyEdges));
-		Common.ProxyTerms = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->ProxyTerms));
-		Common.ProxyRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->ProxyRanges));
-		Common.ProxyLinks = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->ProxyLinks));
-		Common.ProxyDeltas = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(
-			FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), Data->ProxyEdges.Num()), TEXT("Chiffon.ProxyDeltas")));
-	}
 	Common.StretchActivity = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(
 		FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), StretchSweeps + 1), TEXT("Chiffon.StretchActivity")));
 	CoarseLevels = bStrainEnabled && Frame.bCoarseToFineStretch && State.Static->CoarseRanges.IsValid() ?
@@ -926,12 +912,6 @@ void FChiffonSolverRecorder::RunStrainLimit()
 		}
 		else for (int32 Color = 0; Color < Data->NumDistanceColors; ++Color)
 			Pass(ChiffonPass::StrainLimit, Data->ColorRanges[Color].Y, Data->ColorRanges[Color].X);
-	}
-	if (ProxySweeps) Pass(ChiffonPass::ProxyPrepare, ParticleCount);
-	for (int32 Sweep = 0; Sweep < ProxySweeps; ++Sweep)
-	{
-		Pass(ChiffonPass::ProxyStrain, Data->ProxyEdges.Num());
-		Pass(ChiffonPass::ProxyGather, ParticleCount);
 	}
 }
 

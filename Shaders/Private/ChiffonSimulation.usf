@@ -36,12 +36,6 @@ uint StretchSweep;
 uint CapsuleSweeps;
 RWStructuredBuffer<uint> StretchActivity;
 uint HasRenderBindings;
-StructuredBuffer<uint4> ProxyEdges;
-StructuredBuffer<uint2> ProxyTerms;
-StructuredBuffer<uint2> ProxyRanges;
-StructuredBuffer<uint2> ProxyLinks;
-RWStructuredBuffer<float4> ProxyDeltas;
-RWStructuredBuffer<float4> ProxyOffsets;
 StructuredBuffer<int> NormalMapping;
 StructuredBuffer<uint4> BindingParticles;
 StructuredBuffer<float4> BindingWeights;
@@ -388,7 +382,7 @@ float3 ProjectCapsules(uint P, float3 X, float3 AnchorPosition, float Time)
 				// Pick the closest contact to the pin center when the first projection leaves its sphere.
 				Candidate=AnchorPosition+Out*clamp(A.w-Rd+1.e-4,0.,AllowedRadius);
 			}
-#if CJ_PASS != CJ_PASS_Output && CJ_PASS != CJ_PASS_ProxyStrain
+#if CJ_PASS != CJ_PASS_Output
 			float Mu = GroupFriction(Meta[P].y);
 			float3 Push = Candidate - X;
 			float Depth = length(Push);
@@ -896,102 +890,6 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
 		float3 Corrected = PushCapsules(I, Positions[I].xyz + Delta, Center, Time);
 		Positions[I] = float4(ProjectPin(I, Corrected, Center), 1);
-	}
-#elif CJ_PASS == CJ_PASS_ProxyPrepare
-	// Cache each substep's displacement and inverse mass once for all incident edges.
-	if (I >= NumParticles || ProxyRanges[I].y == 0 || !Active(I)) return;
-	ProxyOffsets[I] = float4(Positions[I].xyz - Anchor(I), InvMass(I));
-#elif CJ_PASS == CJ_PASS_ProxyStrain
-	if (I >= RangeCount) return;
-	uint4 E = ProxyEdges[I];
-	bool Curvature = (E.x & 0x80000000u) != 0;
-	uint P = Mapping[E.x & 0x7fffffffu];
-	float Slack = GroupData[Meta[P].y].Backstop.w;
-	ProxyDeltas[I] = 0;
-	if (!Active(P) || Slack < 0) return;
-	// xA - xB = skinA - skinB + sum((wA - wB) * particle displacement).
-	// Curvature terms use the same sum with a third endpoint and length-weighted gradients.
-	bool Contact = E.y == 0xffffffffu;
-	if (Contact && (CapsuleSweeps == 0 || GroupData[Meta[P].y].Motion.w == 0)) return;
-	float3 Edge = 0;
-	float Denom = 0;
-	for (uint K = E.z; K < E.z + E.w; ++K)
-	{
-		uint2 Term = ProxyTerms[K];
-		float W = asfloat(Term.y);
-		float4 Offset = ProxyOffsets[Term.x];
-		Edge += W * Offset.xyz;
-		Denom += W * W * Offset.w;
-	}
-	if (Denom <= 1.e-8) return;
-	if (Curvature && (E.y & 0x80000000u) == 0)
-	{
-		// Difference from the length-weighted displacement of both neighbors.
-		// A constant translation or a linear motion along a strand needs no correction.
-		float Span = asfloat(E.y);
-		float D = length(Edge);
-		// Ignore small changes of slope so a gently curving run can still swing.
-		float Excess = max(D - 0.045 * Span, 0);
-		float Strength = 2.0 * GroupParams(P).x;
-		ProxyDeltas[I] = float4(Edge * (-Excess / (max(D, 1.e-8) * max(Denom, 0.1))), Strength * Excess / Span);
-		return;
-	}
-	float3 A = SkinPositions[E.x & 0x7fffffffu].xyz;
-	if (Contact)
-	{
-		float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(P).w);
-		float3 X = A + Edge;
-		float3 Push = ProjectCapsules(P, X, A, Time) - X;
-		// Scale penetration relative to one centimetre. Near pins, bound the
-		// displacement of particles with vanishing influence on this surface point.
-		ProxyDeltas[I] = float4(Push / max(Denom, 0.1), length(Push));
-		return;
-	}
-	bool Tie = !Curvature && (E.y & 0x80000000u) != 0;
-	float3 Base = A - SkinPositions[E.y & 0x7fffffffu].xyz;
-	float Limit = max(length(Base), 1.e-5) * (1 + Slack);
-	Edge += Base;
-	float L = length(Edge);
-	if (Curvature)
-	{
-		// Only across a pin transition. Give stretch and contact corrections
-		// priority over restoring the distance between the two outer vertices.
-		float Shortfall = max(0.85 * length(Base) - L, 0);
-		float3 Direction = L > 1.e-5 ? Edge / L : Base / max(length(Base), 1.e-5);
-		ProxyDeltas[I] = float4(Direction * Shortfall / max(Denom, 0.1), 0.5 * GroupParams(P).x * Shortfall / Limit);
-		return;
-	}
-	// Keep very short, nearly satisfied edges in the average. A neighboring
-	// coarse correction should not reopen them on the very next sweep.
-	float Excess = max(L - Limit, 0);
-	// Coincident reference points have no natural length scale. Bound their weight
-	// in the Jacobi average so they cannot suppress all adjacent edge corrections.
-	float Priority = max(Excess, 0.005) / (Tie ? max(Limit, 0.1) : Limit); // 1 mm scale, leaves the limit unchanged.
-	ProxyDeltas[I] = float4(Edge * (-Excess / (max(L, 1.e-8) * Denom)), Priority);
-#elif CJ_PASS == CJ_PASS_ProxyGather
-	if (I >= NumParticles || !Active(I) || InvMass(I) <= 0) return;
-	uint2 R = ProxyRanges[I];
-	float3 Sum = 0;
-	float Total = 0;
-	for (uint K = R.x; K < R.x + R.y; ++K)
-	{
-		uint2 Link = ProxyLinks[K];
-		float4 Delta = ProxyDeltas[Link.x];
-		float W = asfloat(Link.y);
-		float Priority = Delta.w * Delta.w * abs(W);
-		Sum += Delta.xyz * (W * Priority);
-		Total += Priority;
-	}
-	if (Total > 0 && any(Sum != 0))
-	{
-		float3 Center = Anchor(I);
-		float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(I).w);
-		// Under-relax Jacobi updates. A full projection can alternate between
-		// a short edge and its longer neighbors on successive sweeps.
-		float3 X = Positions[I].xyz + 0.85 * Sum / Total;
-		X = ProjectPin(I, PushCapsules(I, X, Center, Time), Center);
-		Positions[I] = float4(X, 1);
-		ProxyOffsets[I] = float4(X - Center, 1);
 	}
 #elif CJ_PASS == CJ_PASS_StrainParticle // Jacobi strain sweep without the per-constraint correction buffer.
 	if (I >= NumParticles) return;

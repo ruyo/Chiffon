@@ -117,7 +117,6 @@ private:
 	uint64 ContactThreads = 0;
 
 	// Solver.
-	int32 ProxySweeps = 0;
 	int32 NumIterations = 0, ShapeIterations = 0, PoseIterations = 0, FirstRound = 0, StretchSweeps = 0, CoarseLevels = 0;
 	bool bStrainEnabled = false, bColored = false, bStrainByColors = false, bShapeByColors = false, bSoftColored = false, bEarlyStiffness = false, bFusedStrain = false;
 	int32 FuseMask = 0;

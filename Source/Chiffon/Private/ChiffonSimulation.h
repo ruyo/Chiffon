@@ -37,7 +37,6 @@ struct FChiffonStaticBuffers
 	TRefCountPtr<FRDGPooledBuffer> Followers;
 	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
 	TRefCountPtr<FRDGPooledBuffer> BindingOffsets, ParticleSkinVertices, ParticleSkinWeights;
-	TRefCountPtr<FRDGPooledBuffer> ProxyEdges, ProxyTerms, ProxyRanges, ProxyLinks;
 	/** Per render vertex: +1 or -1 (FChiffonSimulationData::NormalSigns), all +1 when the cache has none. */
 	TRefCountPtr<FRDGPooledBuffer> NormalSigns;
 };
@@ -55,10 +54,6 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	TArray<int32> NormalMapping;
 	TArray<FChiffonUInt4> BindingParticles;
 	TArray<FVector4f> BindingWeights;
-	/** Original edges expressed in reduced particle coordinates. Each term is (particle, signed weight).
-	 * The transpose maps each particle back to its (edge, signed weight) pairs for the Jacobi gather. */
-	TArray<FChiffonUInt4> ProxyEdges;
-	TArray<FUintVector2> ProxyTerms, ProxyRanges, ProxyLinks;
 	/** Remesh: per render vertex, its offset in the bound triangle's reference frame (empty = no turning). */
 	TArray<FVector4f> BindingOffsets;
 	/** Remesh: per particle, the render vertices (w unused) and weights its skin target blends (empty = Particles[].X). */
@@ -108,7 +103,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 };
 
 /** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
-constexpr int32 ChiffonPassCount = 60;
+constexpr int32 ChiffonPassCount = 57;
 /** float4 per group in FChiffonSimulationState::SoftLumpState; keep in sync with SOFT_LUMP_STRIDE in ChiffonSoftBody.ush. */
 constexpr int32 ChiffonSoftLumpStride = 5;
 
