@@ -58,8 +58,33 @@ struct FSurfaceStep
 	}
 };
 
-// A single multi-source search over the original surface. Stitches, adjacent sheets
-// and the opposite side of a pin boundary must not provide shortcuts.
+// Fit the original fade in the three existing GPU slots. Replace the weakest source
+// that leaves enough mobility, preserving the relative weights of the other two.
+void BlendFadePin(float Mask, int32 Pin, const TArray<FChiffonParticle>& Reduced, FIntVector& Binding, FVector3f& Weights)
+{
+	const float Masks[] = {Reduced[Binding.X].Mask, Reduced[Binding.Y].Mask, Reduced[Binding.Z].Mask};
+	if (Weights.X * Masks[0] + Weights.Y * Masks[1] + Weights.Z * Masks[2] <= Mask) return;
+
+	int32 Slot = INDEX_NONE;
+	float Scale = 0.f;
+	for (int32 K = 2; K >= 0; --K)
+	{
+		if (Slot != INDEX_NONE && Weights[K] >= Weights[Slot]) continue;
+		const int32 A = (K + 1) % 3, B = (K + 2) % 3;
+		const float WeightedMask = Weights[A] * Masks[A] + Weights[B] * Masks[B];
+		if (WeightedMask <= Mask * (Weights[A] + Weights[B])) continue;
+		Slot = K;
+		Scale = Mask / WeightedMask;
+	}
+	if (Slot == INDEX_NONE) return;
+	Binding[Slot] = Pin;
+	Weights[Slot] = 0.f;
+	Weights *= Scale;
+	Weights[Slot] = FMath::Max(0.f, 1.f - (Weights.X + Weights.Y + Weights.Z));
+}
+
+// Search over the original surface. Stitches, adjacent sheets and the opposite
+// side of a pin boundary must not provide shortcuts.
 void BindAlongSurface(const TArray<FChiffonParticle>& Original, const TArray<FIntVector>& Faces,
 	const TArray<int32>& Remap, const TArray<FChiffonParticle>& Reduced, const TArray<int32>& OriginalIndex,
 	const TArray<bool>& UseSurface,
@@ -73,13 +98,31 @@ void BindAlongSurface(const TArray<FChiffonParticle>& Original, const TArray<FIn
 	};
 	TArray<TArray<int32>> Neighbors;
 	Neighbors.SetNum(Original.Num());
+	auto IsFade = [&](int32 I) { return Original[I].Mask > 0.f && Original[I].Mask < 1.f; };
+	auto EdgeCost = [&](int32 I, int32 J)
+	{
+		const auto& A = Original[I];
+		const auto& B = Original[J];
+		return FVector3f::Distance(A.Position, B.Position) * (1.f + 2.f * FMath::Abs(A.Mask - B.Mask));
+	};
+	bool bReducedFade = false;
+	TArray<FSurfaceStep> PinQueue;
 	for (const FIntVector& T : Faces)
 	{
 		for (int32 K = 0; K < 3; ++K)
 		{
 			const int32 A = T[K], B = T[(K + 1) % 3];
-			if (!UseSurface[Original[A].Group] || Original[A].Group != Original[B].Group ||
-				Original[A].Mask <= 0 || Original[B].Mask <= 0) continue;
+			if (!UseSurface[Original[A].Group] || Original[A].Group != Original[B].Group) continue;
+			if (IsFade(A) && OriginalIndex[Remap[A]] != A) bReducedFade = true;
+			if (Original[A].Mask <= 0 || Original[B].Mask <= 0)
+			{
+				// Pins are endpoints only. Keep them out of the mobile neighborhood and its smoothing.
+				const int32 Pin = Original[A].Mask <= 0 ? A : B;
+				const int32 V = Pin == A ? B : A;
+				if (IsFade(V) && OriginalIndex[Remap[Pin]] == Pin)
+					PinQueue.HeapPush(FSurfaceStep{EdgeCost(Pin, V), V, Remap[Pin]});
+				continue;
+			}
 			Neighbors[A].AddUnique(B);
 			Neighbors[B].AddUnique(A);
 		}
@@ -104,13 +147,10 @@ void BindAlongSurface(const TArray<FChiffonParticle>& Original, const TArray<FIn
 		if (bSeen) continue;
 		N.Sources[N.Num] = S.Source;
 		N.Distances[N.Num++] = S.Distance;
-		const auto& A = Original[S.Vertex];
 		for (int32 V : Neighbors[S.Vertex])
 		{
 			if (Nearby[V].Num == 4) continue;
-			const auto& B = Original[V];
-			const float Cost = FVector3f::Distance(A.Position, B.Position) * (1.f + 2.f * FMath::Abs(A.Mask - B.Mask));
-			Queue.HeapPush(FSurfaceStep{S.Distance + Cost, V, S.Source});
+			Queue.HeapPush(FSurfaceStep{S.Distance + EdgeCost(S.Vertex, V), V, S.Source});
 		}
 	}
 	for (int32 I = 0; I < Original.Num(); ++I)
@@ -155,6 +195,26 @@ void BindAlongSurface(const TArray<FChiffonParticle>& Original, const TArray<FIn
 			Next[I] = Total > 0 ? 0.5f * (Weights[I] + Sum / Total) : Weights[I];
 		}
 		Swap(Next, Weights);
+	}
+
+	// Propagate the nearest pin only through the connected fade, never through a free region.
+	if (!bReducedFade || PinQueue.IsEmpty()) return;
+	TArray<bool> Visited;
+	Visited.Init(false, Original.Num());
+	while (!PinQueue.IsEmpty())
+	{
+		FSurfaceStep S;
+		PinQueue.HeapPop(S, EAllowShrinking::No);
+		const int32 I = S.Vertex;
+		if (Visited[I]) continue;
+		Visited[I] = true;
+		if (OriginalIndex[Remap[I]] != I)
+			BlendFadePin(Original[I].Mask, S.Source, Reduced, Bindings[I], Weights[I]);
+		for (int32 V : Neighbors[I])
+		{
+			if (!Visited[V] && IsFade(V))
+				PinQueue.HeapPush(FSurfaceStep{S.Distance + EdgeCost(I, V), V, S.Source});
+		}
 	}
 }
 }

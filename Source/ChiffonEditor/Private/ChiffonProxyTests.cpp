@@ -245,6 +245,7 @@ bool FChiffonSurfaceBindingTest::RunTest(const FString& Parameters)
 	UChiffonSetting* Setting = NewObject<UChiffonSetting>();
 	Setting->SimulationReductionPercent = 80.f;
 	Setting->SimulationMaskTolerancePercent = 100.f;
+	FChiffonCookedData Remesh = Data;
 	const auto Original = Data.Particles;
 	FString Error;
 	if (!TestTrue(TEXT("Folded strip reduces"), BuildChiffonProxy(Data, {Setting}, Error))) return false;
@@ -277,6 +278,42 @@ bool FChiffonSurfaceBindingTest::RunTest(const FString& Parameters)
 	for (const auto& Hinge : Data.Bends)
 		bFoundHinge |= (Hinge.A == A && Hinge.B == B) || (Hinge.A == B && Hinge.B == A);
 	TestTrue(TEXT("Interior fade edge retains its bend constraint"), bFoundHinge);
+
+	// Remesh can collapse the ramp. A pin can contribute zero displacement on either
+	// side of the fold, but a moving source must stay on its own side.
+	Setting->ReductionMethod = EChiffonReductionMethod::Remesh;
+	Setting->SimulationReductionPercent = 95.f;
+	if (!TestTrue(TEXT("Folded remesh proxy builds"), BuildChiffonProxy(Remesh, {Setting}, Error))) return false;
+	if (!TestEqual(TEXT("Every folded vertex has weights"), Remesh.RenderBindingWeights.Num(), Original.Num())) return false;
+	int32 Blended = 0;
+	for (int32 V = 0; V < Original.Num(); ++V)
+	{
+		const FVector4f W = Remesh.RenderBindingWeights[V];
+		const bool bRetained = Remesh.Particles[Remesh.RenderToParticle[V]].RenderVertex == V;
+		TestEqual(TEXT("Render mask is unchanged"), W.W, Original[V].Mask);
+		TestEqual(TEXT("Pin blend is normalized"), W.X + W.Y + W.Z, 1.f, 1.e-5f);
+		float Mask = 0.f;
+		bool bHasPin = false;
+		for (int32 K = 0; K < 3; ++K)
+		{
+			TestTrue(TEXT("Nonnegative weight"), W[K] >= 0.f);
+			if (W[K] <= 0.f) continue;
+			const auto& Source = Remesh.Particles[Remesh.RenderBindingParticles[V][K]];
+			if (bRetained) TestEqual(TEXT("Survivors still follow themselves"), Source.RenderVertex, V);
+			if (Source.Mask == 0.f) bHasPin = true;
+			else TestTrue(TEXT("No moving source across fold"), (Source.RenderVertex / Width - Fold) * (V / Width - Fold) > 0);
+			Mask += W[K] * Source.Mask;
+		}
+		if (W.W <= 0.f) continue;
+		if (bHasPin)
+		{
+			++Blended;
+			TestTrue(TEXT("Only collapsed fade vertices use a pin"), !bRetained && W.W < 1.f);
+			TestEqual(TEXT("Pin restores original mobility"), Mask, W.W, 1.e-5f);
+		}
+		if (W.W < 1.f) TestTrue(TEXT("Fade is not driven above its mask"), Mask <= W.W + 1.e-5f);
+	}
+	TestTrue(TEXT("Collapsed ramp actually interpolates a pin"), Blended > 0);
 	return true;
 }
 

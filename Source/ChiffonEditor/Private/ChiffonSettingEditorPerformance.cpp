@@ -230,11 +230,15 @@ double FChiffonSettingEditor::DrawPerformanceGraph(FCanvas& Canvas, double Y, co
 	Segment(FVector2D(Left, Top), FVector2D(Left, Bottom), AxisColor);
 	Segment(FVector2D(Left, Bottom), FVector2D(Right, Bottom), AxisColor);
 	Segment(FVector2D(Left, PlotY(1000./60)), FVector2D(Right, PlotY(1000./60)), TargetColor);
-	Label(12.0, PlotY(1000./60)-6, FText::FromString(TEXT("16.67")), TargetColor);
-	Segment(FVector2D(Left, PlotY(5.0)), FVector2D(Right, PlotY(5.0)), TargetColor);
-	Label(14.0, Top - 6.0, FText::Format(LOCTEXT("GraphMs", "{0} ms"), FText::AsNumber(MaxMs)), AxisColor);
-	Label(14.0, PlotY(5.0) - 6.0, LOCTEXT("GraphTarget", "5 ms"), TargetColor);
-	Label(32.0, Bottom - 6.0, FText::AsNumber(0), AxisColor);
+	constexpr double ClothTargetMs = 3.0;
+	const double TargetY = PlotY(ClothTargetMs);
+	Segment(FVector2D(Left, TargetY), FVector2D(Right, TargetY), TargetColor);
+	const FText MsFormat = LOCTEXT("GraphMs", "{0} ms");
+	Label(14.0, Top - 6.0, FText::Format(MsFormat, FText::AsNumber(MaxMs)), AxisColor);
+	// Keep the target aligned with its line when the larger ranges crowd the labels.
+	Label(12.0, FMath::Min(PlotY(1000./60), TargetY - 13.0) - 6.0, FText::FromString(TEXT("16.67")), TargetColor);
+	Label(14.0, TargetY - 6.0, FText::Format(MsFormat, FText::AsNumber(ClothTargetMs)), TargetColor);
+	Label(32.0, FMath::Max(Bottom, TargetY + 13.0) - 6.0, FText::AsNumber(0), AxisColor);
 	Label(Left, Bottom + 5.0, LOCTEXT("GraphHistoryFive", "-5 s"), AxisColor);
 	Label(Right - 26.0, Bottom + 5.0, LOCTEXT("GraphNow", "Now"), AxisColor);
 	const FSeries* OverflowSeries = nullptr;
