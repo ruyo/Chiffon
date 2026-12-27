@@ -50,6 +50,7 @@ struct FShapeStripOptions
 bool bTautCoarseFixture = false;
 bool bTransferCoarseFixture = false;
 	int32 MaxStretchIterations = -1;
+	int32 SolverIterations = 4;
 	int32 CapsulePushOutIterations = -1;
 };
 
@@ -171,7 +172,7 @@ FShapeResult RunShapeStrip(float Shape, int32 Substeps, bool bColored, bool bPin
 		}
 		FChiffonFrame Frame;
 		Frame.Groups.SetNum(1);
-		Frame.Iterations = 4; Frame.bColored = bColored;
+		Frame.Iterations = Options.SolverIterations; Frame.bColored = bColored;
 		Frame.Groups[0].SpringIterations = Options.SpringIterations;
 		Frame.MaxStretchIterations = Options.MaxStretchIterations;
 		Frame.bCoarseToFineStretch = Options.bSlackCoarseFixture;
@@ -598,6 +599,17 @@ bool FChiffonCorrectionBudgetsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("A fine child receives a coarse displacement"), Difference(Endpoints, Simulate(2, 0)) > 1.e-4f);
 	Options.bSlackCoarseFixture = false;
 	TestTrue(TEXT("Capsule budget works independently with stretch disabled"), Difference(Off, Simulate(0, 2)) > 1.e-4f);
+
+	// With two iterations a slack coarse sweep leaves only the second iteration
+	// to shorten local edges. One local sweep per iteration must give a different result.
+	Options.SolverIterations = 2;
+	Options.bSlackCoarseFixture = true;
+	Options.bTautCoarseFixture = false;
+	const auto Split = Simulate(2, 0);
+	TestTrue(TEXT("Split budget still corrects fine edges"), Difference(Split, Simulate(0, 0)) > 1.e-4f);
+	TestTrue(TEXT("Split budget skips the first fine sweep"), Difference(Split, Simulate(1, 0)) > 1.e-4f);
+	Options.bTautCoarseFixture = true;
+	TestTrue(TEXT("Split budget applies the coarse correction"), Difference(Split, Simulate(2, 0)) > 1.e-4f);
 	return !HasAnyErrors();
 }
 

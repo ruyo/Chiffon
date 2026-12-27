@@ -526,6 +526,9 @@ void FChiffonSolverRecorder::ChooseSolver()
 	CoarseLevels = bStrainEnabled && Frame.bCoarseToFineStretch && State.Static->CoarseRanges.IsValid() ?
 		Data->StretchLevelsForBudget(StretchSweeps, ParticleCount) : 0;
 	bFusedStrain = bStrainEnabled && !bStrainByColors;
+	// Share the two explicit sweeps across both Jacobi iterations. Leave legacy
+	// budgets, colored sweeps and meshes without a coarse level on their original schedule.
+	Common.SplitStretch = bFusedStrain && Frame.MaxStretchIterations == 2 && NumIterations == 2 && CoarseLevels == 1;
 	FuseMask = CVarFusePasses.GetValueOnRenderThread() != 0 ? CVarFuseMask.GetValueOnRenderThread() : 0;
 	bFuseVerlet = (FuseMask & 1) != 0; bFusePasses = (FuseMask & 2) != 0;
 	bFuseGather = bFusePasses && (FuseMask & 4) != 0 && !bColored && ConstraintCount > 0;
@@ -891,8 +894,14 @@ void FChiffonSolverRecorder::RunIteration(int32 Iteration, int32 Sub)
 // Slots are written by one sweep and consumed only by the next dispatch. No CPU readback.
 void FChiffonSolverRecorder::RunStrainLimit()
 {
+	// The second iteration always solves the local edges, even when the coarse sweep was slack.
+	if (Common.SplitStretch && Common.ContactIteration == 0)
+	{
+		ApplyCoarseStretchLevel(0);
+		return;
+	}
 	if (Common.AdaptiveStretch) ChiffonQueue::Clear(GraphBuilder, Common.StretchActivity, 0u, PassFlags);
-	for (int32 Sweep = 0; Sweep < StretchSweeps; ++Sweep)
+	for (int32 Sweep = Common.SplitStretch ? CoarseLevels : 0; Sweep < StretchSweeps; ++Sweep)
 	{
 		if (Sweep < CoarseLevels)
 		{

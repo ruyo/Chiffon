@@ -32,6 +32,7 @@ uint CountContacts;
 uint ContactIteration;
 uint SpringIteration;
 uint AdaptiveStretch;
+uint SplitStretch;
 uint StretchSweep;
 uint CapsuleSweeps;
 RWStructuredBuffer<uint> StretchActivity;
@@ -496,6 +497,57 @@ bool ComputeStrainDelta(float3 Edge, float RestLength, float Slack, float Weight
 }
 #endif
 
+#if CJ_PASS == CJ_PASS_Jacobi || CJ_PASS == CJ_PASS_Colored || CJ_PASS == CJ_PASS_StrainParticle
+// Use the same signed dihedral error and gradients in XPBD and the local stretch sweep.
+bool EvaluateBend(float3 X[4], float RestAngle, inout float Value, inout float3 Grad[4])
+{
+	float3 E = X[1] - X[0]; float E2 = dot(E, E); float EL = sqrt(E2);
+	float3 N0 = cross(E, X[2] - X[0]), N1 = cross(X[3] - X[0], E);
+	float A0 = dot(N0, N0), A1 = dot(N1, N1);
+	if (E2 < 1.e-12 || A0 < 1.e-12 || A1 < 1.e-12) return false;
+	float3 U0 = N0 * rsqrt(A0), U1 = N1 * rsqrt(A1);
+	float Angle = atan2(dot(E / EL, cross(U0, U1)), clamp(dot(U0, U1), -1, 1));
+	Value = atan2(sin(Angle - RestAngle), cos(Angle - RestAngle));
+	Value = clamp(Value, -0.25, 0.25);
+	Grad[2] = -EL * N0 / A0; Grad[3] = -EL * N1 / A1;
+	float T2 = dot(X[2] - X[0], E) / E2, T3 = dot(X[3] - X[0], E) / E2;
+	Grad[1] = -T2 * Grad[2] - T3 * Grad[3];
+	Grad[0] = -Grad[1] - Grad[2] - Grad[3];
+	return true;
+}
+#endif
+
+#if CJ_PASS == CJ_PASS_CoarseStretchDelta || CJ_PASS == CJ_PASS_StrainParticle
+// Clip the outward part of the additional bend displacement only.
+// Share remaining length between movable endpoints. This is a local,
+// first-order estimate from the same snapshot as the strain sweep.
+float3 LimitBendStretch(uint P, uint4 R, float3 Bend)
+{
+	float Slack = GroupData[Meta[P].y].Backstop.w;
+	if (Slack < 0 || dot(Bend, Bend) <= 1.e-20) return Bend;
+	float3 Source = StrainPositions[P].xyz;
+	float3 Limited = Bend;
+	[loop] for (uint K = 0; K < R.w; ++K)
+	{
+		uint Entry = R.z + K * 2;
+		uint Other = Adjacency[Entry];
+#if CJ_PASS == CJ_PASS_StrainParticle
+		Other /= 2;
+#endif
+		float3 Edge = Source - StrainPositions[Other].xyz;
+		float Outward = dot(Edge, Limited);
+		float D2 = dot(Edge, Edge);
+		if (Outward <= 0 || D2 < 1.e-12) continue;
+		float D = sqrt(D2);
+		float MaxLength = asfloat(Adjacency[Entry + 1]) * (1 + Slack);
+		float Room = max(0.0, MaxLength - D) / (1 + InvMass(Other));
+		Limited -= Edge * (max(0.0, Outward - D * Room) / D2);
+	}
+	// Keep half the outward component so the hinge can still unfold near pins.
+	return lerp(Bend, Limited, 0.5);
+}
+#endif
+
 #if CJ_PASS == CJ_PASS_StrainParticle
 float3 GatherStrainPosition(uint Particle, float3 Source, float3 Sum, float Count)
 {
@@ -768,18 +820,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	}
 	else
 	{
-		float3 E = X[1] - X[0]; float E2 = dot(E, E); float EL = sqrt(E2);
-		float3 N0 = cross(E, X[2] - X[0]), N1 = cross(X[3] - X[0], E);
-		float A0 = dot(N0, N0), A1 = dot(N1, N1);
-		if (E2 < 1.e-12 || A0 < 1.e-12 || A1 < 1.e-12) return;
-		float3 U0 = N0 * rsqrt(A0), U1 = N1 * rsqrt(A1);
-		float Angle = atan2(dot(E / EL, cross(U0, U1)), clamp(dot(U0, U1), -1, 1));
-		Value = atan2(sin(Angle - C.Rest.x), cos(Angle - C.Rest.x));
-		Value = clamp(Value, -0.25, 0.25);
-		Grad[2] = -EL * N0 / A0; Grad[3] = -EL * N1 / A1;
-		float T2 = dot(X[2] - X[0], E) / E2, T3 = dot(X[3] - X[0], E) / E2;
-		Grad[1] = -T2 * Grad[2] - T3 * Grad[3];
-		Grad[0] = -Grad[1] - Grad[2] - Grad[3];
+		if (!EvaluateBend(X, C.Rest.x, Value, Grad)) return;
 	}
 #if !CJ_EARLY_STIFFNESS
 	float4 G = GroupParams(Id.x);
@@ -874,7 +915,28 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 			TotalWeight += Strain;
 		}
 	}
-	Positions[I] = float4(Sum / max(1.e-12, TotalWeight), 0);
+	float3 Move = Sum / max(1.e-12, TotalWeight);
+	// A short chord can indicate a fold. Restore long spans gently below 85% of their rest chord.
+	if (SplitStretch && Active(I) && W > 0 && Slack >= 0 && GroupParams(I).y > 0)
+	{
+		float3 Restore = 0;
+		float N = 0;
+		for (uint J = 0; J < R.w; ++J)
+		{
+			uint Other = Adjacency[R.z + 2 * J];
+			float L0 = length(RestPositions[I] - RestPositions[Other]);
+			if (L0 < 3.0) continue;
+			float3 Chord = StrainPositions[I].xyz - StrainPositions[Other].xyz;
+			float D = length(Chord);
+			float Limit = L0 * 0.85;
+			if (D >= Limit || D < 1.e-6) continue;
+			Restore += Chord * (min(0.05 * L0, Limit - D) * W / (D * (W + InvMass(Other))));
+			N += 1;
+		}
+		float3 BendMove = Restore * (0.5 * GroupParams(I).y / max(1.0, N));
+		Move += LimitBendStretch(I, R, BendMove);
+	}
+	Positions[I] = float4(Move, 0);
 #elif CJ_PASS == CJ_PASS_ProlongStretch // Interpolate displacements, preserving each fine vertex's folded position.
 	if (I >= NumParticles || !Active(I) || InvMass(I) <= 0) return;
 	uint4 R = Ranges[RangeStart + I];
@@ -918,6 +980,37 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		Count += 1;
 	}
 	if (AdaptiveStretch && Count > 0) InterlockedOr(StretchActivity[StretchSweep + 1], 1u);
+	// The adjacency list starts with R.w distance corners. Only fade particles gather the remaining hinges.
+	if (SplitStretch && Weight > 0 && Mask(I) < 1 && GroupParams(I).y > 0)
+	{
+		float3 Restore = 0;
+		float N = 0;
+		for (uint J = R.w; J < R.y; ++J)
+		{
+			uint Entry = Adjacency[R.x + J];
+			FConstraint C = Constraints[Entry / 4];
+			uint4 Id = C.Indices;
+			float3 X[4], Grad[4];
+			[unroll] for (uint K = 0; K < 4; ++K)
+			{
+				X[K] = StrainPositions[Id[K]].xyz;
+				Grad[K] = 0;
+			}
+			float Value = 0;
+			if (!EvaluateBend(X, C.Rest.x, Value, Grad)) continue;
+			float Denom = 0;
+			[unroll] for (uint K = 0; K < 4; ++K) Denom += InvMass(Id[K]) * dot(Grad[K], Grad[K]);
+			if (Denom < 1.e-12) continue;
+			Restore -= Grad[Entry % 4] * (Weight * Value / Denom);
+			N += 1;
+		}
+		if (N > 0)
+		{
+			Count = max(1.0, Count);
+			float3 BendMove = (Restore / N) * GroupParams(I).y;
+			Sum += Count * LimitBendStretch(I, R, BendMove);
+		}
+	}
 	Positions[I] = float4(GatherStrainPosition(I, Source.xyz, Sum, Count), 1);
 #elif CJ_PASS == CJ_PASS_ShapeGather // Distance-only shape gather, preserving the reference correction order.
 	if (I >= NumParticles || !Active(I)) return;
