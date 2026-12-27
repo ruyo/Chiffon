@@ -24,6 +24,7 @@ TAutoConsoleVariable<int32> CVarAsyncCompute(TEXT("chiffon.AsyncCompute"), -1, T
 TAutoConsoleVariable<int32> CVarEarlyStiffness(TEXT("chiffon.EarlyStiffness"), -1, TEXT("-1 early exit when all bend stiffnesses are zero, 0 reference, 1 force early exit"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarSolverMode(TEXT("chiffon.SolverMode"), -1, TEXT("-1 asset, 0 Jacobi, 1 colored Gauss-Seidel"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarColoredJacobiAux(TEXT("chiffon.ColoredJacobiAux"), 0, TEXT("Colored solver only, bit mask of the passes solved as Jacobi does instead of by distance colors: 0 (default) everything by colors; 1 the stretch limit (less GPU time); 2 the shape springs (fewer dispatches, but root motion travels down a strip more slowly and depends on the substeps)"), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarFadeBlend(TEXT("chiffon.FadeBlend"), 3, TEXT("Reduced render vertices: bit 0 pin taper, bit 1 smooth fade along the surface."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarTethers(TEXT("chiffon.Tethers"), -1, TEXT("-1 use each setting's Limit Stretch, 0 force tethers off, 1 force on"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCollision(TEXT("chiffon.Collision"), -1, TEXT("Debug: -1 use the settings, 0 disable capsule and triangle collision"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarCollisionWorkStats(TEXT("chiffon.CollisionWorkStats"), 0, TEXT("Increment to log collision dispatch counts once per instance; GPU times are in stat GPU / Chiffon.*"), ECVF_RenderThreadSafe);
@@ -445,6 +446,8 @@ void FChiffonSolverRecorder::BindFrame(FRDGBufferRef SkinPositions, FRDGBufferRe
 	Common.MemberRanges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->MemberRanges));
 	Common.NormalMapping = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->NormalMapping));
 	Common.BindingParticles = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BindingParticles));
+	Common.FadePairs = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->FadePairs));
+	Common.FadeBlendMode = uint32(CVarFadeBlend.GetValueOnRenderThread());
 	Common.BindingWeights = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BindingWeights));
 	Common.HasRenderBindings = !Data->BindingParticles.IsEmpty();
 	Common.BindingOffsets = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->BindingOffsets));

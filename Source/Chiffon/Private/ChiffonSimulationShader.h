@@ -57,6 +57,8 @@ public:
 		SHADER_PARAMETER(uint32, HasRenderBindings)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int>, NormalMapping)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, BindingParticles)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, FadePairs)
+		SHADER_PARAMETER(uint32, FadeBlendMode)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, BindingWeights)
 		SHADER_PARAMETER(uint32, HasBindingOffsets)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, BindingOffsets)

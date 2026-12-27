@@ -35,7 +35,7 @@ struct FChiffonStaticBuffers
 	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
 	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, ParticleFaces, FaceEdges, UV, Corners, CornerRanges;
 	TRefCountPtr<FRDGPooledBuffer> Followers;
-	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
+	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, FadePairs, PinDistances;
 	TRefCountPtr<FRDGPooledBuffer> BindingOffsets, ParticleSkinVertices, ParticleSkinWeights;
 	/** Per render vertex: +1 or -1 (FChiffonSimulationData::NormalSigns), all +1 when the cache has none. */
 	TRefCountPtr<FRDGPooledBuffer> NormalSigns;
@@ -53,6 +53,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 	TArray<int32> RenderToParticle;
 	TArray<int32> NormalMapping;
 	TArray<FChiffonUInt4> BindingParticles;
+	TArray<FChiffonUInt4> FadePairs;
 	TArray<FVector4f> BindingWeights;
 	/** Remesh: per render vertex, its offset in the bound triangle's reference frame (empty = no turning). */
 	TArray<FVector4f> BindingOffsets;

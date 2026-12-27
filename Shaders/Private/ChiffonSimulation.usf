@@ -39,6 +39,8 @@ RWStructuredBuffer<uint> StretchActivity;
 uint HasRenderBindings;
 StructuredBuffer<int> NormalMapping;
 StructuredBuffer<uint4> BindingParticles;
+StructuredBuffer<uint4> FadePairs;
+uint FadeBlendMode;
 StructuredBuffer<float4> BindingWeights;
 // Remesh: render detail turns with its bound triangle, and particles take their skin target from three render vertices.
 uint HasBindingOffsets;

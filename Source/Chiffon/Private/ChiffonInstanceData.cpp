@@ -9,6 +9,103 @@ DEFINE_LOG_CATEGORY_STATIC(LogChiffonInstanceData, Log, All);
 
 namespace
 {
+// Build the render-only stencil once on the original welded surface. No per-frame searches.
+void BuildFadePairs(const FChiffonCookedData& Cook, FChiffonSimulationData& Data)
+{
+	const auto& Rest = Cook.CpuSkin.Positions;
+	if (Data.BindingParticles.IsEmpty() || Rest.Num() != Data.RenderToParticle.Num() ||
+		Data.CornerRanges.Num() != Rest.Num() || Data.MemberRanges.IsEmpty()) return;
+	const int32 Count = Data.MemberRanges.Num();
+	TArray<uint8> Retained, Protected;
+	Retained.Init(0, Count);
+	Protected.Init(0, Count);
+	for (const auto& P : Cook.Particles)
+	{
+		const int32 W = Data.NormalMapping[P.RenderVertex];
+		if (Retained.IsValidIndex(W)) Retained[W] = 1;
+	}
+	auto Rep = [&](int32 W) { return int32(Data.Members[Data.MemberRanges[W].X]); };
+	auto Mask = [&](int32 W) { return Data.BindingWeights[Rep(W)].W; };
+	auto Fade = [&](int32 W) { return Mask(W) > 0 && Mask(W) < 1; };
+	struct FPair { int32 A, B; float Score, T; };
+	TArray<TArray<FPair, TInlineAllocator<2>>> Pairs;
+	Pairs.SetNum(Count);
+	for (int32 W=0; W<Count; ++W)
+	{
+		const FIntPoint Range = Data.MemberRanges[W];
+		if (!Range.Y) continue;
+		const int32 Group = Cook.Particles[Data.RenderToParticle[Rep(W)]].Group;
+		TArray<int32, TInlineAllocator<12>> Neighbors;
+		for (int32 J=0; J<Range.Y; ++J)
+		{
+			const FIntPoint R = Data.CornerRanges[Data.Members[Range.X+J]];
+			for (int32 K=0; K<R.Y; ++K)
+			{
+				const FIntPoint Ends = Data.Corners[R.X+K];
+				for (int32 V : {Ends.X, Ends.Y})
+				{
+					const int32 P = Data.RenderToParticle[V];
+					if (P >= 0 && Cook.Particles[P].Group == Group && Data.NormalMapping[V] != W)
+						Neighbors.AddUnique(Data.NormalMapping[V]);
+				}
+			}
+		}
+		bool bTouchesFade = Fade(W);
+		for (int32 N : Neighbors) bTouchesFade |= Fade(N);
+		if (!bTouchesFade) continue;
+		Neighbors.Sort();
+		const FVector3f Center = Rest[Rep(W)];
+		FPair Best[2]{};
+		for (int32 J=0; J<Neighbors.Num(); ++J)
+		for (int32 K=J+1; K<Neighbors.Num(); ++K)
+		{
+			const int32 A=Neighbors[J], B=Neighbors[K];
+			const FVector3f U=Rest[Rep(A)]-Center, V=Rest[Rep(B)]-Center;
+			const float L=U.Size(), H=V.Size();
+			if (FMath::Min(L,H)<1.e-4f || FMath::Max(L,H)>3.f*FMath::Min(L,H) ||
+				(U | V) > -0.93f*L*H) continue;
+			FPair Candidate{A,B,2.f*L*H/(L+H),L/(L+H)};
+			if (Candidate.Score >= Best[0].Score) { Best[1]=Best[0]; Best[0]=Candidate; }
+			else if (Candidate.Score >= Best[1].Score) Best[1]=Candidate;
+		}
+		for (int32 J=0; J<2; ++J)
+		{
+			const auto& Pair = Best[J];
+			if (!Pair.Score) break;
+			const int32 A=Pair.A, B=Pair.B;
+			if (J && (A==Best[0].A || B==Best[0].A || A==Best[0].B || B==Best[0].B)) continue;
+			if (!(Fade(A) || Fade(B) || Fade(W)) || FMath::Abs(Mask(A)-Mask(B)) <= 0.05f) continue;
+			if (Mask(A)==0 || Mask(B)==0 || Mask(W)==0)
+				Protected[A]=Protected[B]=Protected[W]=1;
+			else Pairs[W].Add(Pair);
+		}
+	}
+	int32 Anchors=0, Blended=0;
+	for (int32 W=0; W<Count; ++W)
+	{
+		const auto Range=Data.MemberRanges[W];
+		if (!Range.Y || Retained[W] || Mask(W)<=0) continue;
+		// BindingParticles.w: 0 unchanged, 1 near a pin, 2+ indexes the pair stream.
+		uint32 Code=0;
+		if (Protected[W])
+		{
+			if (Mask(W)>=0.25f) continue;
+			Code=1;
+			++Anchors;
+		}
+		else if (Pairs[W].Num())
+		{
+			Code=2+Data.FadePairs.Num();
+			for (const auto& Pair : Pairs[W])
+				Data.FadePairs.Add({uint32(Rep(Pair.A)), uint32(Rep(Pair.B)), FMath::AsUInt(Pair.T), uint32(Pairs[W].Num())});
+			++Blended;
+		}
+		for (int32 J=0; J<Range.Y; ++J)
+			Data.BindingParticles[Data.Members[Range.X+J]].W=Code;
+	}
+	UE_LOG(LogChiffonInstanceData, Display, TEXT("Fade interpolation: pinned neighbors=%d blended=%d pairs=%d"), Anchors, Blended, Data.FadePairs.Num());
+}
+
 TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonDeformer& Deformer, const UChiffonCookCache& Cache)
 {
 	const FChiffonCookedData& Cook = Cache.Data;
@@ -310,6 +407,7 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 	{
 		static_cast<FChiffonCookTopology&>(*Out) = Cook.Topology;
 	}
+	BuildFadePairs(Cook, *Out);
 	if (!Cook.RenderTriangles.IsEmpty()) Out->UV = Cook.RenderUV;
 	if (Cook.RenderNormalSigns.Num() == Cook.RenderToParticle.Num())
 	{

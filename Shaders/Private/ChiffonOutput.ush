@@ -1,4 +1,52 @@
 #if CJ_PASS == CJ_PASS_Output // Welded particles -> every render vertex. Unselected vertices retain LBS.
+// Evaluate the original binding from the particle snapshot. Reading another thread's
+// OutputPositions here would race the current dispatch.
+float3 BoundOffset(uint I)
+{
+	uint3 B=BindingParticles[I].xyz; float4 W=BindingWeights[I];
+	float3 Offset=0, Moves[3];
+	[unroll] for (uint K=0; K<3; ++K)
+	{
+		Moves[K] = lerp(PreviousOffsets[B[K]].xyz,Positions[B[K]].xyz-LastTargets[B[K]].xyz,InterpolationAlpha);
+		Offset += W[K]*Moves[K];
+	}
+	// Remesh: the vertex's detail (its offset from the bound point) turns as its triangle turns away from the skin.
+	float3 Detail = HasBindingOffsets != 0 ? BindingOffsets[I].xyz : 0;
+	if (any(Detail != 0))
+	{
+		float3 SA=LastTargets[B.x].xyz, SB=LastTargets[B.y].xyz, SC=LastTargets[B.z].xyz;
+		float3x3 SkinFrame, SimFrame;
+		if (TriangleFrame(SA,SB,SC,SkinFrame) && TriangleFrame(SA+Moves[0],SB+Moves[1],SC+Moves[2],SimFrame))
+			Offset += mul(Detail, SimFrame) - mul(Detail, SkinFrame);
+	}
+	return Offset;
+}
+
+float3 ProjectBoundOffset(uint I, uint P, float RenderStrength, float3 Offset)
+{
+	float4 W=BindingWeights[I];
+	float3 Center=SkinPositions[I].xyz;
+	float Limit=W.w*GroupParams(P).z;
+	Offset*=min(1.,Limit/max(length(Offset),1.e-8));
+	float3 X=Center+Offset;
+	if (ResetState==0 && Limit>0)
+	{
+		float3 Contact=PushCapsules(P,X,Center,1.0);
+		float Compliance=PoseCompliance(RenderStrength), Dt=FrameStep/GroupParams(P).w;
+		X=lerp(X,Contact,Compliance/(Compliance+Dt*Dt));
+		float3 D=X-Center; X=Center+D*min(1.,Limit/max(length(D),1.e-8));
+	}
+	return X;
+}
+
+float3 NeighborOffset(uint V)
+{
+	uint P = Mapping[V];
+	float Strength = RenderSkinStrength(P, V);
+	if (Strength >= 1) return 0;
+	return ProjectBoundOffset(V, P, Strength, BoundOffset(V)) - SkinPositions[V].xyz;
+}
+
 void WriteOutput(uint I)
 {
 	if (I >= NumVertices) return;
@@ -14,32 +62,25 @@ void WriteOutput(uint I)
 	}
 	if (HasRenderBindings != 0)
 	{
-		uint3 B=BindingParticles[I].xyz; float4 W=BindingWeights[I];
-		float3 Offset=0, Moves[3];
-		[unroll] for (uint K=0; K<3; ++K)
+		float3 Center = SkinPositions[I].xyz;
+		float3 X = ProjectBoundOffset(I, P, RenderStrength, BoundOffset(I));
+		uint Code = BindingParticles[I].w;
+		if (Code == 1 && (FadeBlendMode & 1u))
 		{
-			Moves[K] = lerp(PreviousOffsets[B[K]].xyz,Positions[B[K]].xyz-LastTargets[B[K]].xyz,InterpolationAlpha);
-			Offset += W[K]*Moves[K];
+			float Weight = 0.5 * saturate(1 - 4 * BindingWeights[I].w);
+			X = ProjectBoundOffset(I, P, RenderStrength, (X-Center)*(1-Weight));
 		}
-		// Remesh: the vertex's detail (its offset from the bound point) turns as its triangle turns away from the skin.
-		float3 Detail = HasBindingOffsets != 0 ? BindingOffsets[I].xyz : 0;
-		if (any(Detail != 0))
+		else if (Code >= 2 && (FadeBlendMode & 2u))
 		{
-			float3 SA=LastTargets[B.x].xyz, SB=LastTargets[B.y].xyz, SC=LastTargets[B.z].xyz;
-			float3x3 SkinFrame, SimFrame;
-			if (TriangleFrame(SA,SB,SC,SkinFrame) && TriangleFrame(SA+Moves[0],SB+Moves[1],SC+Moves[2],SimFrame))
-				Offset += mul(Detail, SimFrame) - mul(Detail, SkinFrame);
-		}
-		float3 Center=SkinPositions[I].xyz;
-		float Limit=W.w*GroupParams(P).z;
-		Offset*=min(1.,Limit/max(length(Offset),1.e-8));
-		float3 X=Center+Offset;
-		if (ResetState==0 && Limit>0)
-		{
-			float3 Contact=PushCapsules(P,X,Center,1.0);
-			float Compliance=PoseCompliance(RenderStrength), Dt=FrameStep/GroupParams(P).w;
-			X=lerp(X,Contact,Compliance/(Compliance+Dt*Dt));
-			float3 D=X-Center; X=Center+D*min(1.,Limit/max(length(D),1.e-8));
+			uint Start = Code - 2;
+			uint Count = FadePairs[Start].w;
+			float3 Sum = 0;
+			[loop] for (uint J=0; J<Count; ++J)
+			{
+				uint4 Pair=FadePairs[Start + J];
+				Sum += lerp(NeighborOffset(Pair.x), NeighborOffset(Pair.y), asfloat(Pair.z));
+			}
+			X = ProjectBoundOffset(I, P, RenderStrength, lerp(X-Center, Sum/Count, 0.25));
 		}
 		X = lerp(Center, X, SimulationBlend);
 		X += MorphOffset;
