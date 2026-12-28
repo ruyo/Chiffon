@@ -104,7 +104,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 };
 
 /** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
-constexpr int32 ChiffonPassCount = 57;
+constexpr int32 ChiffonPassCount = 59;
 /** float4 per group in FChiffonSimulationState::SoftLumpState; keep in sync with SOFT_LUMP_STRIDE in ChiffonSoftBody.ush. */
 constexpr int32 ChiffonSoftLumpStride = 5;
 

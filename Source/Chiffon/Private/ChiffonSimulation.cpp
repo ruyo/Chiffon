@@ -31,6 +31,7 @@ TAutoConsoleVariable<int32> CVarCollisionWorkStats(TEXT("chiffon.CollisionWorkSt
 TAutoConsoleVariable<int32> CVarFusePasses(TEXT("chiffon.FusePasses"), 0, TEXT("1 merges per-particle solver passes: Verlet with the multiplier reset, and gather, pins, capsules, pose spring and (when adjacent) triangle contacts into one dispatch per iteration. 0 reference passes."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarFuseMask(TEXT("chiffon.FuseMask"), 15, TEXT("Debug, with chiffon.FusePasses 1: 1 Verlet with the multiplier reset, 2 pins with the pose spring, 4 also the Jacobi gather, 8 also triangle contacts; 16 keeps the pose spring a separate pass (only without 8)."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarLogDispatches(TEXT("chiffon.LogDispatches"), 0, TEXT("Increment to log the number of solver dispatches of each simulated mesh once."), ECVF_RenderThreadSafe);
+TAutoConsoleVariable<int32> CVarLocalBendMode(TEXT("chiffon.LocalBendMode"), 2, TEXT("Local split stretch bend: 0 legacy fade particles, 1 all eligible particles, 2 all eligible particles by constraint."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarStrainLimit(TEXT("chiffon.StrainLimit"), 1, TEXT("Debug: 1 shorten over-stretched edges after the pins each iteration (settings with Limit Stretch), 0 off"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarIterations(TEXT("chiffon.Iterations"), 0, TEXT("Debug: 0 use the deformer's iterations, otherwise override (1-32)"), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarSimulate(TEXT("chiffon.Simulate"), 1, TEXT("0 resets particles to skin targets; 1 runs the M3 solver"), ECVF_RenderThreadSafe);
@@ -531,6 +532,7 @@ void FChiffonSolverRecorder::ChooseSolver()
 	bFusedStrain = bStrainEnabled && !bStrainByColors;
 	// Share the two explicit sweeps across both Jacobi iterations. Leave legacy
 	// budgets, colored sweeps and meshes without a coarse level on their original schedule.
+	Common.LocalBendMode = FMath::Clamp(CVarLocalBendMode.GetValueOnRenderThread(), 0, 2);
 	Common.SplitStretch = bFusedStrain && Frame.MaxStretchIterations == 2 && NumIterations == 2 && CoarseLevels == 1;
 	FuseMask = CVarFusePasses.GetValueOnRenderThread() != 0 ? CVarFuseMask.GetValueOnRenderThread() : 0;
 	bFuseVerlet = (FuseMask & 1) != 0; bFusePasses = (FuseMask & 2) != 0;
@@ -917,7 +919,14 @@ void FChiffonSolverRecorder::RunStrainLimit()
 		{
 			Common.StrainPositions = GraphBuilder.CreateSRV(Position);
 			Common.Positions = GraphBuilder.CreateUAV(StrainScratch);
-			Pass(ChiffonPass::StrainParticle, ParticleCount);
+			if (Common.SplitStretch && Common.LocalBendMode == 2 && ConstraintCount > DistanceCount)
+			{
+				// The preceding Jacobi gather has consumed Corrections. Reuse its four slots
+				// per constraint, keeping strain and bend on the same position snapshot.
+				Pass(ChiffonPass::LocalStrainConstraints, ConstraintCount);
+				Pass(ChiffonPass::LocalStrainGather, ParticleCount);
+			}
+			else Pass(ChiffonPass::StrainParticle, ParticleCount);
 			Swap(Position, StrainScratch);
 			Common.Positions = GraphBuilder.CreateUAV(Position);
 			Common.StrainPositions = nullptr;

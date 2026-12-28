@@ -51,6 +51,7 @@ public:
 		SHADER_PARAMETER(uint32, SpringIteration)
 		SHADER_PARAMETER(uint32, AdaptiveStretch)
 		SHADER_PARAMETER(uint32, SplitStretch)
+		SHADER_PARAMETER(uint32, LocalBendMode)
 		SHADER_PARAMETER(uint32, StretchSweep)
 		SHADER_PARAMETER(uint32, CapsuleSweeps)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, StretchActivity)

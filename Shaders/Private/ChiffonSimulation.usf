@@ -33,6 +33,7 @@ uint ContactIteration;
 uint SpringIteration;
 uint AdaptiveStretch;
 uint SplitStretch;
+uint LocalBendMode;
 uint StretchSweep;
 uint CapsuleSweeps;
 RWStructuredBuffer<uint> StretchActivity;
@@ -480,7 +481,7 @@ float3 ClosestTriangle(float3 X, float3 A, float3 B, float3 C)
 
 // These two paths either store edge corrections in a buffer or consume them immediately.
 // Use identical arithmetic at the storage boundary, including when DXC inlines the fused path.
-#if CJ_PASS == CJ_PASS_StrainLimit || CJ_PASS == CJ_PASS_StrainParticle || CJ_PASS == CJ_PASS_CoarseStretchDelta
+#if CJ_PASS == CJ_PASS_LocalStrainConstraints || CJ_PASS == CJ_PASS_StrainLimit || CJ_PASS == CJ_PASS_StrainParticle || CJ_PASS == CJ_PASS_CoarseStretchDelta
 bool StretchSweepActive()
 {
 	if (AdaptiveStretch == 0 || StretchSweep == 0) return true;
@@ -499,7 +500,7 @@ bool ComputeStrainDelta(float3 Edge, float RestLength, float Slack, float Weight
 }
 #endif
 
-#if CJ_PASS == CJ_PASS_Jacobi || CJ_PASS == CJ_PASS_Colored || CJ_PASS == CJ_PASS_StrainParticle
+#if CJ_PASS == CJ_PASS_Jacobi || CJ_PASS == CJ_PASS_Colored || CJ_PASS == CJ_PASS_StrainParticle || CJ_PASS == CJ_PASS_LocalStrainConstraints
 // Use the same signed dihedral error and gradients in XPBD and the local stretch sweep.
 bool EvaluateBend(float3 X[4], float RestAngle, inout float Value, inout float3 Grad[4])
 {
@@ -519,7 +520,7 @@ bool EvaluateBend(float3 X[4], float RestAngle, inout float Value, inout float3 
 }
 #endif
 
-#if CJ_PASS == CJ_PASS_CoarseStretchDelta || CJ_PASS == CJ_PASS_StrainParticle
+#if CJ_PASS == CJ_PASS_CoarseStretchDelta || CJ_PASS == CJ_PASS_StrainParticle || CJ_PASS == CJ_PASS_LocalStrainGather
 // Clip the outward part of the additional bend displacement only.
 // Share remaining length between movable endpoints. This is a local,
 // first-order estimate from the same snapshot as the strain sweep.
@@ -533,7 +534,7 @@ float3 LimitBendStretch(uint P, uint4 R, float3 Bend)
 	{
 		uint Entry = R.z + K * 2;
 		uint Other = Adjacency[Entry];
-#if CJ_PASS == CJ_PASS_StrainParticle
+#if CJ_PASS == CJ_PASS_StrainParticle || CJ_PASS == CJ_PASS_LocalStrainGather
 		Other /= 2;
 #endif
 		float3 Edge = Source - StrainPositions[Other].xyz;
@@ -550,7 +551,7 @@ float3 LimitBendStretch(uint P, uint4 R, float3 Bend)
 }
 #endif
 
-#if CJ_PASS == CJ_PASS_StrainParticle
+#if CJ_PASS == CJ_PASS_StrainParticle || CJ_PASS == CJ_PASS_LocalStrainGather
 float3 GatherStrainPosition(uint Particle, float3 Source, float3 Sum, float Count)
 {
 	if (AdaptiveStretch && Count == 0) return Source;
@@ -955,6 +956,67 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		float3 Corrected = PushCapsules(I, Positions[I].xyz + Delta, Center, Time);
 		Positions[I] = float4(ProjectPin(I, Corrected, Center), 1);
 	}
+#elif CJ_PASS == CJ_PASS_LocalStrainConstraints
+	// One thread per edge or hinge. No overlapping writes, even at shared vertices.
+	if (I >= NumConstraints) return;
+	FConstraint C = Constraints[I];
+	uint4 Id = C.Indices;
+	uint Base = I * 4;
+	float Slack = GroupData[Meta[Id.x].y].Backstop.w;
+	bool Enabled = Active(Id.x) && Slack >= 0;
+	if (C.Rest.y <= 0)
+	{
+		float WA = InvMass(Id.x), WB = InvMass(Id.y);
+		float3 Edge = StrainPositions[Id.x].xyz - StrainPositions[Id.y].xyz;
+		float3 Delta;
+		bool Apply = Enabled && ComputeStrainDelta(Edge, C.Rest.x, Slack, WA + WB, Delta);
+		Corrections[Base] = Apply ? float4(-WA * Delta, 1) : 0;
+		Corrections[Base + 1] = Apply ? float4(WB * Delta, 1) : 0;
+		return;
+	}
+
+	float3 X[4], Grad[4];
+	float W[4];
+	[unroll] for (uint K = 0; K < 4; ++K)
+	{
+		X[K] = StrainPositions[Id[K]].xyz;
+		Grad[K] = 0;
+		W[K] = InvMass(Id[K]);
+	}
+	float Value = 0, Denom = 0;
+	if (Enabled && GroupParams(Id.x).y > 0 && EvaluateBend(X, C.Rest.x, Value, Grad))
+	{
+		[unroll] for (uint K = 0; K < 4; ++K) Denom += W[K] * dot(Grad[K], Grad[K]);
+	}
+	// Zero invalid corners as the buffer still contains the previous XPBD corrections.
+	[unroll] for (uint K = 0; K < 4; ++K)
+	{
+		Corrections[Base + K] = Denom >= 1.e-12 ? float4(-Grad[K] * (W[K] * Value / Denom), 1) : 0;
+	}
+#elif CJ_PASS == CJ_PASS_LocalStrainGather
+	if (I >= NumParticles) return;
+	float4 Source = StrainPositions[I];
+	uint4 R = Ranges[I];
+	if (!Active(I) || InvMass(I) <= 0 || !R.w || GroupData[Meta[I].y].Backstop.w < 0)
+	{
+		Positions[I] = Source;
+		return;
+	}
+	// Distance and bend have independent normalizers. The first R.w corners are edges.
+	precise float4 Stretch = 0;
+	for (uint K = 0; K < R.w; ++K) Stretch += Corrections[Adjacency[R.x + K]];
+	if (GroupParams(I).y > 0)
+	{
+		float4 Bend = 0;
+		for (uint J = R.w; J < R.y; ++J) Bend += Corrections[Adjacency[R.x + J]];
+		if (Bend.w > 0)
+		{
+			Stretch.w = max(1.0, Stretch.w);
+			float3 BendMove = (Bend.xyz / Bend.w) * GroupParams(I).y;
+			Stretch.xyz += Stretch.w * LimitBendStretch(I, R, BendMove);
+		}
+	}
+	Positions[I] = float4(GatherStrainPosition(I, Source.xyz, Stretch.xyz, Stretch.w), 1);
 #elif CJ_PASS == CJ_PASS_StrainParticle // Jacobi strain sweep without the per-constraint correction buffer.
 	if (I >= NumParticles) return;
 	float4 Source = StrainPositions[I];
@@ -982,8 +1044,9 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		Count += 1;
 	}
 	if (AdaptiveStretch && Count > 0) InterlockedOr(StretchActivity[StretchSweep + 1], 1u);
-	// The adjacency list starts with R.w distance corners. Only fade particles gather the remaining hinges.
-	if (SplitStretch && Weight > 0 && Mask(I) < 1 && GroupParams(I).y > 0)
+	// Mode zero preserves the original fade-only sweep for comparison.
+	bool Eligible = LocalBendMode == 0 ? Mask(I) < 1 : (R.w > 0 && GroupData[Meta[I].y].Backstop.w >= 0);
+	if (SplitStretch && Weight > 0 && Eligible && GroupParams(I).y > 0)
 	{
 		float3 Restore = 0;
 		float N = 0;
