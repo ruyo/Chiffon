@@ -914,6 +914,21 @@ bool FChiffonCooker::CookWithRoots(const FChiffonCookMesh& Mesh, const FChiffonC
 	ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B}; });
 	ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B, C.C, C.D}; });
 	if (!BuildChiffonSoftBody(Mesh, Settings, Out, Error)) return false;
+
+	// Use the final particle masks after reduction and remeshing. A single free corner
+	// absorbs the entire hinge correction. Keep the original response inside the fade.
+	for (FChiffonBendConstraint& Bend : Out.Bends)
+	{
+		int32 Pinned = 0;
+		bool bHasFreeCorner = false;
+		for (int32 Index : {Bend.A, Bend.B, Bend.C, Bend.D})
+		{
+			const float Mask = Out.Particles[Index].Mask;
+			Pinned += Mask == 0.f;
+			bHasFreeCorner |= Mask == 1.f;
+		}
+		Bend.LocalBendScale = Pinned == 3 && bHasFreeCorner ? 0.25f : 1.f;
+	}
 	if (!Validate(Out, Error)) return false;
 	UE_LOG(LogChiffonCook, Display, TEXT("M2 cook: render=%d particles=%d triangles=%d distances=%d bends=%d distanceColors=%d bendColors=%d degenerate=%d weldMisses=0"),
 		N, Out.Particles.Num(), Out.Triangles.Num(), Out.Distances.Num(), Out.Bends.Num(), Out.DistanceColorOffsets.Num() - 1, Out.BendColorOffsets.Num() - 1, Out.DegenerateTriangles);
@@ -996,7 +1011,12 @@ bool FChiffonCooker::Validate(const FChiffonCookedData& Data, FString& Error)
 		!CheckColors(Data.Bends, Data.BendColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B, C.C, C.D}; }))
 	{ Error = TEXT("Constraint coloring/index validation failed"); return false; }
 	for (const auto& C : Data.Distances) if (!FMath::IsFinite(C.RestLength) || C.RestLength <= 0) { Error = TEXT("Invalid rest length"); return false; }
-	for (const auto& C : Data.Bends) if (!FMath::IsFinite(C.RestAngle)) { Error = TEXT("Invalid rest angle"); return false; }
+	for (const auto& C : Data.Bends)
+	{
+		if (!FMath::IsFinite(C.RestAngle)) { Error = TEXT("Invalid rest angle"); return false; }
+		if (!FMath::IsFinite(C.LocalBendScale) || C.LocalBendScale < 0.f || C.LocalBendScale > 1.f)
+		{ Error = TEXT("Invalid local bend scale"); return false; }
+	}
 	return true;
 }
 

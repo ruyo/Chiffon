@@ -422,7 +422,7 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 		for (int32 I=0; I<Cook.BodyBones.Num(); ++I) Out->BodyWeights.Emplace(Cook.BodyBones[I],FMath::AsUInt(Cook.BodyWeights[I]));
 	}
 	for (const auto& C : Cook.Distances) Out->Constraints.Add({{uint32(C.A), uint32(C.B), 0, 0}, FVector4f(C.RestLength, 0, 0, 0)});
-	for (const auto& C : Cook.Bends) Out->Constraints.Add({{uint32(C.A), uint32(C.B), uint32(C.C), uint32(C.D)}, FVector4f(C.RestAngle, 1, 0, 0)});
+	for (const auto& C : Cook.Bends) Out->Constraints.Add({{uint32(C.A), uint32(C.B), uint32(C.C), uint32(C.D)}, FVector4f(C.RestAngle, 1, C.LocalBendScale, 0)});
 	TArray<int32> LastColor;
 	LastColor.Init(INDEX_NONE, Out->Particles.Num());
 	auto AddColors = [&](const TArray<int32>& Offsets, int32 Base, int32 Count)

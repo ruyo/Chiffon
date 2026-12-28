@@ -4,6 +4,53 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "HAL/PlatformTime.h"
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonLocalBendScaleTest, "Chiffon.Cook.LocalBendScale", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonLocalBendScaleTest::RunTest(const FString& Parameters)
+{
+	FChiffonCookMesh Mesh;
+	Mesh.BoneNames.Add(TEXT("root"));
+	Mesh.BonePositions.Add(FVector3f::ZeroVector);
+	for (FVector3f Position : {FVector3f(0,0,0), FVector3f(1,0,0), FVector3f(0,1,0), FVector3f(1,1,0)})
+	{
+		FChiffonCookVertex V;
+		V.Position = Position;
+		V.MaterialSlot = TEXT("Cloth");
+		V.Weights.Emplace(0, 1.f);
+		Mesh.Vertices.Add(V);
+	}
+	Mesh.Triangles = {FIntVector(0,1,2), FIntVector(2,1,3)};
+	UChiffonSetting* Setting = NewObject<UChiffonSetting>();
+	Setting->bEnableReduction = false;
+	Setting->StitchDistance = 0;
+	FChiffonMaskLayer Height;
+	Height.Source = EChiffonMaskSource::Height;
+	Height.RangeMin = 0;
+	Height.RangeMax = 1;
+	Height.Blend = EChiffonMaskBlend::Override;
+	Setting->MaskLayers = {Height};
+	FString Error;
+	FChiffonCookedData Data;
+	for (int32 Movable = 0; Movable < 4; ++Movable)
+	{
+		for (int32 I = 0; I < 4; ++I) Mesh.Vertices[I].Position.Z = I == Movable ? 1.f : 0.f;
+		if (!FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Data, Error) || Data.Bends.Num() != 1)
+		{
+			AddError(TEXT("Expected a single cooked hinge. ") + Error);
+			return false;
+		}
+		TestEqual(TEXT("Three pins, one free corner"), Data.Bends[0].LocalBendScale, 0.25f);
+	}
+	Mesh.Vertices[3].Position.Z = 0.5f;
+	if (!FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Data, Error) || Data.Bends.Num() != 1) return false;
+	TestEqual(TEXT("Three pins, one fading corner"), Data.Bends[0].LocalBendScale, 1.f);
+	Mesh.Vertices[1].Position.Z = 1.f;
+	if (!FChiffonCooker::Cook(Mesh, nullptr, {Setting}, 0, Data, Error) || Data.Bends.Num() != 1) return false;
+	TestEqual(TEXT("Two pins keep full bend"), Data.Bends[0].LocalBendScale, 1.f);
+	Data.Bends[0].LocalBendScale = -1.f;
+	TestFalse(TEXT("Reject malformed scale"), FChiffonCooker::Validate(Data, Error));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonProxyTest,"Chiffon.Cook.Proxy",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FChiffonProxyTest::RunTest(const FString& Parameters)
 {

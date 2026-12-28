@@ -989,9 +989,11 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		[unroll] for (uint K = 0; K < 4; ++K) Denom += W[K] * dot(Grad[K], Grad[K]);
 	}
 	// Zero invalid corners as the buffer still contains the previous XPBD corrections.
+	// Scale only the displacement. Keeping the valid-corner count preserves the other hinges' weights.
+	float LocalScale = LocalBendMode == 3 ? 1.0 : C.Rest.z;
 	[unroll] for (uint K = 0; K < 4; ++K)
 	{
-		Corrections[Base + K] = Denom >= 1.e-12 ? float4(-Grad[K] * (W[K] * Value / Denom), 1) : 0;
+		Corrections[Base + K] = Denom >= 1.e-12 ? float4((-Grad[K] * (W[K] * Value / Denom)) * LocalScale, 1) : 0;
 	}
 #elif CJ_PASS == CJ_PASS_LocalStrainGather
 	if (I >= NumParticles) return;
@@ -1066,7 +1068,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 			float Denom = 0;
 			[unroll] for (uint K = 0; K < 4; ++K) Denom += InvMass(Id[K]) * dot(Grad[K], Grad[K]);
 			if (Denom < 1.e-12) continue;
-			Restore -= Grad[Entry % 4] * (Weight * Value / Denom);
+			Restore -= (Grad[Entry % 4] * (Weight * Value / Denom)) * (LocalBendMode == 0 ? 1.0 : C.Rest.z);
 			N += 1;
 		}
 		if (N > 0)

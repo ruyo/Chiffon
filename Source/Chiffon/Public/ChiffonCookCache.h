@@ -45,6 +45,8 @@ struct CHIFFON_API FChiffonBendConstraint
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 D = 0;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") float RestAngle = 0;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cook") int32 Color = 0;
+	/** Multiplier for the extra bend during local stretch limiting. The XPBD rest angle is unchanged. */
+	UPROPERTY() float LocalBendScale = 1.f;
 };
 
 USTRUCT()
@@ -203,7 +205,7 @@ class CHIFFON_API UChiffonCookCache : public UObject
 	GENERATED_BODY()
 public:
 	/** Caches built with any other version are rejected and must be rebuilt. */
-	static constexpr int32 CurrentFormatVersion = 22;
+	static constexpr int32 CurrentFormatVersion = 23;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cloth", meta=(DisplayName="Cloth Mesh", ToolTip="Skeletal mesh this cache is built for."))
 	TObjectPtr<USkeletalMesh> Mesh;

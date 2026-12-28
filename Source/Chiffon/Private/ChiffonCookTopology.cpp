@@ -231,7 +231,7 @@ uint32 TopologySignature(const FChiffonCookedData& Cook, const FChiffonCookTopol
 	HashArray(Cook.Triangles);
 	HashArray(Cook.BodyTriangles);
 	// Both reflected constraint records consist entirely of 32-bit fields.
-	static_assert(sizeof(FChiffonDistanceConstraint) == 16 && sizeof(FChiffonBendConstraint) == 24);
+	static_assert(sizeof(FChiffonDistanceConstraint) == 16 && sizeof(FChiffonBendConstraint) == 28);
 	HashArray(Cook.Distances);
 	HashArray(Cook.Bends);
 	for (const FChiffonParticle& Particle : Cook.Particles)
