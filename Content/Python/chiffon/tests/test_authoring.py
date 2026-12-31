@@ -54,15 +54,46 @@ class ChiffonAuthoringTests(ToolCallTestCase):
         instructions = {path.rsplit('.', 1)[-1]: value['instructions'] for path, value in skills.items()}
         expected = {
             'ChiffonTuning': ['追従先', '実効範囲', '連続衝突', 'リボン', 'フリル', '完全固定',
-                              '曲げ剛性の初期値は 0', 'ChiffonInspection', '目視'],
+                              '曲げ剛性の初期値は 0', 'ChiffonInspection', '目視',
+                              'カクつき', 'ChiffonOptimization', 'リダクションの自動調整'],
             'ChiffonInspection': ['18通り', '1 mm', '1.5', '新規交差', '未検査'],
-            'ChiffonOptimization': ['CPUソルバ時間', 'ChiffonInspection', '変更前後', 'ChiffonTuning'],
+            'ChiffonOptimization': ['CPUソルバ時間', 'ChiffonInspection', '変更前後', 'ChiffonTuning',
+                                    'リダクションの自動調整', 'bEnableReduction', 'SimulationReductionPercent',
+                                    '全体の GPU 時間', '再クック', '元に戻す'],
         }
         self.assertCountEqual([path.rsplit('.', 1)[-1] for path in paths], expected)
         for name, topics in expected.items():
             for topic in topics:
                 with self.subTest(skill=name, topic=topic):
                     self.assertIn(topic, instructions[name])
+
+    def test_reduction_trial_is_local_and_reversible(self):
+        self.deformer.set_editor_property('mesh', self.mesh)
+        other, target = self.add(), self.add()
+        other.set_editor_property('selection', unreal.ChiffonSelection.MANUAL_VERTICES)
+        other.set_editor_property('selected_vertices', list(range(240)))
+        target.set_editor_property('enable_reduction', True)
+        target.set_editor_property('simulation_reduction_percent', 50.0)
+        args = {'deformer': self.ref(self.deformer)}
+
+        def cook():
+            state = self.dispatch('rebuild', args)
+            self.assertEqual(state['swings'], [self.ref(other), self.ref(target)])
+            lod = state['lODs'][0]
+            self.assertTrue(lod['bCurrent'], lod)
+            return lod['swingParticles']
+
+        baseline = cook()
+        self.assertTrue(all(n > 0 for n in baseline))
+        target.set_editor_property('enable_reduction', False)
+        full = cook()
+        self.assertEqual(full[0], baseline[0])
+        self.assertGreater(full[1], baseline[1])
+        target.set_editor_property('enable_reduction', True)
+        target.set_editor_property('simulation_reduction_percent', 45.0)
+        self.assertEqual(cook()[0], baseline[0])
+        target.set_editor_property('simulation_reduction_percent', 50.0)
+        self.assertEqual(cook(), baseline)
 
     def test_management_through_registry(self):
         a, b = self.add(), self.add()  # Display names are deliberately identical.
