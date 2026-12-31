@@ -80,7 +80,8 @@ void WriteOutput(uint I)
 				uint4 Pair=FadePairs[Start + J];
 				Sum += lerp(NeighborOffset(Pair.x), NeighborOffset(Pair.y), asfloat(Pair.z));
 			}
-			X = ProjectBoundOffset(I, P, RenderStrength, lerp(X-Center, Sum/Count, 0.25));
+			// Favor local motion. Equal weighting can move a persistent fold to the next edge.
+			X = ProjectBoundOffset(I, P, RenderStrength, lerp(X-Center, Sum/Count, 0.375));
 		}
 		X = lerp(Center, X, SimulationBlend);
 		X += MorphOffset;
